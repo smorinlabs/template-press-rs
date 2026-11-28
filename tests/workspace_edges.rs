@@ -594,11 +594,13 @@ fn core_external_dependencies_within_allowlist() {
         "secrecy",
         "serde",
         "serde_json",
+        "sha2",
         "tempfile",
         "thiserror",
         "toml",
         "toml_edit",
         "tracing",
+        "unicode-normalization",
         "zeroize",
     ];
     const FORBIDDEN_FRAMEWORKS: &[&str] = &[

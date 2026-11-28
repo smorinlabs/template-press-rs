@@ -38,6 +38,70 @@ pub fn identity_pattern_key(value: &str) -> String {
     parts.join("[-_. ]*")
 }
 
+fn find_boundary_match_from(
+    re: &regex::Regex,
+    text: &str,
+    from_byte: usize,
+) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut pos = from_byte;
+    while pos <= text.len() {
+        let m = re.find_at(text, pos)?;
+        let start = m.start();
+        let end = m.end();
+        let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len()
+            || !bytes[end].is_ascii_alphanumeric()
+            || (end > start
+                && bytes[end - 1].is_ascii_lowercase()
+                && bytes[end].is_ascii_uppercase());
+        if left_ok && right_ok {
+            return Some((start, end));
+        }
+        pos = next_char_boundary(text, start);
+    }
+    None
+}
+
+fn build_matcher_regex(value: &str, mode: MatchMode) -> Option<regex::Regex> {
+    if value.is_empty() {
+        return None;
+    }
+    let pattern = match mode {
+        MatchMode::Substring => regex::escape(value),
+        MatchMode::Boundary => {
+            let core = identity_pattern_key(value);
+            if core.is_empty() {
+                return None;
+            }
+            core
+        }
+    };
+    RegexBuilder::new(&pattern)
+        .case_insensitive(true)
+        .build()
+        .ok()
+}
+
+/// Find the first occurrence of `value` in `text` at or after byte offset `from_byte`.
+#[must_use]
+pub(crate) fn find_occurrence_from(
+    text: &str,
+    _field: &str,
+    value: &str,
+    mode: MatchMode,
+    from_byte: usize,
+) -> Option<(usize, usize)> {
+    if from_byte > text.len() {
+        return None;
+    }
+    let re = build_matcher_regex(value, mode)?;
+    match mode {
+        MatchMode::Substring => re.find_at(text, from_byte).map(|m| (m.start(), m.end())),
+        MatchMode::Boundary => find_boundary_match_from(&re, text, from_byte),
+    }
+}
+
 /// Return non-overlapping `(start, end)` UTF-8 byte spans where `value` occurs in `text`.
 ///
 /// `_field` is accepted for API symmetry and provenance with `template-press`.
@@ -48,53 +112,17 @@ pub fn find_occurrences(
     value: &str,
     mode: MatchMode,
 ) -> Vec<(usize, usize)> {
-    if value.is_empty() {
+    let Some(re) = build_matcher_regex(value, mode) else {
         return Vec::new();
-    }
+    };
     match mode {
-        MatchMode::Substring => {
-            let Ok(re) = RegexBuilder::new(&regex::escape(value))
-                .case_insensitive(true)
-                .build()
-            else {
-                return Vec::new();
-            };
-            re.find_iter(text).map(|m| (m.start(), m.end())).collect()
-        }
+        MatchMode::Substring => re.find_iter(text).map(|m| (m.start(), m.end())).collect(),
         MatchMode::Boundary => {
-            let core = identity_pattern_key(value);
-            if core.is_empty() {
-                return Vec::new();
-            }
-            let Ok(re) = RegexBuilder::new(&core).case_insensitive(true).build() else {
-                return Vec::new();
-            };
-            let bytes = text.as_bytes();
             let mut spans = Vec::new();
             let mut pos = 0;
-
-            while pos <= text.len() {
-                let Some(m) = re.find_at(text, pos) else {
-                    break;
-                };
-                let start = m.start();
-                let end = m.end();
-                let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
-                let right_ok = end == bytes.len()
-                    || !bytes[end].is_ascii_alphanumeric()
-                    || (end > start
-                        && bytes[end - 1].is_ascii_lowercase()
-                        && bytes[end].is_ascii_uppercase());
-                if left_ok && right_ok {
-                    spans.push((start, end));
-                    pos = if end > start {
-                        end
-                    } else {
-                        next_char_boundary(text, start)
-                    };
-                } else {
-                    pos = next_char_boundary(text, start);
-                }
+            while let Some((start, end)) = find_boundary_match_from(&re, text, pos) {
+                spans.push((start, end));
+                pos = end.max(next_char_boundary(text, start));
             }
             spans
         }
