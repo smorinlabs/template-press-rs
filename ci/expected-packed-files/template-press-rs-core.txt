@@ -18,5 +18,11 @@ src/metadata.rs
 src/models.rs
 src/paths.rs
 src/ports.rs
+src/rebrand/identity.rs
+src/rebrand/languages.rs
+src/rebrand/matcher.rs
+src/rebrand/mod.rs
+src/rebrand/removal_types.rs
+src/rebrand/safety.rs
 src/secrets.rs
 src/service.rs

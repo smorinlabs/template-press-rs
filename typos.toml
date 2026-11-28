@@ -1,4 +1,8 @@
 # typos.toml (R40)
+[default]
+# Git clean dry-run flag `-ndX` (used in closure refusal remedies) splits as `nd` + `X`.
+extend-ignore-re = ["-ndX"]
+
 [files]
 # Walk .github/ too, so the CI whole-tree run checks what the hook checks.
 ignore-hidden = false
