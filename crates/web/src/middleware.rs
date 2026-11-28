@@ -21,7 +21,7 @@ use axum::http::header::{self, HeaderName, HeaderValue};
 use axum::http::{Response as HttpResponse, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use rs_launch_blueprint::ErrorCode;
+use template_press_rs::ErrorCode;
 use tower_http::catch_panic::{CatchPanicLayer, ResponseForPanic};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::request_id::{MakeRequestUuid, SetRequestIdLayer};
@@ -255,7 +255,7 @@ async fn http_server_span(req: Request, next: Next) -> Response {
     res
 }
 
-/// Emit one structured `rs_launch_blueprint::http_access` log event per request, skipping matched
+/// Emit one structured `template_press_rs::http_access` log event per request, skipping matched
 /// operational probe routes in [`ACCESS_LOG_EXCLUDED_ROUTES`] (`R75` L5).
 pub async fn access_log(req: Request, next: Next) -> Response {
     let method = req.method().as_str().to_owned();
@@ -279,7 +279,7 @@ pub async fn access_log(req: Request, next: Next) -> Response {
         let status = res.status().as_u16();
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::info!(
-            target: "rs_launch_blueprint::http_access",
+            target: "template_press_rs::http_access",
             method = %method,
             path = %path,
             status,
@@ -376,7 +376,7 @@ fn apply_security_headers(router: Router) -> Router {
         ))
 }
 
-/// Install a process-wide structured panic hook for the `rslbp-serve` binary (`R75` F327).
+/// Install a process-wide structured panic hook for the `tpress-serve` binary (`R75` F327).
 ///
 /// Must be called **only** by the binary entrypoint, never inside library constructors or tests.
 pub fn install_panic_hook() {

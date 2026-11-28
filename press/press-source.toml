@@ -1,8 +1,11 @@
+# press/press-source.toml — this repo's CURRENT identity (the FROM side
+# of a rebrand). Authoritative: press validates it against the repo
+# and refuses to run on mismatch. Commit this file.
 [identity]
-package_name = "rs_launch_blueprint"
-repo_name = "rs-launch-blueprint"
-app_name = "rslbp"
+package_name = "template_press_rs"
+repo_name = "template-press-rs"
+app_name = "tpress"
 author = "Steve Morin"
 email = "steve.morin@gmail.com"
 owner = "smorinlabs"
-display_name = "Rs Launch Blueprint"
+display_name = "Template Press RS"

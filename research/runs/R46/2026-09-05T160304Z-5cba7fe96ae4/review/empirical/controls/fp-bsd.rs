@@ -1,2 +1,0 @@
-// BSD sockets wrapper
-//! docs

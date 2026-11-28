@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use rs_launch_blueprint::{
+use template_press_rs::{
     ErasedProjectsService, HttpProjectsPort, ProjectsPort, Token, build_projects_service,
 };
 

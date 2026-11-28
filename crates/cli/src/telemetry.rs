@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
 
-use rs_launch_blueprint::{ConfigError, FileLogFormat, LogLevel};
+use template_press_rs::{ConfigError, FileLogFormat, LogLevel};
 use tracing::Subscriber;
 use tracing::field::{Field, Visit};
 use tracing::level_filters::LevelFilter;
@@ -149,7 +149,7 @@ pub struct LevelLadderInput {
     pub quiet: bool,
     /// Rung 4: `-v` count (`1` => `info`, `2` => `debug`, `>=3` => `trace`).
     pub verbose: u8,
-    /// Rung 5: `RSLBP_LOG_LEVEL` environment variable.
+    /// Rung 5: `TPRESS_LOG_LEVEL` environment variable.
     pub env_log_level: Option<LogLevel>,
     /// Rung 6: `[logging].level` from layered configuration.
     pub config_log_level: Option<LogLevel>,
@@ -185,7 +185,7 @@ pub const fn resolve_console_level(input: &LevelLadderInput) -> LogLevel {
     LogLevel::Warn
 }
 
-/// Resolve CLI [`LogFormat`] (`--log-format` > `RSLBP_LOG_FORMAT` > `LogFormat::Auto`).
+/// Resolve CLI [`LogFormat`] (`--log-format` > `TPRESS_LOG_FORMAT` > `LogFormat::Auto`).
 #[must_use]
 pub const fn resolve_log_format(flag: Option<LogFormat>, env: Option<LogFormat>) -> LogFormat {
     if let Some(f) = flag {

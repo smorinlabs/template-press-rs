@@ -1,5 +1,5 @@
 # .gitleaks.toml — read by gitleaks >= 8.25 and by Betterleaks (legacy-format compatible).
-title = "rs-launch-blueprint secret-scanning rules"
+title = "template-press-rs secret-scanning rules"
 
 # Start from the scanner's maintained default rule set. It already ignores its own
 # config file and the AWS documentation example keys (rule allowlist `.+EXAMPLE$`).

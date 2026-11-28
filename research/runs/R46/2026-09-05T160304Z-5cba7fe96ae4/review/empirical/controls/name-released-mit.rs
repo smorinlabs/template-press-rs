@@ -1,2 +1,0 @@
-// Released under MIT
-//! docs

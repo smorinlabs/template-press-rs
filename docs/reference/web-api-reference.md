@@ -1,21 +1,21 @@
-# Web API Reference (`rslbp-serve`)
+# Web API Reference (`tpress-serve`)
 
-The optional HTTP service (`crates/web`, `[[bin]] rslbp-serve`) compiles only
+The optional HTTP service (`crates/web`, `[[bin]] tpress-serve`) compiles only
 when `--features web` (or `--all-features`) is passed (`R69`–`R80`, `R83`, `R84`).
 
 ## Binary Flags & Exit Codes (`R69`, `R67`)
 
-`rslbp-serve` accepts only the minimal org CLI global core (`-h`/`--help`,
+`tpress-serve` accepts only the minimal org CLI global core (`-h`/`--help`,
 `-V`/`--version`, `-v`/`--verbose`, `-q`/`--quiet`, `--config`, `--debug`).
-All service settings are supplied via `RSLBP_WEB_*` environment variables.
+All service settings are supplied via `TPRESS_WEB_*` environment variables.
 
-| Exit  | Cause                                           |
-| ----- | ----------------------------------------------- |
-| `0`   | Clean shutdown                                  |
-| `1`   | Startup bind failure or runtime I/O error       |
-| `2`   | Invalid `RSLBP_WEB_*` configuration (`RSLB203`) |
-| `130` | Graceful drain completed after `SIGINT`         |
-| `143` | Graceful drain completed after `SIGTERM`        |
+| Exit  | Cause                                            |
+| ----- | ------------------------------------------------ |
+| `0`   | Clean shutdown                                   |
+| `1`   | Startup bind failure or runtime I/O error        |
+| `2`   | Invalid `TPRESS_WEB_*` configuration (`RSLB203`) |
+| `130` | Graceful drain completed after `SIGINT`          |
+| `143` | Graceful drain completed after `SIGTERM`         |
 
 ## HTTP Endpoints & Operation IDs
 
@@ -56,7 +56,7 @@ Response envelope:
 `POST /v1/projects` accepts optional header `Idempotency-Key` (max 255 chars):
 
 - First call stores the in-flight claim and persists `2xx` responses for
-  `RSLBP_WEB_IDEMPOTENCY_TTL_SECONDS` (default `86400`).
+  `TPRESS_WEB_IDEMPOTENCY_TTL_SECONDS` (default `86400`).
 - Identical retry replays the cached status and body with header
   `Idempotency-Replayed: true`.
 - Concurrent duplicate while first request is still running returns `409 Conflict`.
@@ -73,23 +73,23 @@ Requests traverse layers in fixed outer-to-inner order:
 4. W3C `traceparent` extraction/propagation (L3b, active even without `--features otel`)
 5. Sensitive request header redaction + structured access log event (L5, excluding `/healthz`, `/readyz`, `/metrics`)
 6. Panic catch (`500` RFC 9457 problem+json, internal details redacted, L6)
-7. Conditional CORS (`CorsLayer` installed only when `RSLBP_WEB_CORS_ORIGINS` is set, L7)
+7. Conditional CORS (`CorsLayer` installed only when `TPRESS_WEB_CORS_ORIGINS` is set, L7)
 8. Per-IP GCRA rate limiter (`429` + `Retry-After`, L8)
 9. End-to-end request timeout (`408`) and request body size cap (`413`, L9)
 10. Route-scoped `Idempotency-Key` middleware on `POST /v1/projects`
 
 ## Environment Variables (`R77`)
 
-All 19 variables share the compile-time `RSLBP_WEB_` prefix:
-`RSLBP_WEB_HOST`, `RSLBP_WEB_PORT`, `RSLBP_WEB_ROOT_PATH`,
-`RSLBP_WEB_LOG_LEVEL`, `RSLBP_WEB_LOG_FORMAT`, `RSLBP_WEB_CORS_ORIGINS`,
-`RSLBP_WEB_REQUEST_TIMEOUT_SECONDS`, `RSLBP_WEB_MAX_BODY_BYTES`,
-`RSLBP_WEB_RATE_LIMIT_PER_IP`, `RSLBP_WEB_RATE_LIMIT_PER_IP_BURST`,
-`RSLBP_WEB_RATE_LIMIT_MAX_ENTRIES`, `RSLBP_WEB_IDEMPOTENCY_TTL_SECONDS`,
-`RSLBP_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS`, `RSLBP_WEB_IDEMPOTENCY_MAX_ENTRIES`,
-`RSLBP_WEB_PROBLEM_BASE_URI`, `RSLBP_WEB_METRICS_ENABLED`,
-`RSLBP_WEB_OTEL_ENABLED`, `RSLBP_WEB_GRACEFUL_SHUTDOWN_SECONDS`, and
-`RSLBP_WEB_READINESS_PAUSE_SECONDS`.
+All 19 variables share the compile-time `TPRESS_WEB_` prefix:
+`TPRESS_WEB_HOST`, `TPRESS_WEB_PORT`, `TPRESS_WEB_ROOT_PATH`,
+`TPRESS_WEB_LOG_LEVEL`, `TPRESS_WEB_LOG_FORMAT`, `TPRESS_WEB_CORS_ORIGINS`,
+`TPRESS_WEB_REQUEST_TIMEOUT_SECONDS`, `TPRESS_WEB_MAX_BODY_BYTES`,
+`TPRESS_WEB_RATE_LIMIT_PER_IP`, `TPRESS_WEB_RATE_LIMIT_PER_IP_BURST`,
+`TPRESS_WEB_RATE_LIMIT_MAX_ENTRIES`, `TPRESS_WEB_IDEMPOTENCY_TTL_SECONDS`,
+`TPRESS_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS`, `TPRESS_WEB_IDEMPOTENCY_MAX_ENTRIES`,
+`TPRESS_WEB_PROBLEM_BASE_URI`, `TPRESS_WEB_METRICS_ENABLED`,
+`TPRESS_WEB_OTEL_ENABLED`, `TPRESS_WEB_GRACEFUL_SHUTDOWN_SECONDS`, and
+`TPRESS_WEB_READINESS_PAUSE_SECONDS`.
 
 ## Contract & Client Recipes
 

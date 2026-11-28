@@ -7,11 +7,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use anstyle::{AnsiColor, Color, Style};
-use rs_launch_blueprint::{DomainError, ErrorCode, ErrorEnvelope, OutputFormat, Project};
 use serde::Serialize;
 use tabled::builder::Builder;
 use tabled::settings::Style as TableStyle;
 use tempfile::NamedTempFile;
+use template_press_rs::{DomainError, ErrorCode, ErrorEnvelope, OutputFormat, Project};
 
 use crate::args::{BuildInfo, render_version_line};
 use crate::rich::{TermCaps, escape_label, format_file_link};
@@ -23,7 +23,7 @@ pub const fn is_machine_format(format: OutputFormat) -> bool {
     matches!(format, OutputFormat::Json | OutputFormat::Name)
 }
 
-/// Resolve the active [`OutputFormat`] from explicit CLI flags, `RSLBP_OUTPUT`, `--json`, and
+/// Resolve the active [`OutputFormat`] from explicit CLI flags, `TPRESS_OUTPUT`, `--json`, and
 /// layered config (`R66` AC1–AC4).
 ///
 /// Rejects `--json` paired with any explicit `-o`/`--output <format>` (including `-o json`) with
@@ -299,7 +299,7 @@ impl CliView for VersionView {
     }
 }
 
-/// One diagnostic check row emitted by `rslbp diagnostics`.
+/// One diagnostic check row emitted by `tpress diagnostics`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DiagnosticCheck {
     /// Check identifier.
@@ -310,7 +310,7 @@ pub struct DiagnosticCheck {
     pub detail: String,
 }
 
-/// Renderable diagnostics report (`rslbp diagnostics`).
+/// Renderable diagnostics report (`tpress diagnostics`).
 #[derive(Debug, Clone, Serialize)]
 pub struct DiagnosticsReportView {
     /// Ordered diagnostic check results.
@@ -350,7 +350,7 @@ impl CliView for DiagnosticsReportView {
     }
 }
 
-/// Redacted diagnostics bundle (`rslbp diagnostics --bundle`).
+/// Redacted diagnostics bundle (`tpress diagnostics --bundle`).
 #[derive(Debug, Clone, Serialize)]
 pub struct DiagnosticsBundleView {
     /// Binary SemVer version.
@@ -372,7 +372,7 @@ pub struct DiagnosticsBundleView {
     /// Credential provenance when present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_source: Option<String>,
-    /// `RSLBP_*` environment variables with sensitive keys redacted to `[REDACTED]`.
+    /// `TPRESS_*` environment variables with sensitive keys redacted to `[REDACTED]`.
     pub env: BTreeMap<String, String>,
     /// Resolved default rotating log file path.
     pub log_file: String,
@@ -500,7 +500,7 @@ pub fn render_view(
     }
 }
 
-/// Render version output adhering to R60 F267 option (b): single line `rslbp <semver>\n` for
+/// Render version output adhering to R60 F267 option (b): single line `tpress <semver>\n` for
 /// human/name modes and `{"version","target","rustc"}` JSON for `-o json` / `--json`.
 pub fn render_version(format: OutputFormat, out: &mut dyn Write) -> io::Result<()> {
     match format {
@@ -603,7 +603,7 @@ fn render_markdown(view: &dyn CliView, out: &mut dyn Write) -> io::Result<()> {
 }
 
 fn port_io_error(source: io::Error) -> DomainError {
-    DomainError::Port(rs_launch_blueprint::PortError::Io { source })
+    DomainError::Port(template_press_rs::PortError::Io { source })
 }
 
 /// Atomically persist `bytes` to `target` using a same-directory [`NamedTempFile`] (`R66` AC12,

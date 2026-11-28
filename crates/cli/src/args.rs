@@ -9,8 +9,8 @@ use clap::error::ErrorKind;
 use clap::parser::ValueSource;
 use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
-use rs_launch_blueprint::{ColorPreference, LogLevel, OutputFormat};
 use serde::Serialize;
+use template_press_rs::{ColorPreference, LogLevel, OutputFormat};
 
 /// Static build metadata embedded at compile time by `build.rs` (`R60` F267).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -23,22 +23,22 @@ pub struct BuildInfo {
     pub rustc: &'static str,
 }
 
-/// Return compile-time build metadata for this `rslbp` binary.
+/// Return compile-time build metadata for this `tpress` binary.
 #[must_use]
 pub const fn build_info() -> BuildInfo {
     BuildInfo {
         version: env!("CARGO_PKG_VERSION"),
-        target: env!("RSLBP_BUILD_TARGET"),
-        rustc: env!("RSLBP_BUILD_RUSTC"),
+        target: env!("TPRESS_BUILD_TARGET"),
+        rustc: env!("TPRESS_BUILD_RUSTC"),
     }
 }
 
 /// Curated list of `(arg_id, env_var)` pairs permitted on [`Cli::command`] (`R60` AC5 / R5.4).
 pub const CURATED_ENV_VARS: &[(&str, &str)] = &[
-    ("output", "RSLBP_OUTPUT"),
-    ("log_level", "RSLBP_LOG_LEVEL"),
-    ("log_format", "RSLBP_LOG_FORMAT"),
-    ("config", "RSLBP_CONFIG"),
+    ("output", "TPRESS_OUTPUT"),
+    ("log_level", "TPRESS_LOG_LEVEL"),
+    ("log_format", "TPRESS_LOG_FORMAT"),
+    ("config", "TPRESS_CONFIG"),
 ];
 
 /// CLI value enum for `-o` / `--output` (`R66`).
@@ -139,7 +139,7 @@ pub struct GlobalArgs {
         short = 'o',
         long = "output",
         value_enum,
-        env = "RSLBP_OUTPUT",
+        env = "TPRESS_OUTPUT",
         global = true
     )]
     pub output: Option<OutputFormatArg>,
@@ -189,14 +189,19 @@ pub struct GlobalArgs {
     pub debug: bool,
 
     /// Explicit console diagnostic log level.
-    #[arg(long = "log-level", value_enum, env = "RSLBP_LOG_LEVEL", global = true)]
+    #[arg(
+        long = "log-level",
+        value_enum,
+        env = "TPRESS_LOG_LEVEL",
+        global = true
+    )]
     pub log_level: Option<LogLevelArg>,
 
     /// Console diagnostic log format.
     #[arg(
         long = "log-format",
         value_enum,
-        env = "RSLBP_LOG_FORMAT",
+        env = "TPRESS_LOG_FORMAT",
         global = true
     )]
     pub log_format: Option<LogFormatArg>,
@@ -216,7 +221,7 @@ pub struct GlobalArgs {
     #[arg(
         long = "config",
         value_name = "PATH",
-        env = "RSLBP_CONFIG",
+        env = "TPRESS_CONFIG",
         global = true
     )]
     pub config: Option<PathBuf>,
@@ -226,13 +231,13 @@ pub struct GlobalArgs {
     pub token_file: Option<PathBuf>,
 }
 
-/// Top-level `rslbp` command-line interface (`R60`).
+/// Top-level `tpress` command-line interface (`R60`).
 #[derive(Debug, Clone, Parser)]
 #[command(
-    name = "rslbp",
+    name = "tpress",
     version = env!("CARGO_PKG_VERSION"),
-    about = "Command-line interface for rs-launch-blueprint.",
-    long_about = "Command-line interface for rs-launch-blueprint.\n\nCommands follow a noun-verb structure (for example `rslbp project list`).\nResults are written to stdout; diagnostics, progress, prompts, and errors go to stderr.",
+    about = "Command-line interface for template-press-rs.",
+    long_about = "Command-line interface for template-press-rs.\n\nCommands follow a noun-verb structure (for example `tpress project list`).\nResults are written to stdout; diagnostics, progress, prompts, and errors go to stderr.",
     disable_version_flag = true
 )]
 pub struct Cli {
@@ -249,7 +254,7 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
-/// Top-level `rslbp` subcommands (`R60` AC8, AC9, AC10).
+/// Top-level `tpress` subcommands (`R60` AC8, AC9, AC10).
 #[derive(Debug, Clone, Subcommand)]
 pub enum Command {
     /// Manage project resources.
@@ -278,7 +283,7 @@ pub enum Command {
     },
 }
 
-/// `rslbp project` subcommand group.
+/// `tpress project` subcommand group.
 #[derive(Debug, Clone, Args)]
 pub struct ProjectCommand {
     /// Action to perform on project resources.
@@ -286,7 +291,7 @@ pub struct ProjectCommand {
     pub action: ProjectAction,
 }
 
-/// Verbs under `rslbp project`.
+/// Verbs under `tpress project`.
 #[derive(Debug, Clone, Subcommand)]
 pub enum ProjectAction {
     /// List project records, optionally filtered by workspace.
@@ -339,7 +344,7 @@ pub enum ProjectAction {
     },
 }
 
-/// `rslbp config` subcommand group.
+/// `tpress config` subcommand group.
 #[derive(Debug, Clone, Args)]
 pub struct ConfigCommand {
     /// Action to perform on configuration.
@@ -347,7 +352,7 @@ pub struct ConfigCommand {
     pub action: ConfigAction,
 }
 
-/// Verbs under `rslbp config`.
+/// Verbs under `tpress config`.
 #[derive(Debug, Clone, Subcommand)]
 pub enum ConfigAction {
     /// Show the effective merged configuration and contributing sources.
@@ -400,9 +405,9 @@ pub struct ParsedCli {
     pub output_flag_explicit: bool,
     /// `true` when `--color` was supplied explicitly on the command line.
     pub color_flag_explicit: bool,
-    /// `true` when `--config` was supplied explicitly on the command line (not `RSLBP_CONFIG`).
+    /// `true` when `--config` was supplied explicitly on the command line (not `TPRESS_CONFIG`).
     pub config_flag_explicit: bool,
-    /// `true` when `--log-level` was supplied explicitly on the command line (not `RSLBP_LOG_LEVEL`).
+    /// `true` when `--log-level` was supplied explicitly on the command line (not `TPRESS_LOG_LEVEL`).
     pub log_level_flag_explicit: bool,
 }
 
@@ -438,7 +443,7 @@ pub fn parse_cli(argv: &[OsString]) -> Result<ParsedCli, ParseShortCircuit> {
             let cli =
                 Cli::from_arg_matches(&matches).map_err(|err| ParseShortCircuit::UsageError {
                     message: clean_clap_message(&err.render().to_string()),
-                    hint: Some("run `rslbp --help` for usage".to_owned()),
+                    hint: Some("run `tpress --help` for usage".to_owned()),
                     error_format: sniff_format_from_argv(argv),
                 })?;
             Ok(ParsedCli {
@@ -453,14 +458,14 @@ pub fn parse_cli(argv: &[OsString]) -> Result<ParsedCli, ParseShortCircuit> {
             ErrorKind::DisplayHelp => Err(ParseShortCircuit::DisplayHelp(err.render().to_string())),
             _ => Err(ParseShortCircuit::UsageError {
                 message: clean_clap_message(&err.render().to_string()),
-                hint: Some("run `rslbp --help` for usage".to_owned()),
+                hint: Some("run `tpress --help` for usage".to_owned()),
                 error_format: sniff_format_from_argv(argv),
             }),
         },
     }
 }
 
-/// Render the conformant single-line `rslbp <semver>\n` version output via clap (`R60` F267).
+/// Render the conformant single-line `tpress <semver>\n` version output via clap (`R60` F267).
 #[must_use]
 pub fn render_version_line() -> String {
     Cli::command().render_version()
@@ -470,7 +475,7 @@ pub fn render_version_line() -> String {
 pub fn generate_completion(shell: Shell, out: &mut dyn Write) -> io::Result<()> {
     let mut cmd = Cli::command();
     let mut buf = Vec::new();
-    clap_complete::aot::generate(shell, &mut cmd, "rslbp", &mut buf);
+    clap_complete::aot::generate(shell, &mut cmd, "tpress", &mut buf);
     out.write_all(&buf)
 }
 

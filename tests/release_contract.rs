@@ -132,7 +132,7 @@ fn release_please_config_matches_r23_r24_r25_r68() {
     );
     assert_eq!(
         pkg["package-name"].as_str(),
-        Some("rs-launch-blueprint"),
+        Some("template-press-rs"),
         "package-name must match root crate"
     );
     assert_eq!(
@@ -243,7 +243,7 @@ fn release_please_config_matches_r23_r24_r25_r68() {
 #[test]
 fn workspace_manifests_and_release_manifest_versions_stay_consistent_f133_r22_r23_r25() {
     let root = repo_root();
-    let expected_version = rs_launch_blueprint::VERSION;
+    let expected_version = template_press_rs::VERSION;
     assert_eq!(expected_version, env!("CARGO_PKG_VERSION"));
 
     // R23 S6a/S6c: root workspace members must be literal paths (release-please Rust strategy
@@ -270,12 +270,12 @@ fn workspace_manifests_and_release_manifest_versions_stay_consistent_f133_r22_r2
     );
 
     // R23 S7c: every workspace manifest declares a literal string `[package] version`
-    // matching `rs_launch_blueprint::VERSION`, and every intra-workspace path dep matches it.
+    // matching `template_press_rs::VERSION`, and every intra-workspace path dep matches it.
     let workspace_pkgs = [
-        "rs-launch-blueprint",
-        "rs-launch-blueprint-core",
-        "rs-launch-blueprint-cli",
-        "rs-launch-blueprint-web",
+        "template-press-rs",
+        "template-press-rs-core",
+        "template-press-rs-cli",
+        "template-press-rs-web",
     ];
     for rel in [
         "Cargo.toml",
@@ -290,7 +290,7 @@ fn workspace_manifests_and_release_manifest_versions_stay_consistent_f133_r22_r2
             .unwrap_or_else(|| panic!("{rel} must declare literal string [package] version (R23)"));
         assert_eq!(
             ver, expected_version,
-            "{rel} [package] version drifted from rs_launch_blueprint::VERSION"
+            "{rel} [package] version drifted from template_press_rs::VERSION"
         );
         if let Some(deps) = doc.get("dependencies").and_then(toml::Value::as_table) {
             for dep_name in workspace_pkgs {
@@ -483,7 +483,7 @@ fn release_profile_and_dist_workspace_match_r68() {
         Some("macos-latest")
     );
 
-    // R68 CLI-only archive boundary: web-gated `rslbp-serve` must not be packaged into CLI archives.
+    // R68 CLI-only archive boundary: web-gated `tpress-serve` must not be packaged into CLI archives.
     assert!(
         dist.get("features").is_none() && dist.get("all-features").is_none(),
         "R68 leaves Cargo features at defaults so optional web surface is not enabled"
@@ -491,7 +491,7 @@ fn release_profile_and_dist_workspace_match_r68() {
     let binaries = dist
         .get("binaries")
         .and_then(toml::Value::as_table)
-        .expect("dist-workspace.toml must scope [dist.binaries] to rslbp only");
+        .expect("dist-workspace.toml must scope [dist.binaries] to tpress only");
     for triple in targets {
         let bins: Vec<&str> = binaries
             .get(triple)
@@ -502,8 +502,8 @@ fn release_profile_and_dist_workspace_match_r68() {
             .collect();
         assert_eq!(
             bins,
-            vec!["rslbp"],
-            "release archive for {triple} must contain only rslbp (not web-gated rslbp-serve)"
+            vec!["tpress"],
+            "release archive for {triple} must contain only tpress (not web-gated tpress-serve)"
         );
     }
 }
@@ -591,16 +591,16 @@ fn packed_artifact_guards_pass_and_discriminate_faults_r26() {
     );
     assert!(
         !root
-            .join("ci/expected-packed-files/rs-launch-blueprint-web.txt")
+            .join("ci/expected-packed-files/template-press-rs-web.txt")
             .exists(),
         "unpublishable crates/web must not have a packed-files baseline"
     );
 
     // Expectation files exist for all 3 publishable crates and file lists are byte-sorted (LC_ALL=C).
     for (pkg, expect_cargo_lock) in [
-        ("rs-launch-blueprint-core", false),
-        ("rs-launch-blueprint", false),
-        ("rs-launch-blueprint-cli", true),
+        ("template-press-rs-core", false),
+        ("template-press-rs", false),
+        ("template-press-rs-cli", true),
     ] {
         let files_rel = format!("ci/expected-packed-files/{pkg}.txt");
         let files_txt = read_repo_file(&root, &files_rel);
@@ -736,7 +736,7 @@ fn packed_artifact_guards_pass_and_discriminate_faults_r26() {
             "--no-verify",
             "--offline",
             "-p",
-            "rs-launch-blueprint-cli",
+            "template-press-rs-cli",
         ])
         .current_dir(fault_ws.path())
         .env("CARGO_TARGET_DIR", fault_target.path())
@@ -744,7 +744,7 @@ fn packed_artifact_guards_pass_and_discriminate_faults_r26() {
         .expect("run guard on fault A");
     assert!(
         !out_a.status.success(),
-        "R26 Fault A (pruned rslbp binary) must fail check-packed-artifacts.sh"
+        "R26 Fault A (pruned tpress binary) must fail check-packed-artifacts.sh"
     );
     fs::write(&cli_cargo, &orig_cli_cargo).expect("restore crates/cli/Cargo.toml");
 
@@ -762,7 +762,7 @@ fn packed_artifact_guards_pass_and_discriminate_faults_r26() {
             "--no-verify",
             "--offline",
             "-p",
-            "rs-launch-blueprint",
+            "template-press-rs",
         ])
         .current_dir(fault_ws.path())
         .env("CARGO_TARGET_DIR", fault_target.path())
@@ -787,7 +787,7 @@ fn packed_artifact_guards_pass_and_discriminate_faults_r26() {
             "--no-verify",
             "--offline",
             "-p",
-            "rs-launch-blueprint",
+            "template-press-rs",
         ])
         .current_dir(fault_ws.path())
         .env("CARGO_TARGET_DIR", fault_target.path())
@@ -871,8 +871,8 @@ fn release_publish_and_container_workflows_and_docs_match_p11_contract() {
         "git merge-base --is-ancestor",
         "scripts/check-packed-artifacts.sh",
         "obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9",
-        "package: rs-launch-blueprint-core",
-        "package: rs-launch-blueprint",
+        "package: template-press-rs-core",
+        "package: template-press-rs",
         "feature-group: all-features",
         "cargo publish --workspace --dry-run --locked",
         "credential-preflight:",
@@ -952,7 +952,7 @@ fn release_publish_and_container_workflows_and_docs_match_p11_contract() {
         "crates.io",
         "cargo-dist",
         "dist-workspace.toml",
-        "ghcr.io/smorinlabs/rs-launch-blueprint",
+        "ghcr.io/smorinlabs/template-press-rs",
         "1a-A",
         "R51",
         "RELEASE_PLEASE_CLIENT_ID",
@@ -960,9 +960,9 @@ fn release_publish_and_container_workflows_and_docs_match_p11_contract() {
         "RELEASE_PLEASE_APP_TOKEN",
         "CRATES_IO_TOKEN",
         "crates-io",
-        "cargo add rs-launch-blueprint",
-        "cargo binstall rs-launch-blueprint-cli",
-        "cargo install --locked rs-launch-blueprint-cli",
+        "cargo add template-press-rs",
+        "cargo binstall template-press-rs-cli",
+        "cargo install --locked template-press-rs-cli",
         "@sha256:",
     ] {
         assert!(

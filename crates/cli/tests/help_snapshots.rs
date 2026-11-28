@@ -1,4 +1,4 @@
-//! Recursive `insta` CLI `--help` snapshots for every command in the `rslbp` tree (`R33` F123).
+//! Recursive `insta` CLI `--help` snapshots for every command in the `tpress` tree (`R33` F123).
 //!
 //! Snapshots pin the rendered long-help output at a fixed terminal width (`100` columns) so
 //! unintended flag, alias, env-var, or help-prose regressions fail immediately in CI.
@@ -12,18 +12,18 @@
 //! Pending `.snap.new` / `.pending-snap` files are gitignored and must never be committed.
 
 use clap::{Command, CommandFactory};
-use rs_launch_blueprint_cli::Cli;
+use template_press_rs_cli::Cli;
 
 fn normalize_command(mut cmd: Command) -> Command {
     cmd = cmd.term_width(100).max_term_width(100);
-    // Prevent ambient developer RSLBP_* environment values from leaking into snapshots.
+    // Prevent ambient developer TPRESS_* environment values from leaking into snapshots.
     cmd = cmd.mut_args(|arg| arg.hide_env_values(true));
     cmd
 }
 
 fn collect_help_snapshots(cmd: &Command, path: &mut Vec<String>, out: &mut Vec<(String, String)>) {
     let mut rendered_cmd = normalize_command(cmd.clone());
-    // Set bin_name so subcommand Usage lines render `rslbp project list [OPTIONS]` cleanly.
+    // Set bin_name so subcommand Usage lines render `tpress project list [OPTIONS]` cleanly.
     let bin_name = path.join(" ");
     rendered_cmd = rendered_cmd.bin_name(bin_name);
     let help = rendered_cmd.render_long_help().to_string();
@@ -53,7 +53,7 @@ fn cli_help_tree_snapshots() {
 
     assert!(
         snapshots.len() >= 10,
-        "expected full rslbp command tree snapshots, got {}",
+        "expected full tpress command tree snapshots, got {}",
         snapshots.len()
     );
 

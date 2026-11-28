@@ -1,4 +1,4 @@
-# Public GHCR container publishing for the optional `rslbp-serve` web image.
+# Public GHCR container publishing for the optional `tpress-serve` web image.
 #
 # Owner review-gate ruling 1a-A (2026-11-27, docs/superpowers/specs/2026-11-27-rs-implementation-roadmap-design.md):
 # OVERRIDE of R51 (member 5, no registry publication) to publish the `linux/amd64` container

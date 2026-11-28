@@ -2663,110 +2663,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rs-launch-blueprint"
-version = "0.1.0"
-dependencies = [
- "apple-native-keyring-store",
- "httpmock",
- "keyring-core",
- "proptest",
- "rs-launch-blueprint-core",
- "secrecy",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
- "tracing",
- "ureq",
- "zbus-secret-service-keyring-store",
- "zeroize",
-]
-
-[[package]]
-name = "rs-launch-blueprint-cli"
-version = "0.1.0"
-dependencies = [
- "anstream",
- "anstyle",
- "anstyle-hyperlink",
- "anyhow",
- "arboard",
- "assert_cmd",
- "clap",
- "clap_complete",
- "httpmock",
- "indicatif",
- "inquire",
- "insta",
- "percent-encoding",
- "predicates",
- "proptest",
- "rs-launch-blueprint",
- "serde",
- "serde_json",
- "shlex",
- "signal-hook 0.4.6",
- "supports-hyperlinks",
- "tabled",
- "tempfile",
- "thiserror",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "rs-launch-blueprint-core"
-version = "0.1.0"
-dependencies = [
- "etcetera",
- "mockall",
- "secrecy",
- "serde",
- "thiserror",
- "toml",
- "toml_edit",
- "tracing",
- "zeroize",
-]
-
-[[package]]
-name = "rs-launch-blueprint-web"
-version = "0.1.0"
-dependencies = [
- "assert_cmd",
- "axum",
- "base64 0.23.1",
- "clap",
- "expectorate",
- "http-body",
- "httpmock",
- "metrics",
- "metrics-exporter-prometheus",
- "oas3",
- "opentelemetry",
- "opentelemetry-http",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
- "predicates",
- "problem_details",
- "proptest",
- "rs-launch-blueprint",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror",
- "tokio",
- "tower",
- "tower-http 0.7.1",
- "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
- "utoipa",
- "utoipa-axum",
-]
-
-[[package]]
 name = "rustc_version"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3247,6 +3143,110 @@ dependencies = [
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "template-press-rs"
+version = "0.1.0"
+dependencies = [
+ "apple-native-keyring-store",
+ "httpmock",
+ "keyring-core",
+ "proptest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "template-press-rs-core",
+ "toml",
+ "tracing",
+ "ureq",
+ "zbus-secret-service-keyring-store",
+ "zeroize",
+]
+
+[[package]]
+name = "template-press-rs-cli"
+version = "0.1.0"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "anstyle-hyperlink",
+ "anyhow",
+ "arboard",
+ "assert_cmd",
+ "clap",
+ "clap_complete",
+ "httpmock",
+ "indicatif",
+ "inquire",
+ "insta",
+ "percent-encoding",
+ "predicates",
+ "proptest",
+ "serde",
+ "serde_json",
+ "shlex",
+ "signal-hook 0.4.6",
+ "supports-hyperlinks",
+ "tabled",
+ "tempfile",
+ "template-press-rs",
+ "thiserror",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "template-press-rs-core"
+version = "0.1.0"
+dependencies = [
+ "etcetera",
+ "mockall",
+ "secrecy",
+ "serde",
+ "thiserror",
+ "toml",
+ "toml_edit",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "template-press-rs-web"
+version = "0.1.0"
+dependencies = [
+ "assert_cmd",
+ "axum",
+ "base64 0.23.1",
+ "clap",
+ "expectorate",
+ "http-body",
+ "httpmock",
+ "metrics",
+ "metrics-exporter-prometheus",
+ "oas3",
+ "opentelemetry",
+ "opentelemetry-http",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "predicates",
+ "problem_details",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "template-press-rs",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "utoipa",
+ "utoipa-axum",
 ]
 
 [[package]]

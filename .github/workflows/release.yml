@@ -4,9 +4,9 @@
 # and the Cargo workspace without building or publishing artifacts.
 # On `v*` release tags (created by `release-please` alongside a draft GitHub Release):
 #   1. `plan` validates the tag and initializes the `dist` host plan.
-#   2. `build-local-artifacts` builds `rslbp` archives and SHA-256 checksums for all three
+#   2. `build-local-artifacts` builds `tpress` archives and SHA-256 checksums for all three
 #      R68 targets (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`).
-#   3. `build-global-artifacts` generates `rs-launch-blueprint-installer.sh`, `source.tar.gz`,
+#   3. `build-global-artifacts` generates `template-press-rs-installer.sh`, `source.tar.gz`,
 #      `sha256.sum`, and `dist-manifest.json`.
 #   4. `host` verifies tag ancestry on `origin/main`, uploads all assets to the draft GitHub
 #      Release, and undrafts it (`--draft=false`). When `RELEASE_PLEASE_CLIENT_ID` +

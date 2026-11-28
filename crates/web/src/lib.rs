@@ -1,19 +1,19 @@
 //! Optional Axum HTTP web service binary crate and middleware (`R69`–`R78`, `R80`, `OV-18`).
 //!
-//! Marked `publish = false`: this crate owns the deployment HTTP server (`rslbp-serve`),
+//! Marked `publish = false`: this crate owns the deployment HTTP server (`tpress-serve`),
 //! idempotency store, OpenTelemetry tracing pipeline, and Axum middleware stack, depending
-//! strictly on the standalone library crate `rs-launch-blueprint` and never on `crates/cli`.
+//! strictly on the standalone library crate `template-press-rs` and never on `crates/cli`.
 //!
 //! All internal modules are private and re-exported through this curated crate root (`R04`).
 //!
 //! Internal modules cannot be deep-imported by external consumers (`R04`):
 //!
 //! ```compile_fail,E0603
-//! use rs_launch_blueprint_web::settings::WebSettings;
+//! use template_press_rs_web::settings::WebSettings;
 //! ```
 //!
 //! ```compile_fail,E0603
-//! use rs_launch_blueprint_web::problems::WebError;
+//! use template_press_rs_web::problems::WebError;
 //! ```
 
 mod composition;

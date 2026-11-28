@@ -1,2 +1,0 @@
-//// Licensed under MIT
-//! docs

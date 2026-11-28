@@ -1,4 +1,4 @@
-# Contributing to Rs Launch Blueprint
+# Contributing to Template Press RS
 
 Thank you for contributing! This guide covers local setup, quality gates,
 commit conventions, and how pull-request reviews work in this repository.

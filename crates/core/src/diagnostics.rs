@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn run_diagnostics_reports_warn_for_missing_config_and_token_and_redacts_paths() {
         let diag = run_diagnostics(&DiagnosticsContext {
-            config_path: Path::new("/nonexistent-dir/secret-path/rslbp_config.toml"),
+            config_path: Path::new("/nonexistent-dir/secret-path/tpress_config.toml"),
             token_source: None,
             token_error: None,
         });

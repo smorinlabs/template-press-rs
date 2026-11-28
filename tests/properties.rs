@@ -9,11 +9,11 @@ use std::num::NonZeroU32;
 use std::str::FromStr;
 
 use proptest::prelude::*;
-use rs_launch_blueprint::{
+use tempfile::TempDir;
+use template_press_rs::{
     ColorPreference, ConfigDiscoveryInputs, ErrorCode, ErrorEnvelope, FileLogFormat, LogLevel,
     OutputFormat, Paths, Project, load_config, set_config_value,
 };
-use tempfile::TempDir;
 
 /// Non-control Unicode text strategy matching py's alphabet narrowing so
 /// properties test our serialization round-trip rather than control-byte quirks.
@@ -120,7 +120,7 @@ proptest! {
         comment_body in "[A-Za-z0-9 _-]{1,24}",
     ) {
         let tmp = TempDir::new().expect("temp dir");
-        let cfg_path = tmp.path().join("rslbp_config.toml");
+        let cfg_path = tmp.path().join("tpress_config.toml");
         let header_comment = format!("# {comment_body}");
         fs::write(&cfg_path, format!("{header_comment}\n[output]\nformat = \"table\"\n"))
             .expect("seed config");

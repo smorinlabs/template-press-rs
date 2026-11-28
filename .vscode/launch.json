@@ -9,9 +9,9 @@
         "args": [
           "build",
           "--package",
-          "rs-launch-blueprint",
+          "template-press-rs",
           "--bin",
-          "rslbp"
+          "tpress"
         ]
       },
       "cwd": "${workspaceFolder}",
@@ -25,9 +25,9 @@
         "args": [
           "build",
           "--package",
-          "rs-launch-blueprint",
+          "template-press-rs",
           "--bin",
-          "rslbp"
+          "tpress"
         ]
       },
       "args": ["--help"],
@@ -35,18 +35,18 @@
       "sourceLanguages": ["rust"]
     },
     {
-      "name": "Web: Launch (rslbp-serve)",
+      "name": "Web: Launch (tpress-serve)",
       "type": "lldb",
       "request": "launch",
       "cargo": {
         "args": [
           "build",
           "--package",
-          "rs-launch-blueprint",
+          "template-press-rs",
           "--features",
           "web",
           "--bin",
-          "rslbp-serve"
+          "tpress-serve"
         ]
       },
       "cwd": "${workspaceFolder}",

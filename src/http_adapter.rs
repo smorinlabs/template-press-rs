@@ -10,10 +10,10 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rs_launch_blueprint_core::{
+use serde::{Deserialize, Serialize};
+use template_press_rs_core::{
     CreateProjectInput, PortError, Project, ProjectQuery, ProjectsPort, Token,
 };
-use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 /// Default global request timeout applied by [`HttpProjectsPort::new`].
@@ -30,7 +30,7 @@ pub type HeaderInjector = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
 /// The internal module cannot be deep-imported by external consumers (`R04`):
 ///
 /// ```compile_fail,E0603
-/// use rs_launch_blueprint::http_adapter::HttpProjectsPort;
+/// use template_press_rs::http_adapter::HttpProjectsPort;
 /// ```
 pub struct HttpProjectsPort {
     base_url: String,

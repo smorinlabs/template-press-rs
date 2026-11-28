@@ -12,7 +12,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use axum::http::HeaderValue;
-use rs_launch_blueprint::{ErrorCode, LogLevel, TOOL_NAME};
+use template_press_rs::{ErrorCode, LogLevel, TOOL_NAME};
 use thiserror::Error;
 
 use crate::idempotency_store::{
@@ -41,14 +41,14 @@ const PREFIX_BYTES: [u8; PREFIX_LEN] = {
     buf
 };
 
-/// Compile-time derived environment variable prefix (`RSLBP_WEB_`, derived from [`TOOL_NAME`], `R77`).
+/// Compile-time derived environment variable prefix (`TPRESS_WEB_`, derived from [`TOOL_NAME`], `R77`).
 pub const WEB_ENV_PREFIX: &str = match std::str::from_utf8(&PREFIX_BYTES) {
     Ok(s) => s,
     Err(_) => panic!("TOOL_NAME must be valid UTF-8"),
 };
 
 /// Default RFC 2606 `.invalid` placeholder URI base for RFC 9457 `type` fields (`R70`, `R77`).
-pub const DEFAULT_PROBLEM_BASE_URI: &str = "https://problems.rs-launch-blueprint.invalid";
+pub const DEFAULT_PROBLEM_BASE_URI: &str = "https://problems.template-press-rs.invalid";
 
 /// Default maximum buffered HTTP request body size (`1 MiB`, `R75`).
 pub const DEFAULT_MAX_BODY_BYTES: usize = 1_048_576;
@@ -59,29 +59,29 @@ pub const DEFAULT_REQUEST_TIMEOUT_SECONDS: u64 = 30;
 /// Default graceful shutdown budget (`8 s`, `R69`, `R77`).
 pub const DEFAULT_GRACEFUL_SHUTDOWN_SECONDS: u64 = 8;
 
-/// Every registered `RSLBP_WEB_*` environment variable name (`R77` AC11, AC13).
+/// Every registered `TPRESS_WEB_*` environment variable name (`R77` AC11, AC13).
 ///
 /// Deliberately contains no secret-shaped variables and no applicability-switch variables.
 pub const WEB_ENV_VARS: &[&str] = &[
-    "RSLBP_WEB_HOST",
-    "RSLBP_WEB_PORT",
-    "RSLBP_WEB_ROOT_PATH",
-    "RSLBP_WEB_LOG_LEVEL",
-    "RSLBP_WEB_LOG_FORMAT",
-    "RSLBP_WEB_CORS_ORIGINS",
-    "RSLBP_WEB_REQUEST_TIMEOUT_SECONDS",
-    "RSLBP_WEB_MAX_BODY_BYTES",
-    "RSLBP_WEB_RATE_LIMIT_PER_IP",
-    "RSLBP_WEB_RATE_LIMIT_PER_IP_BURST",
-    "RSLBP_WEB_RATE_LIMIT_MAX_ENTRIES",
-    "RSLBP_WEB_IDEMPOTENCY_TTL_SECONDS",
-    "RSLBP_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS",
-    "RSLBP_WEB_IDEMPOTENCY_MAX_ENTRIES",
-    "RSLBP_WEB_PROBLEM_BASE_URI",
-    "RSLBP_WEB_METRICS_ENABLED",
-    "RSLBP_WEB_OTEL_ENABLED",
-    "RSLBP_WEB_GRACEFUL_SHUTDOWN_SECONDS",
-    "RSLBP_WEB_READINESS_PAUSE_SECONDS",
+    "TPRESS_WEB_HOST",
+    "TPRESS_WEB_PORT",
+    "TPRESS_WEB_ROOT_PATH",
+    "TPRESS_WEB_LOG_LEVEL",
+    "TPRESS_WEB_LOG_FORMAT",
+    "TPRESS_WEB_CORS_ORIGINS",
+    "TPRESS_WEB_REQUEST_TIMEOUT_SECONDS",
+    "TPRESS_WEB_MAX_BODY_BYTES",
+    "TPRESS_WEB_RATE_LIMIT_PER_IP",
+    "TPRESS_WEB_RATE_LIMIT_PER_IP_BURST",
+    "TPRESS_WEB_RATE_LIMIT_MAX_ENTRIES",
+    "TPRESS_WEB_IDEMPOTENCY_TTL_SECONDS",
+    "TPRESS_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS",
+    "TPRESS_WEB_IDEMPOTENCY_MAX_ENTRIES",
+    "TPRESS_WEB_PROBLEM_BASE_URI",
+    "TPRESS_WEB_METRICS_ENABLED",
+    "TPRESS_WEB_OTEL_ENABLED",
+    "TPRESS_WEB_GRACEFUL_SHUTDOWN_SECONDS",
+    "TPRESS_WEB_READINESS_PAUSE_SECONDS",
 ];
 
 /// Validation failure raised while loading [`WebSettings`] (`R77`, maps to `RSLB203` / exit `2`).
@@ -122,43 +122,43 @@ impl SettingsError {
 /// Complete, validated configuration for the optional HTTP web service (`R77`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSettings {
-    /// Listen IP address (`RSLBP_WEB_HOST`, default `127.0.0.1`).
+    /// Listen IP address (`TPRESS_WEB_HOST`, default `127.0.0.1`).
     pub host: IpAddr,
-    /// Listen TCP port (`RSLBP_WEB_PORT`, default `8000`, `0` selects an ephemeral OS port).
+    /// Listen TCP port (`TPRESS_WEB_PORT`, default `8000`, `0` selects an ephemeral OS port).
     pub port: u16,
     /// Optional reverse-proxy mount prefix (e.g. `"/api"`, never containing a version segment).
     pub root_path: String,
-    /// Service diagnostic log level (`RSLBP_WEB_LOG_LEVEL`, default `info`).
+    /// Service diagnostic log level (`TPRESS_WEB_LOG_LEVEL`, default `info`).
     pub log_level: LogLevel,
-    /// Concrete service log format (`RSLBP_WEB_LOG_FORMAT`, default `json`, rejects `auto`).
+    /// Concrete service log format (`TPRESS_WEB_LOG_FORMAT`, default `json`, rejects `auto`).
     pub log_format: ServiceLogFormat,
-    /// Allowed browser CORS origins (`RSLBP_WEB_CORS_ORIGINS`, empty disables CORS middleware).
+    /// Allowed browser CORS origins (`TPRESS_WEB_CORS_ORIGINS`, empty disables CORS middleware).
     pub cors_origins: Vec<HeaderValue>,
-    /// End-to-end request timeout (`RSLBP_WEB_REQUEST_TIMEOUT_SECONDS`, default `30 s`).
+    /// End-to-end request timeout (`TPRESS_WEB_REQUEST_TIMEOUT_SECONDS`, default `30 s`).
     pub request_timeout: Duration,
-    /// Maximum buffered request/response body cap (`RSLBP_WEB_MAX_BODY_BYTES`, default `1 MiB`).
+    /// Maximum buffered request/response body cap (`TPRESS_WEB_MAX_BODY_BYTES`, default `1 MiB`).
     pub max_body_bytes: usize,
-    /// Sustained per-IP rate limit policy (`RSLBP_WEB_RATE_LIMIT_PER_IP`, default `10/second`).
+    /// Sustained per-IP rate limit policy (`TPRESS_WEB_RATE_LIMIT_PER_IP`, default `10/second`).
     pub rate_limit_per_ip: RateLimitPolicy,
-    /// Burst ceiling paired with `rate_limit_per_ip` (`RSLBP_WEB_RATE_LIMIT_PER_IP_BURST`, default `20`).
+    /// Burst ceiling paired with `rate_limit_per_ip` (`TPRESS_WEB_RATE_LIMIT_PER_IP_BURST`, default `20`).
     pub rate_limit_per_ip_burst: NonZeroU32,
-    /// Maximum tracked client IP buckets (`RSLBP_WEB_RATE_LIMIT_MAX_ENTRIES`, default `10_000`).
+    /// Maximum tracked client IP buckets (`TPRESS_WEB_RATE_LIMIT_MAX_ENTRIES`, default `10_000`).
     pub rate_limit_max_entries: NonZeroUsize,
-    /// Retention TTL for completed idempotency entries (`RSLBP_WEB_IDEMPOTENCY_TTL_SECONDS`).
+    /// Retention TTL for completed idempotency entries (`TPRESS_WEB_IDEMPOTENCY_TTL_SECONDS`).
     pub idempotency_ttl: Duration,
-    /// In-flight claim expiry deadline (`RSLBP_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS`).
+    /// In-flight claim expiry deadline (`TPRESS_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS`).
     pub idempotency_in_flight: Duration,
-    /// Maximum idempotency store entry capacity (`RSLBP_WEB_IDEMPOTENCY_MAX_ENTRIES`).
+    /// Maximum idempotency store entry capacity (`TPRESS_WEB_IDEMPOTENCY_MAX_ENTRIES`).
     pub idempotency_max_entries: NonZeroUsize,
-    /// HTTPS base URI prefix for RFC 9457 `type` fields (`RSLBP_WEB_PROBLEM_BASE_URI`).
+    /// HTTPS base URI prefix for RFC 9457 `type` fields (`TPRESS_WEB_PROBLEM_BASE_URI`).
     pub problem_base_uri: String,
     /// Whether `/metrics` telemetry endpoint is enabled when `metrics` feature is built (P09).
     pub metrics_enabled: bool,
     /// Whether OpenTelemetry tracing export is enabled when `otel` feature is built (P09).
     pub otel_enabled: bool,
-    /// Total graceful shutdown deadline (`RSLBP_WEB_GRACEFUL_SHUTDOWN_SECONDS`, default `8 s`).
+    /// Total graceful shutdown deadline (`TPRESS_WEB_GRACEFUL_SHUTDOWN_SECONDS`, default `8 s`).
     pub graceful_shutdown: Duration,
-    /// Pre-drain readiness pause while `/readyz` returns `503` (`RSLBP_WEB_READINESS_PAUSE_SECONDS`).
+    /// Pre-drain readiness pause while `/readyz` returns `503` (`TPRESS_WEB_READINESS_PAUSE_SECONDS`).
     pub readiness_pause: Duration,
 }
 
@@ -226,63 +226,63 @@ impl WebSettings {
 
         let mut s = Self::default();
 
-        if let Some(val) = map.get("RSLBP_WEB_HOST") {
+        if let Some(val) = map.get("TPRESS_WEB_HOST") {
             s.host = IpAddr::from_str(val).map_err(|_| SettingsError::InvalidValue {
-                var: "RSLBP_WEB_HOST".to_owned(),
+                var: "TPRESS_WEB_HOST".to_owned(),
                 value: val.clone(),
                 expected: "a valid IPv4 or IPv6 address (e.g. 127.0.0.1 or ::1)".to_owned(),
             })?;
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_PORT") {
+        if let Some(val) = map.get("TPRESS_WEB_PORT") {
             s.port = val
                 .parse::<u16>()
                 .map_err(|_| SettingsError::InvalidValue {
-                    var: "RSLBP_WEB_PORT".to_owned(),
+                    var: "TPRESS_WEB_PORT".to_owned(),
                     value: val.clone(),
                     expected: "an integer in 0..=65535".to_owned(),
                 })?;
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_ROOT_PATH") {
+        if let Some(val) = map.get("TPRESS_WEB_ROOT_PATH") {
             validate_root_path(val)?;
             s.root_path = val.clone();
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_LOG_LEVEL") {
+        if let Some(val) = map.get("TPRESS_WEB_LOG_LEVEL") {
             s.log_level = LogLevel::from_str(val).map_err(|_| SettingsError::InvalidValue {
-                var: "RSLBP_WEB_LOG_LEVEL".to_owned(),
+                var: "TPRESS_WEB_LOG_LEVEL".to_owned(),
                 value: val.clone(),
                 expected: "one of: off, error, warn, info, debug, trace".to_owned(),
             })?;
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_LOG_FORMAT") {
+        if let Some(val) = map.get("TPRESS_WEB_LOG_FORMAT") {
             s.log_format =
                 ServiceLogFormat::from_str(val).map_err(|_| SettingsError::InvalidValue {
-                    var: "RSLBP_WEB_LOG_FORMAT".to_owned(),
+                    var: "TPRESS_WEB_LOG_FORMAT".to_owned(),
                     value: val.clone(),
                     expected: "one of: json, console ('auto' is rejected for services)".to_owned(),
                 })?;
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_CORS_ORIGINS") {
+        if let Some(val) = map.get("TPRESS_WEB_CORS_ORIGINS") {
             s.cors_origins = parse_cors_origins(val)?;
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_REQUEST_TIMEOUT_SECONDS") {
-            let secs = parse_positive_u64("RSLBP_WEB_REQUEST_TIMEOUT_SECONDS", val)?;
+        if let Some(val) = map.get("TPRESS_WEB_REQUEST_TIMEOUT_SECONDS") {
+            let secs = parse_positive_u64("TPRESS_WEB_REQUEST_TIMEOUT_SECONDS", val)?;
             s.request_timeout = Duration::from_secs(secs);
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_MAX_BODY_BYTES") {
-            s.max_body_bytes = parse_positive_usize("RSLBP_WEB_MAX_BODY_BYTES", val)?;
+        if let Some(val) = map.get("TPRESS_WEB_MAX_BODY_BYTES") {
+            s.max_body_bytes = parse_positive_usize("TPRESS_WEB_MAX_BODY_BYTES", val)?;
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_RATE_LIMIT_PER_IP") {
+        if let Some(val) = map.get("TPRESS_WEB_RATE_LIMIT_PER_IP") {
             let parsed =
                 RateLimitPolicy::from_str(val).map_err(|err| SettingsError::InvalidValue {
-                    var: "RSLBP_WEB_RATE_LIMIT_PER_IP".to_owned(),
+                    var: "TPRESS_WEB_RATE_LIMIT_PER_IP".to_owned(),
                     value: val.clone(),
                     expected: format!(
                         "a positive '<count>/<unit>' rate (e.g. 10/second; {err}); rate limiting cannot be disabled"
@@ -291,57 +291,57 @@ impl WebSettings {
             s.rate_limit_per_ip = parsed;
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_RATE_LIMIT_PER_IP_BURST") {
-            let burst = parse_positive_u32("RSLBP_WEB_RATE_LIMIT_PER_IP_BURST", val)?;
+        if let Some(val) = map.get("TPRESS_WEB_RATE_LIMIT_PER_IP_BURST") {
+            let burst = parse_positive_u32("TPRESS_WEB_RATE_LIMIT_PER_IP_BURST", val)?;
             s.rate_limit_per_ip_burst = burst;
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_RATE_LIMIT_MAX_ENTRIES") {
-            let cap = parse_positive_usize("RSLBP_WEB_RATE_LIMIT_MAX_ENTRIES", val)?;
+        if let Some(val) = map.get("TPRESS_WEB_RATE_LIMIT_MAX_ENTRIES") {
+            let cap = parse_positive_usize("TPRESS_WEB_RATE_LIMIT_MAX_ENTRIES", val)?;
             if let Some(nz) = NonZeroUsize::new(cap) {
                 s.rate_limit_max_entries = nz;
             }
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_IDEMPOTENCY_TTL_SECONDS") {
-            let secs = parse_positive_u64("RSLBP_WEB_IDEMPOTENCY_TTL_SECONDS", val)?;
+        if let Some(val) = map.get("TPRESS_WEB_IDEMPOTENCY_TTL_SECONDS") {
+            let secs = parse_positive_u64("TPRESS_WEB_IDEMPOTENCY_TTL_SECONDS", val)?;
             s.idempotency_ttl = Duration::from_secs(secs);
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS") {
-            let secs = parse_positive_u64("RSLBP_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS", val)?;
+        if let Some(val) = map.get("TPRESS_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS") {
+            let secs = parse_positive_u64("TPRESS_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS", val)?;
             s.idempotency_in_flight = Duration::from_secs(secs);
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_IDEMPOTENCY_MAX_ENTRIES") {
-            let cap = parse_positive_usize("RSLBP_WEB_IDEMPOTENCY_MAX_ENTRIES", val)?;
+        if let Some(val) = map.get("TPRESS_WEB_IDEMPOTENCY_MAX_ENTRIES") {
+            let cap = parse_positive_usize("TPRESS_WEB_IDEMPOTENCY_MAX_ENTRIES", val)?;
             if let Some(nz) = NonZeroUsize::new(cap) {
                 s.idempotency_max_entries = nz;
             }
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_PROBLEM_BASE_URI") {
+        if let Some(val) = map.get("TPRESS_WEB_PROBLEM_BASE_URI") {
             s.problem_base_uri = validate_problem_base_uri(val)?;
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_METRICS_ENABLED") {
-            s.metrics_enabled = parse_bool("RSLBP_WEB_METRICS_ENABLED", val)?;
+        if let Some(val) = map.get("TPRESS_WEB_METRICS_ENABLED") {
+            s.metrics_enabled = parse_bool("TPRESS_WEB_METRICS_ENABLED", val)?;
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_OTEL_ENABLED") {
-            s.otel_enabled = parse_bool("RSLBP_WEB_OTEL_ENABLED", val)?;
+        if let Some(val) = map.get("TPRESS_WEB_OTEL_ENABLED") {
+            s.otel_enabled = parse_bool("TPRESS_WEB_OTEL_ENABLED", val)?;
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_GRACEFUL_SHUTDOWN_SECONDS") {
-            let secs = parse_positive_u64("RSLBP_WEB_GRACEFUL_SHUTDOWN_SECONDS", val)?;
+        if let Some(val) = map.get("TPRESS_WEB_GRACEFUL_SHUTDOWN_SECONDS") {
+            let secs = parse_positive_u64("TPRESS_WEB_GRACEFUL_SHUTDOWN_SECONDS", val)?;
             s.graceful_shutdown = Duration::from_secs(secs);
         }
 
-        if let Some(val) = map.get("RSLBP_WEB_READINESS_PAUSE_SECONDS") {
+        if let Some(val) = map.get("TPRESS_WEB_READINESS_PAUSE_SECONDS") {
             let secs = val
                 .parse::<u64>()
                 .map_err(|_| SettingsError::InvalidValue {
-                    var: "RSLBP_WEB_READINESS_PAUSE_SECONDS".to_owned(),
+                    var: "TPRESS_WEB_READINESS_PAUSE_SECONDS".to_owned(),
                     value: val.clone(),
                     expected: "a non-negative integer number of seconds".to_owned(),
                 })?;
@@ -351,7 +351,7 @@ impl WebSettings {
         if s.readiness_pause >= s.graceful_shutdown {
             return Err(SettingsError::InvalidCombination {
                 message: format!(
-                    "RSLBP_WEB_READINESS_PAUSE_SECONDS ({}s) must be strictly less than RSLBP_WEB_GRACEFUL_SHUTDOWN_SECONDS ({}s)",
+                    "TPRESS_WEB_READINESS_PAUSE_SECONDS ({}s) must be strictly less than TPRESS_WEB_GRACEFUL_SHUTDOWN_SECONDS ({}s)",
                     s.readiness_pause.as_secs(),
                     s.graceful_shutdown.as_secs()
                 ),
@@ -385,7 +385,7 @@ impl WebSettings {
 fn validate_root_path(val: &str) -> Result<(), SettingsError> {
     if !val.starts_with('/') {
         return Err(SettingsError::InvalidValue {
-            var: "RSLBP_WEB_ROOT_PATH".to_owned(),
+            var: "TPRESS_WEB_ROOT_PATH".to_owned(),
             value: val.to_owned(),
             expected: "a path starting with '/' without a trailing slash or API version segment"
                 .to_owned(),
@@ -393,7 +393,7 @@ fn validate_root_path(val: &str) -> Result<(), SettingsError> {
     }
     if val == "/" || val.ends_with('/') {
         return Err(SettingsError::InvalidValue {
-            var: "RSLBP_WEB_ROOT_PATH".to_owned(),
+            var: "TPRESS_WEB_ROOT_PATH".to_owned(),
             value: val.to_owned(),
             expected: "a non-root prefix with no trailing '/' (e.g. /api)".to_owned(),
         });
@@ -401,7 +401,7 @@ fn validate_root_path(val: &str) -> Result<(), SettingsError> {
     for segment in val.split('/').skip(1) {
         if segment.is_empty() || is_version_segment(segment) {
             return Err(SettingsError::InvalidValue {
-                var: "RSLBP_WEB_ROOT_PATH".to_owned(),
+                var: "TPRESS_WEB_ROOT_PATH".to_owned(),
                 value: val.to_owned(),
                 expected: "a path prefix containing no empty or version segments (e.g. /v1, /v2)"
                     .to_owned(),
@@ -425,14 +425,14 @@ fn is_version_segment(seg: &str) -> bool {
 fn validate_problem_base_uri(val: &str) -> Result<String, SettingsError> {
     if val.eq_ignore_ascii_case("about:blank") {
         return Err(SettingsError::InvalidValue {
-            var: "RSLBP_WEB_PROBLEM_BASE_URI".to_owned(),
+            var: "TPRESS_WEB_PROBLEM_BASE_URI".to_owned(),
             value: val.to_owned(),
             expected: "an https:// base URI ('about:blank' is forbidden by R5.13.5)".to_owned(),
         });
     }
     let Some(rest) = val.strip_prefix("https://") else {
         return Err(SettingsError::InvalidValue {
-            var: "RSLBP_WEB_PROBLEM_BASE_URI".to_owned(),
+            var: "TPRESS_WEB_PROBLEM_BASE_URI".to_owned(),
             value: val.to_owned(),
             expected: "an https:// base URI (e.g. https://errors.example.com/problems)".to_owned(),
         });
@@ -444,7 +444,7 @@ fn validate_problem_base_uri(val: &str) -> Result<String, SettingsError> {
         || val.chars().any(char::is_whitespace)
     {
         return Err(SettingsError::InvalidValue {
-            var: "RSLBP_WEB_PROBLEM_BASE_URI".to_owned(),
+            var: "TPRESS_WEB_PROBLEM_BASE_URI".to_owned(),
             value: val.to_owned(),
             expected: "a valid https:// base URI with non-empty host and no query or fragment"
                 .to_owned(),
@@ -472,14 +472,14 @@ fn parse_cors_origins(raw: &str) -> Result<Vec<HeaderValue>, SettingsError> {
         });
         if !valid_shape {
             return Err(SettingsError::InvalidValue {
-                var: "RSLBP_WEB_CORS_ORIGINS".to_owned(),
+                var: "TPRESS_WEB_CORS_ORIGINS".to_owned(),
                 value: origin.to_owned(),
                 expected: "comma-separated http(s)://host[:port] origins with no path or wildcard"
                     .to_owned(),
             });
         }
         let hv = HeaderValue::from_str(origin).map_err(|_| SettingsError::InvalidValue {
-            var: "RSLBP_WEB_CORS_ORIGINS".to_owned(),
+            var: "TPRESS_WEB_CORS_ORIGINS".to_owned(),
             value: origin.to_owned(),
             expected: "valid HTTP header value origins".to_owned(),
         })?;

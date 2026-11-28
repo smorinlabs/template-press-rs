@@ -4,15 +4,15 @@
 use std::sync::Arc;
 
 #[cfg(feature = "keychain")]
-use rs_launch_blueprint_core::AuthError;
+use template_press_rs_core::AuthError;
 #[cfg(feature = "http")]
-use rs_launch_blueprint_core::Token;
-use rs_launch_blueprint_core::{
+use template_press_rs_core::Token;
+use template_press_rs_core::{
     ErasedProjectsService, InMemoryProjectsPort, Project, ProjectsPort, ProjectsService,
     WorkspaceInfo,
 };
 #[cfg(feature = "config")]
-use rs_launch_blueprint_core::{FileCredentialStore, Paths};
+use template_press_rs_core::{FileCredentialStore, Paths};
 
 #[cfg(feature = "http")]
 use crate::http_adapter::HttpProjectsPort;

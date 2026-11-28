@@ -11,9 +11,9 @@ pub const PRECEDENCE_CHAIN_DOC: &str = "\
 Configuration precedence (highest to lowest):
 1. Command-line flags
 2. Environment variables
-3. Project/local config file (.rslbp/rslbp_config.toml)
-4. User config file ($XDG_CONFIG_HOME/rslbp/rslbp_config.toml)
-5. System config file ($XDG_CONFIG_DIRS/rslbp/rslbp_config.toml, fallback /etc/xdg)
+3. Project/local config file (.tpress/tpress_config.toml)
+4. User config file ($XDG_CONFIG_HOME/tpress/tpress_config.toml)
+5. System config file ($XDG_CONFIG_DIRS/tpress/tpress_config.toml, fallback /etc/xdg)
 6. Built-in defaults";
 
 /// Pinned layered TOML merge strategy (`R54` AC11).
@@ -26,7 +26,7 @@ replace wholesale with the nearer tier winning.";
 pub enum ExplicitOrigin {
     /// Supplied via `--config <PATH>`.
     Flag,
-    /// Supplied via `RSLBP_CONFIG`.
+    /// Supplied via `TPRESS_CONFIG`.
     Env,
 }
 
@@ -37,7 +37,7 @@ pub enum ConfigTier {
     System,
     /// Per-user configuration (`Paths::config_file()`).
     User,
-    /// Project-local configuration (`.rslbp/rslbp_config.toml`).
+    /// Project-local configuration (`.tpress/tpress_config.toml`).
     Project,
     /// Explicit override replacing all discovered tiers.
     Explicit(ExplicitOrigin),
@@ -57,7 +57,7 @@ pub struct ConfigSource {
 pub struct ConfigDiscoveryInputs<'a> {
     /// Value of `--config <PATH>`, if supplied.
     pub explicit_flag: Option<&'a Path>,
-    /// Value of `RSLBP_CONFIG`, if set (empty value ignored per F242).
+    /// Value of `TPRESS_CONFIG`, if set (empty value ignored per F242).
     pub explicit_env: Option<&'a OsStr>,
     /// Starting directory for the upward project config walk.
     pub cwd: &'a Path,
@@ -71,7 +71,7 @@ pub struct ConfigDiscoveryInputs<'a> {
 /// (highest-priority directory first, `R54` AC2).
 ///
 /// Per the XDG Base Directory Specification, relative entries are ignored. When unset, empty, or
-/// containing no absolute paths, falls back to `/etc/xdg/rslbp/rslbp_config.toml`.
+/// containing no absolute paths, falls back to `/etc/xdg/tpress/tpress_config.toml`.
 #[must_use]
 pub fn discover_system_config_files(xdg_config_dirs: Option<&OsStr>) -> Vec<PathBuf> {
     let dirs: Vec<PathBuf> = xdg_config_dirs
@@ -95,7 +95,7 @@ pub fn discover_system_config_files(xdg_config_dirs: Option<&OsStr>) -> Vec<Path
     }
 }
 
-/// Walk upward from `start` looking for `.rslbp/rslbp_config.toml`, stopping inclusively at a
+/// Walk upward from `start` looking for `.tpress/tpress_config.toml`, stopping inclusively at a
 /// `.git` directory/file or a Cargo workspace root (`Cargo.toml` containing `[workspace]`,
 /// `R54` AC7 / AC7b).
 #[must_use]

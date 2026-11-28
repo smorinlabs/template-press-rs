@@ -5,7 +5,7 @@ environment before filing an issue:
 
 ```bash
 just debug-info                 # System, Rust toolchain, and all pinned dev-tool versions
-rslbp diagnostics --bundle --json  # Redacted CLI config & credential status bundle
+tpress diagnostics --bundle --json  # Redacted CLI config & credential status bundle
 ```
 
 ## Missing or Mismatched Dev Tools
@@ -57,7 +57,7 @@ just check                      # Authoritative Cargo-backed verification
 ```
 
 See [Blaze Local Accelerator](../tools/blaze.md) for current upstream blocker
-details and when to use `blaze test -p rs-launch-blueprint-core` vs. `bacon` /
+details and when to use `blaze test -p template-press-rs-core` vs. `bacon` /
 `cargo`.
 
 ## OpenAPI Snapshot or Packaging Drift

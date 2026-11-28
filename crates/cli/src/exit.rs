@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::process::ExitCode;
 
-use rs_launch_blueprint::{AuthError, ConfigError, DomainError, ErrorCode, PortError};
+use template_press_rs::{AuthError, ConfigError, DomainError, ErrorCode, PortError};
 
 /// Process exit-code taxonomy from the org CLI Design Standard R6.1 (`R67`).
 ///
@@ -76,18 +76,18 @@ impl From<Exit> for ExitCode {
 }
 
 /// Return a CLI-contextualized remediation hint for `error`, enriching transport-neutral library
-/// hints with concrete `rslbp` flags where helpful (`OV-18`, `R67`).
+/// hints with concrete `tpress` flags where helpful (`OV-18`, `R67`).
 #[must_use]
 pub fn cli_hint_for_domain_error(error: &DomainError) -> Option<Cow<'_, str>> {
     match error {
         DomainError::Auth(AuthError::CredentialsAbsent { .. }) => Some(Cow::Borrowed(
-            "provide a token with --token-file, RSLBP_TOKEN, or a credential store",
+            "provide a token with --token-file, TPRESS_TOKEN, or a credential store",
         )),
         DomainError::Config(ConfigError::ProhibitedSecretChannel { .. }) => Some(Cow::Borrowed(
-            "supply credentials via --token-file, RSLBP_TOKEN, or a credential store",
+            "supply credentials via --token-file, TPRESS_TOKEN, or a credential store",
         )),
         DomainError::Port(PortError::Unauthorized { .. }) => Some(Cow::Borrowed(
-            "check RSLBP_TOKEN or refresh the token supplied via --token-file",
+            "check TPRESS_TOKEN or refresh the token supplied via --token-file",
         )),
         other => other.hint(),
     }

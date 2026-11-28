@@ -78,6 +78,6 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           env-vars: "ImageOS"
-          prefix-key: "v1-rslbp"
+          prefix-key: "v1-tpress"
       - name: Verify committed openapi/openapi.json has zero drift
-        run: cargo test --locked -p rs-launch-blueprint-web --test openapi
+        run: cargo test --locked -p template-press-rs-web --test openapi

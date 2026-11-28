@@ -14,15 +14,15 @@ use crate::support::{StubHttpServer, StubResponse};
 const CMD_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn isolated_cmd(tmp: &TempDir) -> assert_cmd::Command {
-    let mut cmd = cargo_bin_cmd!("rslbp");
+    let mut cmd = cargo_bin_cmd!("tpress");
     cmd.timeout(CMD_TIMEOUT)
-        .env_remove("RSLBP_TOKEN")
-        .env_remove("RSLBP_CONFIG")
-        .env_remove("RSLBP_OUTPUT")
-        .env_remove("RSLBP_LOG_LEVEL")
-        .env_remove("RSLBP_LOG_FORMAT")
-        .env_remove("RSLBP_LOG_FILE")
-        .env_remove("RSLBP_PAGER")
+        .env_remove("TPRESS_TOKEN")
+        .env_remove("TPRESS_CONFIG")
+        .env_remove("TPRESS_OUTPUT")
+        .env_remove("TPRESS_LOG_LEVEL")
+        .env_remove("TPRESS_LOG_FORMAT")
+        .env_remove("TPRESS_LOG_FILE")
+        .env_remove("TPRESS_PAGER")
         .env_remove("PAGER")
         .env_remove("NO_COLOR")
         .env_remove("FORCE_COLOR")
@@ -61,13 +61,13 @@ fn version_flags_are_byte_identical_single_line_and_json_emits_build_metadata() 
         "R60 AC2: -V and --version must be byte-identical"
     );
     let text = String::from_utf8(long).expect("utf-8 version");
-    let expected = format!("rslbp {}\n", rs_launch_blueprint::VERSION);
+    let expected = format!("tpress {}\n", template_press_rs::VERSION);
     assert_eq!(
         text, expected,
-        "R60 AC2: exact single-line `rslbp <semver>`"
+        "R60 AC2: exact single-line `tpress <semver>`"
     );
     assert!(
-        !rs_launch_blueprint::VERSION.starts_with('v'),
+        !template_press_rs::VERSION.starts_with('v'),
         "R60 AC2: version must not carry leading v"
     );
 
@@ -91,7 +91,7 @@ fn version_flags_are_byte_identical_single_line_and_json_emits_build_metadata() 
     assert_eq!(json_dash_o, json_alias, "R66 AC2: --json == -o json");
 
     let val: serde_json::Value = serde_json::from_slice(&json_dash_o).expect("valid JSON");
-    assert_eq!(val["version"], rs_launch_blueprint::VERSION);
+    assert_eq!(val["version"], template_press_rs::VERSION);
     assert!(
         !val["target"].as_str().unwrap_or("").is_empty(),
         "R60 AC3: target must be populated by build.rs"
@@ -128,8 +128,8 @@ fn completion_generates_non_empty_scripts_for_bash_zsh_fish() {
             .clone();
         let script = String::from_utf8(out).expect("utf-8 completion");
         assert!(
-            !script.trim().is_empty() && script.contains("rslbp"),
-            "completion {shell} must emit non-empty rslbp script"
+            !script.trim().is_empty() && script.contains("tpress"),
+            "completion {shell} must emit non-empty tpress script"
         );
     }
 }
@@ -304,7 +304,7 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Missing credentials -> exit 4 / RSLB401 in both human and machine JSON modes.
     isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
+        .env("TPRESS_API_BASE_URL", server.base_url())
         .args(["project", "list"])
         .assert()
         .code(4)
@@ -313,7 +313,7 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
         .stderr(contains("hint:"));
 
     let auth_json_err = isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
+        .env("TPRESS_API_BASE_URL", server.base_url())
         .args(["project", "list", "--json"])
         .assert()
         .code(4)
@@ -327,8 +327,8 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Machine formats carry zero 0x1b bytes even under FORCE_COLOR=1 (R66 AC11).
     let json_bytes = isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .env("FORCE_COLOR", "1")
         .args(["project", "list", "--json"])
         .assert()
@@ -342,8 +342,8 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Hidden plural alias `projects` and global flag before verb both work identically (R60 AC1, AC10).
     let plural_bytes = isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .args(["--json", "projects", "list"])
         .assert()
         .success()
@@ -352,11 +352,11 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
         .clone();
     assert_eq!(plural_bytes, json_bytes);
 
-    // RSLBP_OUTPUT=json env var works (R60 AC5).
+    // TPRESS_OUTPUT=json env var works (R60 AC5).
     let env_out_bytes = isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
-        .env("RSLBP_OUTPUT", "json")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
+        .env("TPRESS_OUTPUT", "json")
         .args(["project", "list"])
         .assert()
         .success()
@@ -367,8 +367,8 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Markdown escapes `|`, `\`, and newlines, with zero ESC bytes (R66 AC10, AC11).
     let md_bytes = isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .env("FORCE_COLOR", "1")
         .args(["project", "list", "-o", "markdown"])
         .assert()
@@ -387,8 +387,8 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Name format emits bare IDs one per line, zero ESC (R66).
     let name_bytes = isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .env("FORCE_COLOR", "1")
         .args(["project", "list", "-o", "name"])
         .assert()
@@ -401,8 +401,8 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Table format renders headers and rows.
     isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .args(["project", "list", "-o", "table"])
         .assert()
         .success()
@@ -412,8 +412,8 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Narrowing `--select --no-input` proceeds with full unnarrowed list (R61 F360).
     let narrow_bytes = isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .args(["project", "list", "--select", "--no-input", "--json"])
         .assert()
         .success()
@@ -424,16 +424,16 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Get existing & missing (exit 3 / RSLB301, hint omitted not null).
     isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .args(["project", "get", "p1", "--json"])
         .assert()
         .success()
         .stdout(contains("Alpha | One"));
 
     let nf_err = isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .args(["project", "get", "missing", "--json"])
         .assert()
         .code(3)
@@ -450,8 +450,8 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Unauthorized (401 -> exit 4 / RSLB402).
     isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "bad-token")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "bad-token")
         .args(["project", "list", "--json"])
         .assert()
         .code(4)
@@ -460,8 +460,8 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Create + conflict (409 -> exit 5 / RSLB501).
     isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .args([
             "project",
             "create",
@@ -475,8 +475,8 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
         .stdout(contains("p3"));
 
     isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .args(["project", "create", "ConflictName", "--json"])
         .assert()
         .code(5)
@@ -485,8 +485,8 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Delete under --no-input without --yes refuses with exit 2 / RSLB205; --yes succeeds.
     isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .args(["project", "delete", "p1", "--no-input"])
         .assert()
         .code(2)
@@ -494,8 +494,8 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
         .stderr(contains("RSLB205"));
 
     isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
-        .env("RSLBP_TOKEN", "sk_test_good")
+        .env("TPRESS_API_BASE_URL", server.base_url())
+        .env("TPRESS_TOKEN", "sk_test_good")
         .args(["project", "delete", "p1", "--yes", "--json"])
         .assert()
         .success()
@@ -503,7 +503,7 @@ fn projects_crud_formats_aliases_and_error_envelopes_via_http_stub() {
 
     // Token via `--token-file -` (stdin).
     isolated_cmd(&tmp)
-        .env("RSLBP_API_BASE_URL", server.base_url())
+        .env("TPRESS_API_BASE_URL", server.base_url())
         .args(["project", "list", "--token-file", "-", "--json"])
         .write_stdin("sk_from_stdin\n")
         .assert()
@@ -647,14 +647,14 @@ fn diagnostics_and_bundle_redact_secrets() {
     let secret = "sk_live_SUPER_SECRET_DIAG_9999";
 
     isolated_cmd(&tmp)
-        .env("RSLBP_TOKEN", secret)
+        .env("TPRESS_TOKEN", secret)
         .args(["diagnostics", "--json"])
         .assert()
         .success()
         .stdout(contains("\"checks\""));
 
     let bundle_bytes = isolated_cmd(&tmp)
-        .env("RSLBP_TOKEN", secret)
+        .env("TPRESS_TOKEN", secret)
         .args(["diagnostics", "--bundle", "--json"])
         .assert()
         .success()
@@ -667,15 +667,15 @@ fn diagnostics_and_bundle_redact_secrets() {
         "diagnostics --bundle must NEVER leak raw secret: {bundle_text}"
     );
     let val: serde_json::Value = serde_json::from_str(&bundle_text).expect("valid bundle json");
-    assert_eq!(val["version"], rs_launch_blueprint::VERSION);
+    assert_eq!(val["version"], template_press_rs::VERSION);
     assert_eq!(val["token_present"], true);
-    assert_eq!(val["env"]["RSLBP_TOKEN"], "[REDACTED]");
+    assert_eq!(val["env"]["TPRESS_TOKEN"], "[REDACTED]");
 }
 
 #[test]
 fn broken_pipe_on_stdout_exits_0_silently() {
     let tmp = TempDir::new().expect("temp dir");
-    let bin = env!("CARGO_BIN_EXE_rslbp");
+    let bin = env!("CARGO_BIN_EXE_tpress");
 
     let mut child = Command::new(bin)
         .args(["completion", "bash"])
@@ -684,7 +684,7 @@ fn broken_pipe_on_stdout_exits_0_silently() {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn rslbp");
+        .expect("spawn tpress");
 
     // Close stdout reader immediately so writing the completion script hits EPIPE.
     drop(child.stdout.take());
@@ -710,12 +710,12 @@ fn broken_pipe_on_stdout_exits_0_silently() {
 #[test]
 fn telemetry_flags_config_token_and_clipboard_daemon_paths() {
     let tmp = TempDir::new().expect("temp dir");
-    let log_path = tmp.path().join("rslbp-test.log");
+    let log_path = tmp.path().join("tpress-test.log");
     let log_arg = format!("--log-file={}", log_path.display());
 
     // Exercise --debug, --log-format=json, --log-file=<path>, and config get token.
     isolated_cmd(&tmp)
-        .env("RSLBP_TOKEN", "sk_live_masked_token_123456")
+        .env("TPRESS_TOKEN", "sk_live_masked_token_123456")
         .args([
             "--debug",
             "--log-format",
@@ -747,9 +747,9 @@ fn telemetry_flags_config_token_and_clipboard_daemon_paths() {
         .assert()
         .success();
 
-    // Exercise env-var RSLBP_LOG_FORMAT and HOME/XDG unset fallback cleanly.
+    // Exercise env-var TPRESS_LOG_FORMAT and HOME/XDG unset fallback cleanly.
     isolated_cmd(&tmp)
-        .env("RSLBP_LOG_FORMAT", "console")
+        .env("TPRESS_LOG_FORMAT", "console")
         .env_remove("HOME")
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("XDG_DATA_HOME")

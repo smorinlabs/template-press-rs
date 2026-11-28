@@ -24,7 +24,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder, PrometheusHandle};
-use rs_launch_blueprint::ErrorCode;
+use template_press_rs::ErrorCode;
 
 use crate::problems::WebError;
 use crate::settings::WebSettings;
@@ -113,7 +113,7 @@ pub(crate) async fn track(req: Request, next: Next) -> Response {
 
 /// Increment the label-free unmatched-request counter from the router `404` fallback (`R79`).
 ///
-/// No-op if no global recorder was installed (e.g. `RSLBP_WEB_METRICS_ENABLED=false`).
+/// No-op if no global recorder was installed (e.g. `TPRESS_WEB_METRICS_ENABLED=false`).
 pub fn count_unmatched() {
     metrics::counter!(HTTP_UNMATCHED_REQUESTS_TOTAL).increment(1);
 }

@@ -7,7 +7,7 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use rs_launch_blueprint::{
+use template_press_rs::{
     ErasedProjectsService, ErrorCode, InMemoryProjectsPort, PortCall, Project, ProjectQuery,
     ProjectsService, RecordingPort, assert_projects_port_contract, build_projects_service,
 };
@@ -86,8 +86,8 @@ fn recording_port_captures_exact_queries_without_mock_crate() {
 #[cfg(feature = "mock")]
 #[test]
 fn mockall_automock_distinguishes_absence_from_failure() {
-    use rs_launch_blueprint::PortError;
-    use rs_launch_blueprint_core::MockProjectsPort;
+    use template_press_rs::PortError;
+    use template_press_rs_core::MockProjectsPort;
 
     let mut mock = MockProjectsPort::new();
     mock.expect_get()
@@ -114,15 +114,15 @@ fn mockall_automock_distinguishes_absence_from_failure() {
 
 #[test]
 fn port_doubles_service_helpers_and_composition_helpers_work() {
-    use rs_launch_blueprint::{
+    use template_press_rs::{
         CreateProjectInput, Paths, ProjectsPort, default_credential_store, in_memory_service,
         workspace_info,
     };
 
     // workspace_info reports canonical standalone library metadata.
     let info = workspace_info();
-    assert_eq!(info.package, "rs-launch-blueprint");
-    assert_eq!(info.version, rs_launch_blueprint::VERSION);
+    assert_eq!(info.package, "template-press-rs");
+    assert_eq!(info.version, template_press_rs::VERSION);
 
     // InMemoryProjectsPort::default & set_failure across all 4 port methods.
     let mem = InMemoryProjectsPort::default();
@@ -210,7 +210,7 @@ fn port_doubles_service_helpers_and_composition_helpers_work() {
 
     #[cfg(feature = "keychain")]
     {
-        let res = rs_launch_blueprint::keychain_credential_store("rslbp-test", "probe");
+        let res = template_press_rs::keychain_credential_store("tpress-test", "probe");
         if let Ok(kc) = res {
             assert!(format!("{kc:?}").contains("KeychainCredentialStore"));
         }

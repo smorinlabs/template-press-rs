@@ -1,8 +1,8 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "rs-launch-blueprint",
-    "description": "Optional HTTP API service for rs-launch-blueprint.",
+    "title": "template-press-rs",
+    "description": "Optional HTTP API service for template-press-rs.",
     "contact": {
       "name": "Steve Morin",
       "email": "steve.morin@gmail.com"
@@ -351,7 +351,7 @@
       },
       "CreateProjectInput": {
         "type": "object",
-        "description": "OpenAPI schema representation of a core `CreateProjectInput` (`R01`, `R71`).\n\nMirrors [`rs_launch_blueprint::CreateProjectInput`] without adding `utoipa` to `crates/core`.",
+        "description": "OpenAPI schema representation of a core `CreateProjectInput` (`R01`, `R71`).\n\nMirrors [`template_press_rs::CreateProjectInput`] without adding `utoipa` to `crates/core`.",
         "required": [
           "name"
         ],
@@ -523,7 +523,7 @@
       },
       "Project": {
         "type": "object",
-        "description": "OpenAPI schema representation of a core `Project` (`R01`, `R71`).\n\nMirrors [`rs_launch_blueprint::Project`] without adding `utoipa` to `crates/core`.",
+        "description": "OpenAPI schema representation of a core `Project` (`R01`, `R71`).\n\nMirrors [`template_press_rs::Project`] without adding `utoipa` to `crates/core`.",
         "required": [
           "id",
           "name"

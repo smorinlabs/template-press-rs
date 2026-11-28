@@ -1,4 +1,4 @@
-//! CLI binary entrypoint (`rslbp`) for `rs-launch-blueprint` (`R58`, `R59`, `R62`, `R67`,
+//! CLI binary entrypoint (`tpress`) for `template-press-rs` (`R58`, `R59`, `R62`, `R67`,
 //! `OV-18`).
 //!
 //! Owns process-wide signal registration (`SIGINT` -> 130, `SIGTERM` -> 143), telemetry
@@ -16,10 +16,10 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use rs_launch_blueprint::{
+use template_press_rs::{
     ColorPreference, DEFAULT_API_BASE_URL, HttpProjectsPort, LogLevel, Paths, ProjectsPort, Token,
 };
-use rs_launch_blueprint_cli::{
+use template_press_rs_cli::{
     ArboardClipboard, CliRuntime, CliTelemetryProfile, CrashSink, EnvLookup, Exit, FileCrashSink,
     InquirePrompter, LevelLadderInput, LogFormat, LogFormatArg, NoopCrashSink, ProcessEnv,
     ResolvedTelemetryConfig, TelemetryInit, TerminalState, execute_cli, init_telemetry,
@@ -54,7 +54,7 @@ fn main() -> ExitCode {
     // R58: initialize telemetry FIRST before anything that can log.
     let (debug_hint, log_fmt_flag) = sniff_initial_log_settings(&argv);
     let env_log_fmt = env_lookup
-        .var_string("RSLBP_LOG_FORMAT")
+        .var_string("TPRESS_LOG_FORMAT")
         .and_then(|s| LogFormat::from_str(&s).ok());
     let flag_log_fmt = log_fmt_flag.map(|f| match f {
         LogFormatArg::Auto => LogFormat::Auto,
@@ -95,7 +95,7 @@ fn main() -> ExitCode {
     });
 
     let base_url = env_lookup
-        .var_string("RSLBP_API_BASE_URL")
+        .var_string("TPRESS_API_BASE_URL")
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| DEFAULT_API_BASE_URL.to_owned());
     let port_factory = move |token: Token| -> Arc<dyn ProjectsPort> {

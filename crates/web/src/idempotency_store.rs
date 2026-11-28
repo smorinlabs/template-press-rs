@@ -2,14 +2,14 @@
 //! `OV-18`).
 //!
 //! Lives in `crates/web` so HTTP idempotency mechanics stay cleanly separated from the standalone
-//! domain library (`crates/core` / `rs-launch-blueprint`).
+//! domain library (`crates/core` / `template-press-rs`).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rs_launch_blueprint::PortError;
+use template_press_rs::PortError;
 
 /// Default retention TTL for completed idempotency entries (`86,400 s` / 24 hours per R3.9).
 pub const DEFAULT_IDEMPOTENCY_TTL: Duration = Duration::from_secs(86_400);

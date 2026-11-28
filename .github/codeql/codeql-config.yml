@@ -1,9 +1,9 @@
-# rs-launch-blueprint CodeQL config (advanced setup; THIS file is the CodeQL config).
+# template-press-rs CodeQL config (advanced setup; THIS file is the CodeQL config).
 # NOTE: the repo's "default setup" (Settings > Code security > Code scanning)
 # must stay DISABLED, or the workflow's SARIF upload fails with a configuration
 # error. Applies to forks too.
 
-name: "rs-launch-blueprint codeql"
+name: "template-press-rs codeql"
 
 # security-extended = the default code-scanning suite plus lower-precision
 # security queries. At codeql-bundle-v2.26.4 the Rust delta is exactly

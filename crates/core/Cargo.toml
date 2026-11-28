@@ -1,5 +1,5 @@
 [package]
-name = "rs-launch-blueprint-core"
+name = "template-press-rs-core"
 version = "0.1.0"
 authors.workspace = true
 categories = ["development-tools"]
@@ -16,7 +16,7 @@ license.workspace = true
 readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "Core domain models, ports, services, and error catalog for rs-launch-blueprint."
+description = "Core domain models, ports, services, and error catalog for template-press-rs."
 
 [package.metadata.docs.rs]
 all-features = true

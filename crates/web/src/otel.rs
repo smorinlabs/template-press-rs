@@ -1,7 +1,7 @@
 //! Optional OpenTelemetry tracing bridge, self-redacting OTLP exporter, W3C Trace Context
 //! propagation, and three-gate degrade contract (`R78` rev 3, `R58` rev 4, `OV-09`, `OV-18`).
 //!
-//! Compiled only when `rs-launch-blueprint-web`'s `otel` feature is enabled.
+//! Compiled only when `template-press-rs-web`'s `otel` feature is enabled.
 
 use std::env;
 use std::fmt;
@@ -16,7 +16,7 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::{SdkTracerProvider, SpanData, SpanExporter};
-use rs_launch_blueprint::TOOL_NAME;
+use template_press_rs::TOOL_NAME;
 use tracing::level_filters::LevelFilter;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 use tracing_subscriber::Registry;
@@ -90,11 +90,11 @@ where
 /// Configuration inputs for Gate 2 & Gate 3 OpenTelemetry initialization (`R78`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OtelConfig {
-    /// Explicit runtime enable switch from `RSLBP_WEB_OTEL_ENABLED` (default `false`).
+    /// Explicit runtime enable switch from `TPRESS_WEB_OTEL_ENABLED` (default `false`).
     pub enabled: bool,
     /// Standard kill switch from `OTEL_SDK_DISABLED`.
     pub sdk_disabled: bool,
-    /// Resource `service.name` value (defaults to `<TOOL_NAME>-web`, i.e. `"rslbp-web"`).
+    /// Resource `service.name` value (defaults to `<TOOL_NAME>-web`, i.e. `"tpress-web"`).
     pub service_name: String,
     /// Bounded shutdown flush budget (capped to the service's drain budget).
     pub shutdown_timeout: Duration,
@@ -288,7 +288,7 @@ pub fn inject_trace_context(headers: &mut HeaderMap) {
 }
 
 /// Collect outbound W3C Trace Context headers (`traceparent` / `tracestate`) from the active
-/// tracing span for injection into [`rs_launch_blueprint::HttpProjectsPort::with_header_injector`].
+/// tracing span for injection into [`template_press_rs::HttpProjectsPort::with_header_injector`].
 #[must_use]
 pub fn outbound_trace_headers() -> Vec<(String, String)> {
     let mut map = HeaderMap::new();

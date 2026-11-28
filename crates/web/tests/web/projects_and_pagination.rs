@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use rs_launch_blueprint::{InMemoryProjectsPort, Project, ProjectsService};
-use rs_launch_blueprint_web::{
+use template_press_rs::{InMemoryProjectsPort, Project, ProjectsService};
+use template_press_rs_web::{
     AppState, ListResponse, PaginationLimits, WebSettings, build_router, decode_cursor,
     encode_cursor,
 };
@@ -27,7 +27,7 @@ fn seeded_projects(count: usize) -> Vec<Project> {
 fn state_with_projects(projects: Vec<Project>) -> AppState {
     let port = Arc::new(InMemoryProjectsPort::with_projects(projects));
     let service = Arc::new(ProjectsService::new(
-        port as Arc<dyn rs_launch_blueprint::ProjectsPort>,
+        port as Arc<dyn template_press_rs::ProjectsPort>,
     ));
     AppState::for_testing(service)
 }

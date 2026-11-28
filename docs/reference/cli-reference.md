@@ -1,12 +1,12 @@
-# CLI Reference (`rslbp`)
+# CLI Reference (`tpress`)
 
-`rslbp` is the primary command-line binary built from `rs-launch-blueprint`
+`tpress` is the primary command-line binary built from `template-press-rs`
 (`crates/cli/src/args.rs`, `R60`–`R67`, `R85`).
 
 ## Command Tree
 
 ```text
-rslbp [GLOBAL FLAGS] <COMMAND>
+tpress [GLOBAL FLAGS] <COMMAND>
 
 Commands:
   project      Manage project resources (alias: projects)
@@ -31,32 +31,32 @@ Commands:
 All global flags are stackable before or after any subcommand. Only four
 curated environment bindings appear directly on the `clap` command (`R60` AC5):
 
-| Flag                    | Env Binding        | Values / Default                                           |
-| ----------------------- | ------------------ | ---------------------------------------------------------- |
-| `-o, --output <FORMAT>` | `RSLBP_OUTPUT`     | `table` (default), `json`, `markdown`, `name`              |
-| `--json`                | —                  | Shorthand for `--output json`                              |
-| `--output-file <PATH>`  | —                  | Destination path (`-` writes to `stdout`)                  |
-| `--no-clobber`          | —                  | Refuse overwrite of existing `--output-file` (`RSLB501`)   |
-| `--copy`                | —                  | Copy rendered output to clipboard (`clipboard` feature)    |
-| `--no-pager`            | —                  | Disable automatic `table` paging                           |
-| `--no-input`            | —                  | Forbid interactive prompts (`RSLB205` if input required)   |
-| `--color <WHEN>`        | —                  | `auto` (default), `always`, `never`                        |
-| `--no-color`            | —                  | Alias for `--color never`                                  |
-| `-v, --verbose`         | —                  | Repeatable count (`-v` info, `-vv` debug, `-vvv` trace)    |
-| `-q, --quiet`           | —                  | Console level `error`; suppresses progress spinner         |
-| `--debug`               | —                  | `trace` level with source file, line, and thread metadata  |
-| `--log-level <LEVEL>`   | `RSLBP_LOG_LEVEL`  | `off`, `error`, `warn` (default), `info`, `debug`, `trace` |
-| `--log-format <FORMAT>` | `RSLBP_LOG_FORMAT` | `auto` (default), `console`, `json`                        |
-| `--log-file[=PATH]`     | —                  | Enable rotating file sink (omit value for XDG state path)  |
-| `--config <PATH>`       | `RSLBP_CONFIG`     | Explicit TOML config file (replaces 6-rung discovery)      |
-| `--token-file <PATH>`   | —                  | Read API token from file (`-` reads `stdin`)               |
-| `-V, --version`         | —                  | Single-line `rslbp <semver>` to `stdout`, exit `0`         |
-| `-h, --help`            | —                  | Rendered help text to `stdout`, exit `0`                   |
+| Flag                    | Env Binding         | Values / Default                                           |
+| ----------------------- | ------------------- | ---------------------------------------------------------- |
+| `-o, --output <FORMAT>` | `TPRESS_OUTPUT`     | `table` (default), `json`, `markdown`, `name`              |
+| `--json`                | —                   | Shorthand for `--output json`                              |
+| `--output-file <PATH>`  | —                   | Destination path (`-` writes to `stdout`)                  |
+| `--no-clobber`          | —                   | Refuse overwrite of existing `--output-file` (`RSLB501`)   |
+| `--copy`                | —                   | Copy rendered output to clipboard (`clipboard` feature)    |
+| `--no-pager`            | —                   | Disable automatic `table` paging                           |
+| `--no-input`            | —                   | Forbid interactive prompts (`RSLB205` if input required)   |
+| `--color <WHEN>`        | —                   | `auto` (default), `always`, `never`                        |
+| `--no-color`            | —                   | Alias for `--color never`                                  |
+| `-v, --verbose`         | —                   | Repeatable count (`-v` info, `-vv` debug, `-vvv` trace)    |
+| `-q, --quiet`           | —                   | Console level `error`; suppresses progress spinner         |
+| `--debug`               | —                   | `trace` level with source file, line, and thread metadata  |
+| `--log-level <LEVEL>`   | `TPRESS_LOG_LEVEL`  | `off`, `error`, `warn` (default), `info`, `debug`, `trace` |
+| `--log-format <FORMAT>` | `TPRESS_LOG_FORMAT` | `auto` (default), `console`, `json`                        |
+| `--log-file[=PATH]`     | —                   | Enable rotating file sink (omit value for XDG state path)  |
+| `--config <PATH>`       | `TPRESS_CONFIG`     | Explicit TOML config file (replaces 6-rung discovery)      |
+| `--token-file <PATH>`   | —                   | Read API token from file (`-` reads `stdin`)               |
+| `-V, --version`         | —                   | Single-line `tpress <semver>` to `stdout`, exit `0`        |
+| `-h, --help`            | —                   | Rendered help text to `stdout`, exit `0`                   |
 
 Additional environment variables honored outside `clap`:
 
-- `RSLBP_TOKEN` — Tier 2 credential source (`R56`; empty string treated as unset)
-- `RSLBP_PAGER` / `PAGER` — Pager command override (empty string disables paging, `R64`)
+- `TPRESS_TOKEN` — Tier 2 credential source (`R56`; empty string treated as unset)
+- `TPRESS_PAGER` / `PAGER` — Pager command override (empty string disables paging, `R64`)
 - `NO_COLOR` / `FORCE_COLOR` / `CLICOLOR_FORCE` — Color precedence chain (`R65`)
 - `CI` — Suppresses interactive progress spinner (`R63`)
 - `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` — XDG paths (`R54`, `R57`)
@@ -73,7 +73,7 @@ Additional environment variables honored outside `clap`:
 | `logging.file-format` | `text`, `json`                                   | `text`    |
 | `logging.file-level`  | `off`, `error`, `warn`, `info`, `debug`, `trace` | _(unset)_ |
 
-Attempting `rslbp config set token <value>` is always refused with `RSLB204`
+Attempting `tpress config set token <value>` is always refused with `RSLB204`
 (exit `2`).
 
 ## Append-Only `error-contract/v1` Catalog (`R67`)

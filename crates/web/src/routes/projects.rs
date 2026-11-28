@@ -8,7 +8,7 @@ use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use rs_launch_blueprint::{
+use template_press_rs::{
     CreateProjectInput, DomainError, ErasedProjectsService, ErrorCode, ProjectQuery,
 };
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};

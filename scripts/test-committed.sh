@@ -90,7 +90,7 @@ long_footer=$(printf 'feat: short header\n\nBody text.\n\nReviewed-by: Someone W
 run_msg fail "footer line > 72 cols with spaces fails committed.toml" "$main_cfg" "" "$long_footer"
 
 # 7. Soft-line exemption: bare URL > 72 cols passes
-bare_url=$(printf 'docs: add reference link\n\nhttps://github.com/smorinlabs/rs-launch-blueprint/blob/0123456789abcdef0123456789abcdef01234567/docs/port/PARAMETERS.md')
+bare_url=$(printf 'docs: add reference link\n\nhttps://github.com/smorinlabs/template-press-rs/blob/0123456789abcdef0123456789abcdef01234567/docs/port/PARAMETERS.md')
 run_msg ok "soft-line bare URL > 72 cols passes committed.toml" "$main_cfg" "" "$bare_url"
 
 # 8. Soft-line exemption: trailer whose final token is a long URL passes

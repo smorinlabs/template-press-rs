@@ -403,15 +403,19 @@ fn dprint_and_auxiliary_hygiene_configs_match_r29_r39_r40() {
         );
     }
 
-    // R14: .gitattributes documents large-file-ok without active exemptions.
+    // R14: .gitattributes documents large-file-ok; only the stamped Template Press receipt
+    // (which records the 9k+ removed blueprint research entries) is exempted.
     let gitattributes =
         fs::read_to_string(root.join(".gitattributes")).expect("read .gitattributes");
     assert!(gitattributes.contains("large-file-ok"));
     for line in gitattributes.lines() {
         let code = line.split('#').next().unwrap_or("").trim();
-        assert!(
-            !code.contains("large-file-ok"),
-            ".gitattributes must not ship active large-file-ok entries at baseline (R14)"
+        if code.is_empty() {
+            continue;
+        }
+        assert_eq!(
+            code, "press/press-receipt.toml large-file-ok",
+            ".gitattributes may only exempt press/press-receipt.toml at baseline (R14)"
         );
     }
 }
@@ -447,7 +451,7 @@ fn ai_furniture_matches_r43_hub_and_announcement_contract() {
     );
 
     // A3, A4a, A4b: .claude/settings.json has exactly one companyAnnouncements string,
-    // names rs-launch-blueprint and `just --list`, avoids raw `cargo ` commands,
+    // names template-press-rs and `just --list`, avoids raw `cargo ` commands,
     // and every `just <recipe>` token appears in `just --summary`.
     let settings =
         fs::read_to_string(root.join(".claude/settings.json")).expect("read .claude/settings.json");
@@ -488,8 +492,8 @@ fn ai_furniture_matches_r43_hub_and_announcement_contract() {
     );
     let announcement = &entries[0];
     assert!(
-        announcement.contains("rs-launch-blueprint"),
-        "R43 A4a: announcement must name rs-launch-blueprint"
+        announcement.contains("template-press-rs"),
+        "R43 A4a: announcement must name template-press-rs"
     );
     assert!(
         announcement.contains("just --list"),
@@ -604,5 +608,5 @@ fn devcontainer_and_vscode_configs_match_r44_and_r28() {
     let launch =
         fs::read_to_string(root.join(".vscode/launch.json")).expect("read .vscode/launch.json");
     assert!(launch.contains("\"type\": \"lldb\""));
-    assert!(launch.contains("\"rslbp\""));
+    assert!(launch.contains("\"tpress\""));
 }

@@ -28,7 +28,7 @@ pub const OPENAPI_PATH: &str = "/openapi.json";
 
 /// OpenAPI schema representation of a core `Project` (`R01`, `R71`).
 ///
-/// Mirrors [`rs_launch_blueprint::Project`] without adding `utoipa` to `crates/core`.
+/// Mirrors [`template_press_rs::Project`] without adding `utoipa` to `crates/core`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[schema(as = Project)]
 pub struct ProjectSchema {
@@ -42,7 +42,7 @@ pub struct ProjectSchema {
 
 /// OpenAPI schema representation of a core `CreateProjectInput` (`R01`, `R71`).
 ///
-/// Mirrors [`rs_launch_blueprint::CreateProjectInput`] without adding `utoipa` to `crates/core`.
+/// Mirrors [`template_press_rs::CreateProjectInput`] without adding `utoipa` to `crates/core`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[schema(as = CreateProjectInput)]
 pub struct CreateProjectInputSchema {
@@ -135,9 +135,9 @@ pub struct Problem {
 #[derive(OpenApiDerive)]
 #[openapi(
     info(
-        title = "rs-launch-blueprint",
+        title = "template-press-rs",
         version = "0.0.0",
-        description = "Optional HTTP API service for rs-launch-blueprint.",
+        description = "Optional HTTP API service for template-press-rs.",
         license(name = "MIT OR Apache-2.0")
     ),
     tags(

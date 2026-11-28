@@ -1,10 +1,10 @@
 [package]
-name = "rs-launch-blueprint-cli"
+name = "template-press-rs-cli"
 version = "0.1.0"
 authors.workspace = true
 autobins = false
 categories = ["command-line-utilities"]
-default-run = "rslbp"
+default-run = "tpress"
 edition.workspace = true
 homepage.workspace = true
 include = [
@@ -19,23 +19,23 @@ license.workspace = true
 readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "CLI binary (`rslbp`) and terminal front end for rs-launch-blueprint."
+description = "CLI binary (`tpress`) and terminal front end for template-press-rs."
 
 [package.metadata.docs.rs]
 all-features = true
 
 [lib]
-name = "rs_launch_blueprint_cli"
+name = "template_press_rs_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "rslbp"
+name = "tpress"
 path = "src/main.rs"
 
 [features]
 default = ["clipboard"]
 clipboard = ["dep:arboard"]
-keychain = ["rs-launch-blueprint/keychain"]
+keychain = ["template-press-rs/keychain"]
 
 [dependencies]
 anstream = "1.0.0"
@@ -53,13 +53,13 @@ inquire = { version = "0.9.4", default-features = false, features = [
     "macros",
 ] }
 percent-encoding = "2.3.2"
-rs-launch-blueprint = { version = "0.1.0", path = "../.." }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 shlex = "2.0.1"
 supports-hyperlinks = "3.2.0"
 tabled = { version = "=0.22.0", default-features = false, features = ["ansi"] }
 tempfile = "3.27.0"
+template-press-rs = { version = "0.1.0", path = "../.." }
 thiserror = "2.0.20"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

@@ -7,8 +7,8 @@ use std::fmt;
 use std::io;
 use std::str::FromStr;
 
-use rs_launch_blueprint::{ConfigError, LogLevel};
 use serde::{Deserialize, Serialize};
+use template_press_rs::{ConfigError, LogLevel};
 use tracing::Subscriber;
 use tracing::field::{Field, Visit};
 use tracing::level_filters::LevelFilter;

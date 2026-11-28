@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, smoke-test, publish, and promote the `rslbp-serve` GHCR container image.
+"""Build, smoke-test, publish, and promote the `tpress-serve` GHCR container image.
 
 Implements owner review-gate ruling 1a-A (2026-11-27 OVERRIDE of R51 member 5) for
 full `py-launch-blueprint` v4.2.0 GHCR parity using Python 3.11+ standard library only:
@@ -39,10 +39,10 @@ STABLE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 REVISION = re.compile(r"[0-9a-f]{40}")
 WORKSPACE_MANIFESTS = (
-    ("rs-launch-blueprint", "Cargo.toml"),
-    ("rs-launch-blueprint-core", "crates/core/Cargo.toml"),
-    ("rs-launch-blueprint-cli", "crates/cli/Cargo.toml"),
-    ("rs-launch-blueprint-web", "crates/web/Cargo.toml"),
+    ("template-press-rs", "Cargo.toml"),
+    ("template-press-rs-core", "crates/core/Cargo.toml"),
+    ("template-press-rs-cli", "crates/cli/Cargo.toml"),
+    ("template-press-rs-web", "crates/web/Cargo.toml"),
 )
 MEDIA_TYPES = (
     "application/vnd.oci.image.manifest.v1+json",
@@ -572,11 +572,11 @@ def self_test() -> None:
     rev = "a" * 40
     verify_labels(
         {
-            "org.opencontainers.image.source": "https://github.com/smorinlabs/rs-launch-blueprint",
+            "org.opencontainers.image.source": "https://github.com/smorinlabs/template-press-rs",
             "org.opencontainers.image.version": ver,
             "org.opencontainers.image.revision": rev,
         },
-        "smorinlabs/rs-launch-blueprint",
+        "smorinlabs/template-press-rs",
         ver,
         rev,
     )
@@ -584,7 +584,7 @@ def self_test() -> None:
     # Confirm redirect handler strips Authorization on HTTPS redirects and blocks HTTP.
     handler = RegistryRedirects()
     req = Request(
-        "https://ghcr.io/v2/smorinlabs/rs-launch-blueprint/blobs/sha256:abc",
+        "https://ghcr.io/v2/smorinlabs/template-press-rs/blobs/sha256:abc",
         headers={"Authorization": "Bearer secret"},
     )
     redirected = handler.redirect_request(
