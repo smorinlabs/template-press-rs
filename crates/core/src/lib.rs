@@ -97,6 +97,11 @@ pub use ports::MockProjectsPort;
 pub use ports::{
     InMemoryProjectsPort, PortCall, ProjectsPort, RecordingPort, assert_projects_port_contract,
 };
+#[cfg(feature = "config")]
+pub use rebrand::cargo_manifest::{
+    CargoFacts, DeclaredPath, DeclaredPathKind, auto_discovered_bins, cargo_manifest_files,
+    declared_cargo_paths, inferred_target_paths, named_target_files, read_cargo_facts,
+};
 pub use rebrand::identity::{
     CARGO_BIN_ENV_TAG, CARGO_BIN_EXE_PREFIX, CARGO_EXACT_PREFIX, CARGO_IDENT_PREFIX,
     DISPLAY_FORM_NAMES, DisplayForms, Identity, NPM_NAME_MAX_LENGTH, OPTIONAL_FIELDS,
@@ -108,6 +113,21 @@ pub use rebrand::identity::{
     validate_cargo_name, validate_cargo_role, validate_cli_name, validate_display_name,
     validate_email, validate_npm_name, validate_owner, validate_package_name, validate_repo_name,
 };
+pub use rebrand::inventory::{
+    GitConfigInput, IndexKind, SurfaceEntry, SurfaceSnapshot, VisibilityInput, VisibilityOrigin,
+    WorktreeKind, core_excludes_from_snapshot, gitlink_path_strings, listed_paths,
+    select_content_rewrite_entries, select_copy_entries, select_inline_doctor_entries,
+    select_rename_entries, select_symlink_entries, select_verifier_entries, tracked_path_strings,
+};
+#[cfg(unix)]
+pub use rebrand::inventory::{capture_surface_snapshot, parse_ls_files, rewrite_surface_texts};
+pub use rebrand::keep_names::{
+    DestOrigin, KeepCheck, RewrittenForms, RowTokenMatcher, Span, UndeclaredName,
+    check_keep_surfaces, component_kept_spans, disjoint_from_kept, disjoint_matches,
+    find_outside_kept, kept_spans, literal_occurs, loses_kept_name, matches_outside_kept,
+    outside_kept, render_stale, render_undeclared, sibling_guidance, splice_outside_kept,
+    validate_keep_names,
+};
 #[cfg(feature = "config")]
 pub use rebrand::languages::{
     DetectedLanguage, Language, LanguageDecision, check_target_languages, detect_languages,
@@ -116,7 +136,28 @@ pub use rebrand::languages::{
 pub use rebrand::matcher::{
     MatchMode, OccurrenceKind, classify_occurrence, find_occurrences, identity_pattern_key,
 };
+#[cfg(feature = "config")]
+pub use rebrand::node_manifest::{NodeManifest, read_node_manifest, unscoped};
+pub use rebrand::pathing::{
+    REGENERATE_EXEMPTIBLE, ROOT_CONTROL, fnmatch_case, is_root_press, posix_basename,
+    posix_dirname, posix_full_match, posix_join, posix_normpath, reverse_renamed_path,
+    symlink_target_posix, translate_path,
+};
+#[cfg(feature = "config")]
+pub use rebrand::pathing::{exempt_regenerated_paths, rule_scope_hits};
+#[cfg(feature = "config")]
+pub use rebrand::press_config::{
+    PressConfigError, SOURCE_CONFIG_REL, assert_control_real, cargo_names_lines, load_answers,
+    load_identity_toml, load_source_config, render_source_config, toml_string,
+};
 pub use rebrand::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
+#[cfg(feature = "config")]
+pub use rebrand::rules::{
+    ALLOWED_PLACEHOLDERS, CargoSplit, CleanRule, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_FILES,
+    EditRule, Platform, RULES_REL, RegenerateRule, RegenerateScanMode, RemoveDirRule, RemoveRule,
+    ReplaceRule, ResetRule, ResetStub, Rules, SelectedRules, load_rules, load_selected_rules,
+    regenerate_suggestion, render_replace_pattern, rule_matches_path,
+};
 pub use rebrand::safety::{
     FsyncPolicy, GIT_ENV_UNSET, HardlinkPolicy, OwnedSandbox, SafeRelPath, SafetyError,
     assert_ancestors_real, assert_under_root, closure_remedy_argv, git_hardening_args,

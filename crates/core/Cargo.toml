@@ -23,7 +23,13 @@ all-features = true
 
 [features]
 default = ["config"]
-config = ["dep:etcetera", "dep:serde_json", "dep:toml", "dep:toml_edit"]
+config = [
+    "dep:etcetera",
+    "dep:serde_json",
+    "dep:toml",
+    "dep:toml_edit",
+    "dep:unicode-normalization",
+]
 mock = ["dep:mockall"]
 
 [dependencies]
@@ -33,11 +39,13 @@ regex = "1.13.2"
 secrecy = "0.10.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", optional = true }
+sha2 = "0.11.2"
 tempfile = "3.27.0"
 thiserror = "2.0.20"
 toml = { version = "1.1.6", optional = true }
 toml_edit = { version = "0.25.15", optional = true }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+unicode-normalization = { version = "0.1", optional = true }
 zeroize = { version = "1.9.0", default-features = false, features = ["alloc"] }
 
 [target.'cfg(unix)'.dependencies]

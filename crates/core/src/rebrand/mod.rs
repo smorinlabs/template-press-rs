@@ -3,9 +3,20 @@
 //! All submodules are private and re-exported through the curated `template-press-rs-core`
 //! crate root (`R04`).
 
+#[cfg(feature = "config")]
+pub(crate) mod cargo_manifest;
 pub(crate) mod identity;
+pub(crate) mod inventory;
+pub(crate) mod keep_names;
 #[cfg(feature = "config")]
 pub(crate) mod languages;
 pub(crate) mod matcher;
+#[cfg(feature = "config")]
+pub(crate) mod node_manifest;
+pub(crate) mod pathing;
+#[cfg(feature = "config")]
+pub(crate) mod press_config;
 pub(crate) mod removal_types;
+#[cfg(feature = "config")]
+pub(crate) mod rules;
 pub(crate) mod safety;
