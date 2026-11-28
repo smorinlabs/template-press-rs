@@ -5,6 +5,10 @@
 
 #[cfg(feature = "config")]
 pub(crate) mod cargo_manifest;
+#[cfg(feature = "config")]
+pub(crate) mod clean;
+#[cfg(feature = "config")]
+pub(crate) mod engine;
 pub(crate) mod identity;
 pub(crate) mod inventory;
 pub(crate) mod keep_names;
@@ -17,7 +21,15 @@ pub(crate) mod pathing;
 pub(crate) mod pipeline;
 #[cfg(feature = "config")]
 pub(crate) mod press_config;
+#[cfg(feature = "config")]
+pub(crate) mod receipt;
+#[cfg(feature = "config")]
+pub(crate) mod regen;
 pub(crate) mod removal_types;
+#[cfg(feature = "config")]
+pub(crate) mod remove;
+#[cfg(feature = "config")]
+pub(crate) mod reset;
 #[cfg(feature = "config")]
 pub(crate) mod rules;
 pub(crate) mod rust_text;

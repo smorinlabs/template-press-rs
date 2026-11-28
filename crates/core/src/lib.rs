@@ -102,6 +102,20 @@ pub use rebrand::cargo_manifest::{
     CargoFacts, DeclaredPath, DeclaredPathKind, auto_discovered_bins, cargo_manifest_files,
     declared_cargo_paths, inferred_target_paths, named_target_files, read_cargo_facts,
 };
+#[cfg(feature = "config")]
+pub use rebrand::clean::{CleanOutput, clean_argv, execute_clean, render_clean_paths, shell_join};
+#[cfg(feature = "config")]
+pub use rebrand::engine::{
+    ApplyOptions, ApplyReport, CONTROL_MARKERS, PathEntry, PathEntryKind, Plan, PlanItem,
+    PlanItemKind, PrefixCounts, RenamePreflight, prefix_only_warnings, removal_coverage_warnings,
+    rendered_replace_rules, replacement_pairs,
+};
+#[cfg(all(feature = "config", unix))]
+pub use rebrand::engine::{
+    apply, apply_with_options, build_plan, copy_paths, iter_target_files,
+    preflight_rename_noreplace, preflight_rename_noreplace_map, rewrite_paths, scan_paths,
+    stray_press_dirs,
+};
 pub use rebrand::identity::{
     CARGO_BIN_ENV_TAG, CARGO_BIN_EXE_PREFIX, CARGO_EXACT_PREFIX, CARGO_IDENT_PREFIX,
     DISPLAY_FORM_NAMES, DisplayForms, Identity, NPM_NAME_MAX_LENGTH, OPTIONAL_FIELDS,
@@ -154,7 +168,47 @@ pub use rebrand::press_config::{
     PressConfigError, SOURCE_CONFIG_REL, assert_control_real, cargo_names_lines, load_answers,
     load_identity_toml, load_source_config, render_source_config, toml_string,
 };
+#[cfg(all(feature = "config", unix))]
+pub use rebrand::receipt::read_receipt;
+#[cfg(feature = "config")]
+pub use rebrand::receipt::{
+    OriginDecision, RECEIPT_REL, REMOVE_HISTORY_MAX_BYTES, REMOVE_HISTORY_MAX_DIRS,
+    REMOVE_HISTORY_MAX_MEMBERS, REMOVE_HISTORY_MAX_TEXT_BYTES, ReceiptData,
+    accepted_origin_from_receipt, directory_history_from_receipt, invalidate_receipt,
+    preflight_receipt, receipt_binding_problem, receipt_present, removed_files_from_receipt,
+    selected_directory_history, validate_directory_history, write_receipt,
+};
+#[cfg(feature = "config")]
+pub use rebrand::regen::{
+    COMMAND_ENV_BASE, EditPlan, GitVisibilityState, RegenerationPlan, ScanContext,
+    changed_identity_pairs, command_env, final_validation_pass, has_uncommitted_changes,
+    plan_edits, plan_regenerate_commands, render_edit_plan, render_regenerate_plan,
+    resolve_executable, restore_control_files, scan_regenerated_output, snapshot_control_files,
+    stale_argv_elements, validate_control_files,
+};
+#[cfg(all(feature = "config", unix))]
+pub use rebrand::regen::{
+    execute_edits, execute_regenerations, preflight_edit_targets, preflight_excluded_files,
+    preflight_regenerate_outputs, snapshot_visibility_state, tracked_paths,
+    validate_visibility_state,
+};
 pub use rebrand::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
+#[cfg(feature = "config")]
+pub use rebrand::remove::{
+    RemovalReceiptMetadata, RemoveMode, RemovePreview, apply_removal_plan, apply_removals,
+    frozen_remove_command_conflicts, removal_receipt_metadata, removal_rules_view,
+    remove_command_conflicts, render_frozen_remove_plan, render_remove_plan,
+    translate_removal_plan, validate_removal_conflicts, validate_removal_plan,
+};
+#[cfg(all(feature = "config", unix))]
+pub use rebrand::remove::{plan_removals, preflight_remove_targets, removal_receipt_text};
+#[cfg(feature = "config")]
+pub use rebrand::reset::{
+    ResetPreview, VERBOSE_PREVIEW_LINES, load_stub_content, read_reset_target_text,
+    render_reset_plan, scan_reset_path, scan_stub_text,
+};
+#[cfg(all(feature = "config", unix))]
+pub use rebrand::reset::{apply_resets, preflight_reset_targets};
 #[cfg(feature = "config")]
 pub use rebrand::rules::{
     ALLOWED_PLACEHOLDERS, CargoSplit, CleanRule, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_FILES,

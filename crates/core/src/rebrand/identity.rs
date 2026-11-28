@@ -343,6 +343,24 @@ impl Identity {
             .collect()
     }
 
+    /// TOML control mapping written into `press/press-source.toml` and `[press.to]`.
+    #[cfg(feature = "config")]
+    #[must_use]
+    pub fn control_mapping(&self) -> toml::Table {
+        let mut table = toml::Table::new();
+        for (key, value) in self.as_prompted_fields() {
+            table.insert(key.to_owned(), toml::Value::String(value));
+        }
+        if !self.cargo_names.is_empty() {
+            let mut cargo = toml::Table::new();
+            for (role, name) in &self.cargo_names {
+                cargo.insert(role.clone(), toml::Value::String(name.clone()));
+            }
+            table.insert("cargo_names".to_owned(), toml::Value::Table(cargo));
+        }
+        table
+    }
+
     /// Look up one string field value by name (excluding `cargo_names`).
     #[must_use]
     pub fn field_value(&self, field: &str) -> Option<String> {

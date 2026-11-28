@@ -19,6 +19,8 @@ src/models.rs
 src/paths.rs
 src/ports.rs
 src/rebrand/cargo_manifest.rs
+src/rebrand/clean.rs
+src/rebrand/engine.rs
 src/rebrand/identity.rs
 src/rebrand/inventory.rs
 src/rebrand/keep_names.rs
@@ -29,7 +31,11 @@ src/rebrand/node_manifest.rs
 src/rebrand/pathing.rs
 src/rebrand/pipeline.rs
 src/rebrand/press_config.rs
+src/rebrand/receipt.rs
+src/rebrand/regen.rs
 src/rebrand/removal_types.rs
+src/rebrand/remove.rs
+src/rebrand/reset.rs
 src/rebrand/rules.rs
 src/rebrand/rust_text.rs
 src/rebrand/safety.rs

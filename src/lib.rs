@@ -71,30 +71,47 @@ pub use keychain::KeychainCredentialStore;
 pub use template_press_rs_core::MockProjectsPort;
 #[cfg(feature = "config")]
 pub use template_press_rs_core::{
-    ALLOWED_PLACEHOLDERS, CONFIG_FILE_NAME, CRASH_LOG_FILE_NAME, CREDENTIALS_FILE_NAME, CargoFacts,
-    CargoSplit, CleanRule, ColorPreference, ConfigDiscoveryInputs, ConfigFile, ConfigOverrides,
+    ALLOWED_PLACEHOLDERS, ApplyOptions, ApplyReport, COMMAND_ENV_BASE, CONFIG_FILE_NAME,
+    CONTROL_MARKERS, CRASH_LOG_FILE_NAME, CREDENTIALS_FILE_NAME, CargoFacts, CargoSplit,
+    CleanOutput, CleanRule, ColorPreference, ConfigDiscoveryInputs, ConfigFile, ConfigOverrides,
     ConfigSource, ConfigTier, ConfigWarning, ConfigWarningKind, DEFAULT_EXCLUDE_DIRS,
-    DEFAULT_EXCLUDE_FILES, DeclaredPath, DeclaredPathKind, DetectedLanguage, EditRule,
-    ExplicitOrigin, FileCredentialStore, FileLogFormat, HuntConsumer, HuntPolicy, LOG_FILE_NAME,
-    Language, LanguageDecision, LoadedConfig, LogLevel, LoggingConfig, MERGE_STRATEGY_DOC,
-    NodeManifest, OutputConfig, OutputFormat, PRECEDENCE_CHAIN_DOC, PROJECT_CONFIG_DIR, Paths,
-    Platform, PressConfigError, Provenance, ProvenanceKind, RULES_REL, RegenerateRule,
-    RegenerateScanMode, RemoveDirRule, RemoveRule, RenamePlan, RenameStep, RenderedSubstitution,
-    ReplaceRule, ResetRule, ResetStub, Rules, SOURCE_CONFIG_REL, SPLIT_PATH_ROW_SUFFIX,
-    SPLIT_RUST_ROW_SUFFIX, Scope, ScopeCoordinates, SelectedRules, SplitSpelling,
-    SubstitutionError, SubstitutionTable, Surface, TOOL_NAME, UnvalidatedConfig, ValidConfig,
-    ValidationIssue, ValidationReport, WRITABLE_KEYS, active_cargo_splits, assert_control_real,
-    auto_discovered_bins, cargo_manifest_files, cargo_names_lines, check_target_languages,
-    compile_substitution_table, declared_cargo_paths, declared_rule_triples, detect_languages,
+    DEFAULT_EXCLUDE_FILES, DeclaredPath, DeclaredPathKind, DetectedLanguage, EditPlan, EditRule,
+    ExplicitOrigin, FileCredentialStore, FileLogFormat, GitVisibilityState, HuntConsumer,
+    HuntPolicy, LOG_FILE_NAME, Language, LanguageDecision, LoadedConfig, LogLevel, LoggingConfig,
+    MERGE_STRATEGY_DOC, NodeManifest, OriginDecision, OutputConfig, OutputFormat,
+    PRECEDENCE_CHAIN_DOC, PROJECT_CONFIG_DIR, PathEntry, PathEntryKind, Paths, Plan, PlanItem,
+    PlanItemKind, Platform, PrefixCounts, PressConfigError, Provenance, ProvenanceKind,
+    RECEIPT_REL, REMOVE_HISTORY_MAX_BYTES, REMOVE_HISTORY_MAX_DIRS, REMOVE_HISTORY_MAX_MEMBERS,
+    REMOVE_HISTORY_MAX_TEXT_BYTES, RULES_REL, ReceiptData, RegenerateRule, RegenerateScanMode,
+    RegenerationPlan, RemovalReceiptMetadata, RemoveDirRule, RemoveMode, RemovePreview, RemoveRule,
+    RenamePlan, RenamePreflight, RenameStep, RenderedSubstitution, ReplaceRule, ResetPreview,
+    ResetRule, ResetStub, Rules, SOURCE_CONFIG_REL, SPLIT_PATH_ROW_SUFFIX, SPLIT_RUST_ROW_SUFFIX,
+    ScanContext, Scope, ScopeCoordinates, SelectedRules, SplitSpelling, SubstitutionError,
+    SubstitutionTable, Surface, TOOL_NAME, UnvalidatedConfig, VERBOSE_PREVIEW_LINES, ValidConfig,
+    ValidationIssue, ValidationReport, WRITABLE_KEYS, accepted_origin_from_receipt,
+    active_cargo_splits, apply_removal_plan, apply_removals, assert_control_real,
+    auto_discovered_bins, cargo_manifest_files, cargo_names_lines, changed_identity_pairs,
+    check_target_languages, clean_argv, command_env, compile_substitution_table,
+    declared_cargo_paths, declared_rule_triples, detect_languages, directory_history_from_receipt,
     discover_config_sources, discover_project_config_file, discover_system_config_files,
-    exempt_regenerated_paths, get_config_value, hunt_occurs, identity_row_rewriter,
-    inferred_target_paths, load_answers, load_config, load_identity_toml, load_rules,
-    load_selected_rules, load_source_config, matching_hunts, merge_tables_recursive,
-    named_target_files, read_cargo_facts, read_config_file_key, read_node_manifest,
-    regenerate_suggestion, render_ignored_languages, render_replace_pattern, render_source_config,
+    execute_clean, exempt_regenerated_paths, final_validation_pass,
+    frozen_remove_command_conflicts, get_config_value, has_uncommitted_changes, hunt_occurs,
+    identity_row_rewriter, inferred_target_paths, invalidate_receipt, load_answers, load_config,
+    load_identity_toml, load_rules, load_selected_rules, load_source_config, load_stub_content,
+    matching_hunts, merge_tables_recursive, named_target_files, plan_edits,
+    plan_regenerate_commands, prefix_only_warnings, preflight_receipt, read_cargo_facts,
+    read_config_file_key, read_node_manifest, read_reset_target_text, receipt_binding_problem,
+    receipt_present, regenerate_suggestion, removal_coverage_warnings, removal_receipt_metadata,
+    removal_rules_view, remove_command_conflicts, removed_files_from_receipt, render_clean_paths,
+    render_edit_plan, render_frozen_remove_plan, render_ignored_languages, render_regenerate_plan,
+    render_remove_plan, render_replace_pattern, render_reset_plan, render_source_config,
+    rendered_replace_rules, replacement_pairs, resolve_executable, restore_control_files,
     revalidate_rename_plan, rewrite_file, rewrite_with_row, row_matches_scope, rule_matches_path,
-    rule_scope_hits, set_config_value, split_spelling, toml_string, unscoped,
-    validate_config_assignment, validate_reset_visibility,
+    rule_scope_hits, scan_regenerated_output, scan_reset_path, scan_stub_text,
+    selected_directory_history, set_config_value, shell_join, snapshot_control_files,
+    split_spelling, stale_argv_elements, toml_string, translate_removal_plan, unscoped,
+    validate_config_assignment, validate_control_files, validate_directory_history,
+    validate_removal_conflicts, validate_removal_plan, validate_reset_visibility, write_receipt,
 };
 pub use template_press_rs_core::{
     AuthError, CARGO_BIN_ENV_TAG, CARGO_BIN_EXE_PREFIX, CARGO_EXACT_PREFIX, CARGO_IDENT_PREFIX,
@@ -136,15 +153,21 @@ pub use template_press_rs_core::{
     validate_display_name, validate_email, validate_keep_names, validate_npm_name, validate_owner,
     validate_package_name, validate_pipeline, validate_repo_name, write_control,
 };
+#[cfg(all(feature = "config", unix))]
+pub use template_press_rs_core::{
+    apply, apply_resets, apply_with_options, build_plan, cargo_path_splits,
+    cargo_split_target_problems, check_target_keep_names, copy_paths, execute_edits,
+    execute_regenerations, iter_target_files, plan_removals, preflight_edit_targets,
+    preflight_excluded_files, preflight_regenerate_outputs, preflight_remove_targets,
+    preflight_rename_noreplace, preflight_rename_noreplace_map, preflight_reset_targets,
+    read_receipt, removal_receipt_text, revalidate_substitution_table,
+    revalidate_visibility_inputs, rewrite_paths, scan_paths, snapshot_visibility_state,
+    stray_press_dirs, tracked_paths, validate_visibility_state,
+};
 #[cfg(unix)]
 pub use template_press_rs_core::{
     capture_surface_snapshot, chmod_nofollow, parse_ls_files, read_regular_nofollow,
     readlink_nofollow, rewrite_surface_texts,
-};
-#[cfg(all(feature = "config", unix))]
-pub use template_press_rs_core::{
-    cargo_path_splits, cargo_split_target_problems, check_target_keep_names,
-    revalidate_substitution_table, revalidate_visibility_inputs,
 };
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
 pub use template_press_rs_core::{rename_noreplace, require_rename_noreplace_support};
