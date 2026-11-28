@@ -589,8 +589,12 @@ fn core_external_dependencies_within_allowlist() {
     const CORE_EXTERNAL_ALLOWLIST: &[&str] = &[
         "etcetera",
         "mockall",
+        "regex",
+        "rustix",
         "secrecy",
         "serde",
+        "serde_json",
+        "tempfile",
         "thiserror",
         "toml",
         "toml_edit",

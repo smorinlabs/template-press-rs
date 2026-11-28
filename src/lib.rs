@@ -70,23 +70,44 @@ pub use keychain::KeychainCredentialStore;
 #[cfg(feature = "mock")]
 pub use template_press_rs_core::MockProjectsPort;
 pub use template_press_rs_core::{
-    AuthError, CORE_NAME, Check, CheckStatus, ConfigError, CreateProjectInput, CredentialStore,
-    CredentialWarning, CredentialWarningKind, DEFAULT_PROJECT_LIMIT, Diagnostics,
-    DiagnosticsContext, DomainError, ErasedProjectsService, ErrorBody, ErrorCode, ErrorEnvelope,
-    InMemoryCredentialStore, InMemoryProjectsPort, PermissionCheck, PortCall, PortError, Project,
-    ProjectQuery, ProjectsPort, ProjectsService, RecordingPort, ResolvedToken, TOKEN_ENV_VAR,
-    Token, TokenResolution, TokenResolutionInputs, TokenSource, WorkspaceInfo,
-    assert_projects_port_contract, draining_diagnostics, inspect_file_permissions, resolve_token,
-    run_diagnostics,
+    AuthError, CARGO_BIN_ENV_TAG, CARGO_BIN_EXE_PREFIX, CARGO_EXACT_PREFIX, CARGO_IDENT_PREFIX,
+    CORE_NAME, Check, CheckStatus, ConfigError, CreateProjectInput, CredentialStore,
+    CredentialWarning, CredentialWarningKind, DEFAULT_PROJECT_LIMIT, DISPLAY_FORM_NAMES,
+    Diagnostics, DiagnosticsContext, DirectoryRemoval, DisplayForms, DomainError,
+    ErasedProjectsService, ErrorBody, ErrorCode, ErrorEnvelope, FsyncPolicy, GIT_ENV_UNSET,
+    HardlinkPolicy, Identity, InMemoryCredentialStore, InMemoryProjectsPort, MatchMode,
+    NPM_NAME_MAX_LENGTH, OPTIONAL_FIELDS, OccurrenceKind, OwnedSandbox, PermissionCheck, PortCall,
+    PortError, PressHistoryState, Project, ProjectQuery, ProjectsPort, ProjectsService,
+    RENAME_FIELDS, REQUIRED_FIELDS, RecordingPort, RemovalMember, RemovalPlan, ResolvedToken,
+    SafeRelPath, SafetyError, TOKEN_ENV_VAR, Token, TokenResolution, TokenResolutionInputs,
+    TokenSource, ValidationError, WorkspaceInfo, assert_ancestors_real,
+    assert_projects_port_contract, assert_under_root, cargo_bin_env_pairs, cargo_field_values,
+    cargo_ident, cargo_identity_problem, cargo_name_pairs, cargo_split_problems, cargo_split_roles,
+    classify_occurrence, closure_remedy_argv, display_forms, distinct_hyphen_form,
+    draining_diagnostics, exact_name_rank, field_renames_paths, find_occurrences,
+    find_token_span_from, find_token_spans, git_hardening_args, identity_pattern_key,
+    inspect_file_permissions, is_cargo_field, is_regular_lstat, occurs, pair_renames_paths,
+    refuse_unsafe_root, rename_noreplace_best_effort, replace_token,
+    require_rename_noreplace_host_support, resolve_token, run_diagnostics, safe_mkdir, safe_rename,
+    safe_write, safe_write_with_sync, scrubbed_git_env, token_occurs, validate_app_name,
+    validate_author, validate_cargo_name, validate_cargo_role, validate_cli_name,
+    validate_display_name, validate_email, validate_npm_name, validate_owner,
+    validate_package_name, validate_repo_name, write_control,
 };
 #[cfg(feature = "config")]
 pub use template_press_rs_core::{
     CONFIG_FILE_NAME, CRASH_LOG_FILE_NAME, CREDENTIALS_FILE_NAME, ColorPreference,
     ConfigDiscoveryInputs, ConfigFile, ConfigOverrides, ConfigSource, ConfigTier, ConfigWarning,
-    ConfigWarningKind, ExplicitOrigin, FileCredentialStore, FileLogFormat, LOG_FILE_NAME,
-    LoadedConfig, LogLevel, LoggingConfig, MERGE_STRATEGY_DOC, OutputConfig, OutputFormat,
-    PRECEDENCE_CHAIN_DOC, PROJECT_CONFIG_DIR, Paths, TOOL_NAME, UnvalidatedConfig, ValidConfig,
-    ValidationIssue, ValidationReport, WRITABLE_KEYS, discover_config_sources,
+    ConfigWarningKind, DetectedLanguage, ExplicitOrigin, FileCredentialStore, FileLogFormat,
+    LOG_FILE_NAME, Language, LanguageDecision, LoadedConfig, LogLevel, LoggingConfig,
+    MERGE_STRATEGY_DOC, OutputConfig, OutputFormat, PRECEDENCE_CHAIN_DOC, PROJECT_CONFIG_DIR,
+    Paths, TOOL_NAME, UnvalidatedConfig, ValidConfig, ValidationIssue, ValidationReport,
+    WRITABLE_KEYS, check_target_languages, detect_languages, discover_config_sources,
     discover_project_config_file, discover_system_config_files, get_config_value, load_config,
-    merge_tables_recursive, read_config_file_key, set_config_value, validate_config_assignment,
+    merge_tables_recursive, read_config_file_key, render_ignored_languages, set_config_value,
+    validate_config_assignment,
 };
+#[cfg(unix)]
+pub use template_press_rs_core::{chmod_nofollow, read_regular_nofollow, readlink_nofollow};
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
+pub use template_press_rs_core::{rename_noreplace, require_rename_noreplace_support};

@@ -32,6 +32,24 @@ prior to dropping `crates/web` — 443 locked crates in `Cargo.lock`):
 | `check (macos-latest)`       | `macos-latest`  | 5m 29s        |
 | **`ci-ok` total wall-clock** | —               | **5m 44s**    |
 
+## 2b. Rust `template-press-rs` M0 Post-Slim Baseline (3-Crate Workspace, Warm Cache)
+
+Measured on PR #2 (`feat/m0-slim-workspace-and-lints`, 367 locked crates after dropping
+`crates/web`, `axum`, `tokio` server deps, and OpenAPI/Docker jobs):
+
+| Job                          | Runner          | Warm Duration | vs. Day-0 Cold | vs. Python `template-press`  |
+| ---------------------------- | --------------- | ------------- | -------------- | ---------------------------- |
+| `plan`                       | `ubuntu-latest` | 6s            | —              | —                            |
+| `hygiene`                    | `ubuntu-latest` | 21s           | −2s            | —                            |
+| `workflow-lint`              | `ubuntu-latest` | 7s            | −2s            | —                            |
+| `semver-checks`              | `ubuntu-latest` | 7s            | −5s            | —                            |
+| `msrv-floor`                 | `ubuntu-latest` | 46s           | −35s           | —                            |
+| `install-smoke`              | `ubuntu-latest` | 31s           | −1m 28s        | —                            |
+| `coverage`                   | `ubuntu-latest` | 1m 13s        | −1m 11s        | —                            |
+| `check (ubuntu-latest)`      | `ubuntu-latest` | 2m 00s        | −1m 27s        | **−21s** (vs. 2m 21s)        |
+| `check (macos-latest)`       | `macos-latest`  | 1m 48s        | −3m 41s        | **2.4× faster** (vs. 4m 16s) |
+| **`ci-ok` total wall-clock** | —               | **2m 15s**    | **−3m 29s**    | **2.3× faster** (vs. 5m 08s) |
+
 ## 3. Two-Track Benchmark Protocol (M7)
 
 1. **Track A (`v1-parity`):** Exact algorithmic and I/O parity with Python `template-press`
