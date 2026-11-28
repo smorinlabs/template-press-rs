@@ -375,6 +375,17 @@ pub struct TokenResolutionInputs<'a> {
     pub store: Option<&'a dyn CredentialStore>,
 }
 
+impl fmt::Debug for TokenResolutionInputs<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TokenResolutionInputs")
+            .field("token_file", &self.token_file)
+            .field("stdin_token", &self.stdin_token.map(|_| "[REDACTED]"))
+            .field("env_token", &self.env_token.map(|_| "[REDACTED]"))
+            .field("store", &self.store.is_some())
+            .finish()
+    }
+}
+
 /// Resolve an API token across the three R56 tiers (explicit token file > `TPRESS_TOKEN` > stored).
 ///
 /// Never reads the layered config file and never writes to stdout or stderr (`R56` AC10).
@@ -524,4 +535,42 @@ pub(crate) fn write_atomic_0600(target: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{InMemoryCredentialStore, TokenResolutionInputs};
+
+    #[test]
+    fn token_resolution_inputs_debug_redacts_secrets() {
+        let store = InMemoryCredentialStore::default();
+        let populated = TokenResolutionInputs {
+            token_file: Some(Path::new("/tmp/token.txt")),
+            stdin_token: Some("sk_live_STDIN_SECRET"),
+            env_token: Some("sk_live_ENV_SECRET"),
+            store: Some(&store),
+        };
+        let rendered = format!("{populated:?}");
+        assert!(
+            rendered.contains("TokenResolutionInputs"),
+            "Debug output must include struct name: {rendered}"
+        );
+        assert!(
+            rendered.contains("[REDACTED]"),
+            "Debug output must redact secret inputs: {rendered}"
+        );
+        assert!(
+            !rendered.contains("sk_live_STDIN_SECRET") && !rendered.contains("sk_live_ENV_SECRET"),
+            "Debug output must never expose raw secrets: {rendered}"
+        );
+
+        let empty = TokenResolutionInputs::default();
+        let empty_rendered = format!("{empty:?}");
+        assert!(
+            empty_rendered.contains("None"),
+            "Empty TokenResolutionInputs should render None fields: {empty_rendered}"
+        );
+    }
 }

@@ -2,6 +2,8 @@
 # Workspace member crates define their own clippy.toml so the standalone root library enforces
 # strict CLI/web isolation without blocking binary entrypoints in crates/cli or crates/web.
 allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-print-in-tests = true
 allow-dbg-in-tests = true
 
 disallowed-methods = [

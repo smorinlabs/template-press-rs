@@ -14,8 +14,6 @@ cargo_binstall_version := "1.23.0"
 ubi_cli_version := "0.12.0"
 lefthook_version := "2.1.14"
 committed_version := "1.1.11"
-openapi_to_rust_version := "0.17.0"
-oasdiff_version := "v1.32.1"
 contributors_runner := "npx --yes contributors-please@1.4.3"
 rustup_components := "rustfmt clippy llvm-tools-preview"
 cargo_tools := "cargo-deny:cargo-deny@0.20.2 cargo-audit:cargo-audit@0.22.2 cargo-nextest:cargo-nextest@0.9.146 cargo-insta:cargo-insta@1.48.0 cargo-llvm-cov:cargo-llvm-cov@0.9.1 dprint:dprint@0.57.4 ast-grep:ast-grep@0.45.3 committed:committed@1.1.11 typos:typos-cli@1.50.3 ryl:ryl@0.22.0 mdbook:mdbook@0.5.4"
@@ -336,11 +334,6 @@ alias t := test
 test-slow:
     cargo nextest run --locked --workspace --run-ignored only -E 'test(/(^|::)slow::/)'
 
-# Run R83 OpenAPI 3.1 contract-fuzzing proptest suite (excluded from default fast run)
-[group('test'), group('web')]
-test-contract:
-    cargo nextest run --locked -p template-press-rs-web --test contract_fuzz --run-ignored all
-
 # Run ignored live tests only (R32 M5)
 [group('test')]
 test-live:
@@ -482,33 +475,14 @@ lib-check:
 
 # Package publishable .crate archives, extract outside the repo, install CLI into a throwaway root, and verify --version (R50, OV-18)
 [group('build'), group('releases')]
-install-check mode="":
+install-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    mode="{{mode}}"
-    if [ -n "$mode" ] && [ "$mode" != "web" ]; then
-        echo "usage: just install-check [web]" >&2
-        exit 2
-    fi
     meta=$(cargo metadata --no-deps --format-version 1)
     ver=$(python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"]=="template-press-rs"))' <<<"$meta")
     target_dir=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<<"$meta")
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
-
-    if [ "$mode" = "web" ]; then
-        cargo build --locked -p template-press-rs-web --bin {{app_name}}-serve --target-dir "${target_dir}/install-check"
-        serve_bin="${target_dir}/install-check/debug/{{app_name}}-serve"
-        test -x "$serve_bin"
-        got=$("$serve_bin" --version)
-        want="{{app_name}}-serve ${ver}"
-        if [ "$got" != "$want" ]; then
-            echo "install-check (web): expected '${want}', got '${got}'" >&2
-            exit 1
-        fi
-        echo "install-check (web) passed: ${got}"
-        exit 0
-    fi
 
     cargo package -p template-press-rs-core -p template-press-rs -p template-press-rs-cli --locked --no-verify
     for pkg in template-press-rs-core template-press-rs template-press-rs-cli; do
@@ -537,10 +511,6 @@ install-check mode="":
     want="{{app_name}} ${ver}"
     if [ "$got" != "$want" ]; then
         echo "install-check: expected '${want}', got '${got}'" >&2
-        exit 1
-    fi
-    if [ -e "${scratch}/root/bin/{{app_name}}-serve" ]; then
-        echo "install-check: unexpected tpress-serve binary installed from CLI crate" >&2
         exit 1
     fi
     echo "install-check (default) passed: ${got}"
@@ -617,113 +587,6 @@ check-workflows:
     echo "All checks passed!"
 
 alias ca := check
-
-# ================================
-# OPTIONAL WEB SERVICE DEV LOOP (R69 F339)
-# ================================
-
-# Run the optional web service with bacon live-reload and graceful SIGTERM drain (R69)
-[group('web'), group('dev')]
-serve:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if ! command -v bacon >/dev/null 2>&1; then
-        echo "bacon not found on PATH — install with \`cargo binstall --locked bacon\` or run \`just serve-once\`" >&2
-        exit 1
-    fi
-    exec bacon --job run-long
-
-# Run the optional web service once via cargo without a file watcher (R69)
-[group('web'), group('dev')]
-[positional-arguments]
-serve-once *args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [ "$#" -gt 0 ]; then
-        exec cargo run -p template-press-rs-web --bin {{app_name}}-serve -- "$@"
-    fi
-    exec cargo run -p template-press-rs-web --bin {{app_name}}-serve
-
-# ================================
-# OPENAPI CONTRACTS, CLIENT GEN & CONTAINER IMAGE (R51, R71, R84)
-# ================================
-
-# Regenerate the committed OpenAPI 3.1 contract snapshot at openapi/openapi.json (R71 F332)
-[group('web'), group('build')]
-export-openapi:
-    mkdir -p openapi
-    EXPECTORATE=overwrite cargo test --locked -p template-press-rs-web --test openapi openapi_snapshot_is_current
-
-# Verify zero drift between code and committed openapi/openapi.json plus F307/F312 invariants (R71)
-[group('web'), group('test')]
-check-openapi:
-    cargo nextest run --locked -p template-press-rs-web --test openapi
-
-# Compare working openapi/openapi.json against a base ref with oasdiff (R71 F333)
-[group('web'), group('test')]
-api-breaking base="origin/main":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if ! command -v oasdiff >/dev/null 2>&1; then
-        echo "oasdiff {{oasdiff_version}} not found on PATH — install from https://github.com/oasdiff/oasdiff/releases/tag/{{oasdiff_version}}" >&2
-        exit 1
-    fi
-    if ! git rev-parse --verify --quiet "{{base}}^{commit}" >/dev/null; then
-        echo "error: base ref '{{base}}' does not resolve to a commit (fetch it first or pass a valid ref)" >&2
-        exit 1
-    fi
-    if ! git cat-file -e "{{base}}:openapi/openapi.json" 2>/dev/null; then
-        echo "base ref {{base}} has no openapi/openapi.json; this branch introduces the contract"
-        exit 0
-    fi
-    mkdir -p target
-    git show "{{base}}:openapi/openapi.json" > target/openapi.base.json
-    oasdiff breaking target/openapi.base.json openapi/openapi.json \
-        --allow-external-refs=false \
-        --fail-on ERR \
-        --severity-levels openapi/oasdiff-levels.txt \
-        --err-ignore openapi/breaking-accepted.txt
-
-# Generate a standalone typed async Rust client from openapi/openapi.json using pinned openapi-to-rust (R84, OV-11)
-[group('web'), group('build')]
-generate-client:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if ! command -v openapi-to-rust >/dev/null 2>&1; then
-        echo "openapi-to-rust {{openapi_to_rust_version}} not found on PATH — install with: just install-tool openapi-to-rust@{{openapi_to_rust_version}}" >&2
-        exit 1
-    fi
-    rm -rf clients/rust
-    openapi-to-rust generate --config openapi-to-rust.toml --quiet
-    printf '%s\n' \
-        '[package]' \
-        'name = "template-press-rs-client"' \
-        'version = "0.0.0"' \
-        'edition = "2024"' \
-        'rust-version = "1.98"' \
-        'license = "MIT OR Apache-2.0"' \
-        'publish = false' \
-        '' \
-        '[lib]' \
-        'path = "src/mod.rs"' \
-        '' \
-        '[workspace]' \
-        '' > clients/rust/Cargo.toml
-    sed -n '/^\[dependencies\]/,$p' clients/rust/src/REQUIRED_DEPS.toml >> clients/rust/Cargo.toml
-    echo "client written to clients/rust"
-
-alias client-rust := generate-client
-
-# Build the production multi-stage container image for tpress-serve (R51; GHCR publish via owner 1a-A override in P11)
-[group('web'), group('build')]
-docker-web tag="tpress-web:dev":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if ! command -v docker >/dev/null 2>&1; then
-        echo "docker not found on PATH — install Docker or OrbStack/Colima to build {{tag}}" >&2
-        exit 1
-    fi
-    docker build -t "{{tag}}" .
 
 # ================================
 # BLAZE LOCAL ACCELERATOR (OPT-IN)
@@ -813,7 +676,6 @@ blaze-status:
     probe_blaze "default workspace" check
     probe_blaze "core crate" check -p template-press-rs-core
     probe_blaze "root library crate" check -p template-press-rs
-    probe_blaze "web crate" check -p template-press-rs-web
     echo ""
     echo "Upstream issue & feature policy (re-probed in P09 on blaze 0.20261127.0):"
     echo "  #598 (utoipa-gen 6.0.1)   : RESOLVED in isolated probe; web crate check still blocked by utoipa-axum 0.3.0 routes! macro"

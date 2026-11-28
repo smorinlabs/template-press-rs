@@ -1,6 +1,8 @@
 # Per-member Clippy value configuration for crates/core (R02 F009 + R28 + OV-18).
 # Clippy resolves only the nearest clippy.toml per package, so test relaxations are repeated here.
 allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-print-in-tests = true
 allow-dbg-in-tests = true
 
 disallowed-methods = [

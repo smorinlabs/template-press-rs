@@ -745,7 +745,7 @@ fn keychain_credential_store_round_trips_using_keyring_core_mock() {
 
     // Verify backend failures surface cleanly as AuthError::StoreUnavailable across
     // load, save, and delete (via keyring_core::mock::Cred::set_error).
-    let erased: std::sync::Arc<keyring_core::CredentialStore> = backend.clone();
+    let erased: std::sync::Arc<keyring_core::CredentialStore> = backend;
     let entry = keyring_core::Entry::new_in_store(&erased, "tpress-test", "default")
         .expect("entry in mock store");
     let mock_cred = entry

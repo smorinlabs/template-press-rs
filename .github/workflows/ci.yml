@@ -419,7 +419,7 @@ jobs:
         run: |
           cargo clippy --locked -p template-press-rs-core --no-default-features -- -D warnings
           cargo clippy --locked -p template-press-rs --no-default-features -- -D warnings
-      - name: Clippy, all features (http, config, mock, keychain, clipboard, metrics, otel)
+      - name: Clippy, all features (http, config, mock, keychain, clipboard)
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Type-check strict across all features (R30)
@@ -427,13 +427,10 @@ jobs:
         env:
           CARGO_BUILD_WARNINGS: deny
         run: cargo check --workspace --all-targets --all-features --locked --keep-going
-      - name: Test, library and CLI packages (zero web crates) (R11, R32, OV-18)
+      - name: Test, library and CLI packages (R11, R32, OV-18)
         if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' }}
         run: cargo nextest run --locked --profile ci -p template-press-rs -p template-press-rs-core -p template-press-rs-cli
-      - name: Test, web crate default features (without otel/metrics) (py P10)
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' }}
-        run: cargo nextest run --locked --profile ci -p template-press-rs-web
-      - name: Test, all features (http, config, mock, keychain, clipboard, metrics, otel) (R32, py P10)
+      - name: Test, all features (http, config, mock, keychain, clipboard) (R32, py P10)
         if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' }}
         run: cargo nextest run --locked --profile ci --workspace --all-features
       - name: Doc tests, minimal, default, and all features (R32, OV-18)
@@ -443,9 +440,6 @@ jobs:
           cargo test --doc --locked -p template-press-rs --no-default-features
           cargo test --doc --locked --workspace
           cargo test --doc --locked --workspace --all-features
-      - name: Build tpress-serve binary
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo build --locked -p template-press-rs-web --bin tpress-serve
       - name: Rustdoc build (warnings denied) (R82)
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         env:
@@ -570,9 +564,6 @@ jobs:
         run: just lib-check
       - name: Install smoke, CLI crate (tpress)
         run: just install-check
-      - name: Install smoke, web binary (tpress-serve)
-        if: ${{ needs.plan.outputs.web == 'true' || needs.plan.outputs.release == 'true' }}
-        run: just install-check web
 
   # Tier 2 — LLVM source-based coverage gate and artifact upload (R35).
   coverage:

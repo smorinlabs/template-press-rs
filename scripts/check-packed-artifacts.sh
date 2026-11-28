@@ -61,10 +61,6 @@ publishable_workspace_packages=(
   template-press-rs-cli
 )
 
-non_publishable_workspace_packages=(
-  template-press-rs-web
-)
-
 if [ "${#packages[@]}" -eq 0 ]; then
   packages=("${publishable_workspace_packages[@]}")
 fi
@@ -76,15 +72,6 @@ fi
 
 meta_json=$(cargo metadata --no-deps --format-version 1 --offline --locked)
 target_dir=$(jq -r '.target_directory' <<<"$meta_json")
-
-# Verify private deployment crates declare `publish = false` (`publish == []` in cargo metadata).
-for private_pkg in "${non_publishable_workspace_packages[@]}"; do
-  pub_field=$(jq -c --arg pkg "$private_pkg" '.packages[] | select(.name == $pkg) | .publish' <<<"$meta_json")
-  if [ "$pub_field" != "[]" ]; then
-    echo "FAIL [OV-18]: private deployment crate '${private_pkg}' must declare publish = false (got publish=${pub_field})" >&2
-    exit 1
-  fi
-done
 
 workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT

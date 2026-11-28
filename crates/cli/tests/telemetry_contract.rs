@@ -412,8 +412,7 @@ fn reload_handle_swaps_level_and_file_sink_slot_has_independent_level_and_redact
 
     // 2. JSON file sink redacts events and emits valid JSON lines.
     {
-        let buf = CaptureBuf::default();
-        let writer_buf = buf.clone();
+        let writer_buf = CaptureBuf::default();
         let (subscriber, handles) = build_scoped_subscriber(
             CliTelemetryProfile {
                 format: LogFormat::Console,
@@ -762,8 +761,7 @@ fn telemetry_formats_visitors_span_updates_and_handle_controls() {
         (FileLogFormat::Json, "rot-json.log"),
     ] {
         let log_path = tmp_rot.path().join(name);
-        let buf = CaptureBuf::default();
-        let writer_buf = buf.clone();
+        let writer_buf = CaptureBuf::default();
         let (subscriber, handles) = build_scoped_subscriber(
             CliTelemetryProfile {
                 format: LogFormat::Console,

@@ -354,9 +354,8 @@ fn workspace_intra_edges_match_declared_topology() {
             "template-press-rs",
             "template-press-rs-cli",
             "template-press-rs-core",
-            "template-press-rs-web",
         ],
-        "workspace must contain exactly the four R02 packages"
+        "workspace must contain exactly the three packages (core, root lib, cli)"
     );
 
     let mut observed: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -396,10 +395,6 @@ fn workspace_intra_edges_match_declared_topology() {
             vec!["template-press-rs".to_owned()],
         ),
         ("template-press-rs-core".to_owned(), Vec::new()),
-        (
-            "template-press-rs-web".to_owned(),
-            vec!["template-press-rs".to_owned()],
-        ),
     ]);
 
     assert_eq!(
@@ -649,7 +644,7 @@ fn workspace_packages_share_fixed_parameters() {
         .and_then(Json::as_array)
         .expect("packages array");
 
-    assert_eq!(packages.len(), 4);
+    assert_eq!(packages.len(), 3);
     for pkg in packages {
         let name = pkg.get("name").and_then(Json::as_str).unwrap();
         assert_eq!(
@@ -773,32 +768,6 @@ fn workspace_package_targets_and_publish_settings_match_ov18() {
         .map(|t| t.get("name").and_then(Json::as_str).unwrap())
         .collect();
     assert_eq!(cli_bins, vec!["tpress"]);
-
-    // 3. Web crate owns `tpress-serve` binary and is explicitly `publish = false` (publish == []).
-    let web_pkg = find_pkg("template-press-rs-web");
-    let web_publish = web_pkg
-        .get("publish")
-        .and_then(Json::as_array)
-        .expect("template-press-rs-web must set publish = false (empty array in metadata)");
-    assert!(
-        web_publish.is_empty(),
-        "template-press-rs-web must be unpublishable (publish = false), got {web_publish:?}"
-    );
-    let web_bins: Vec<&str> = web_pkg
-        .get("targets")
-        .and_then(Json::as_array)
-        .unwrap()
-        .iter()
-        .filter(|t| {
-            t.get("kind")
-                .and_then(Json::as_array)
-                .unwrap()
-                .iter()
-                .any(|k| k.as_str().ok() == Some("bin"))
-        })
-        .map(|t| t.get("name").and_then(Json::as_str).unwrap())
-        .collect();
-    assert_eq!(web_bins, vec!["tpress-serve"]);
 }
 
 #[test]
@@ -837,7 +806,6 @@ fn unsafe_code_forbid_is_declared_once_in_workspace_manifest() {
         "Cargo.toml",
         "crates/core/Cargo.toml",
         "crates/cli/Cargo.toml",
-        "crates/web/Cargo.toml",
     ] {
         let text = fs::read_to_string(root.join(rel)).expect("read manifest");
         assert!(

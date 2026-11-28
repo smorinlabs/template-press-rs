@@ -61,6 +61,7 @@ pub fn resolve_pager_argv(
 ///
 /// On [`Drop`], drops the child's `stdin` handle (sending EOF) BEFORE calling `child.wait()`
 /// so the pager never deadlocks waiting for input.
+#[derive(Debug)]
 pub struct PagerWriter {
     stdin: Option<ChildStdin>,
     child: Child,
@@ -122,5 +123,25 @@ impl Drop for PagerWriter {
         // R64 critical lifecycle rule: close write end (EOF) BEFORE waiting on the child.
         drop(self.stdin.take());
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PagerWriter;
+    use crate::MapEnv;
+
+    #[test]
+    fn pager_writer_implements_debug() {
+        let env = MapEnv::default();
+        let argv = vec!["cat".to_owned()];
+        if let Some(writer) = PagerWriter::try_spawn(&argv, &env) {
+            let rendered = format!("{writer:?}");
+            assert!(
+                rendered.contains("PagerWriter"),
+                "Debug output must include PagerWriter: {rendered}"
+            );
+            writer.finish();
+        }
     }
 }

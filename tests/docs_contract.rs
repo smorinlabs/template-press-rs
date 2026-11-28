@@ -168,7 +168,6 @@ fn book_toml_summary_and_dialect_satisfy_r81() {
         "reference/README.md",
         "reference/library-reference.md",
         "reference/cli-reference.md",
-        "reference/web-api-reference.md",
         "reference/project-structure.md",
         "tools/README.md",
         "tools/blaze.md",
@@ -419,23 +418,6 @@ fn justfile_provides_r81_and_r82_docs_recipes_and_example_guides_exist() {
         assert!(
             cli_guide.contains(required),
             "EXAMPLECLI.md missing required CLI walkthrough section/token `{required}`"
-        );
-    }
-
-    let web_guide = read_text(&root, "EXAMPLEWEB.md");
-    for required in [
-        "/healthz",
-        "/readyz",
-        "/metrics",
-        "/v1/projects",
-        "application/problem+json",
-        "Idempotency-Key",
-        "just serve",
-        "just export-openapi",
-    ] {
-        assert!(
-            web_guide.contains(required),
-            "EXAMPLEWEB.md missing required web walkthrough section/token `{required}`"
         );
     }
 }

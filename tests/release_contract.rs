@@ -259,7 +259,7 @@ fn workspace_manifests_and_release_manifest_versions_stay_consistent_f133_r22_r2
     members.sort_unstable();
     assert_eq!(
         members,
-        vec!["crates/cli", "crates/core", "crates/web"],
+        vec!["crates/cli", "crates/core"],
         "R23 requires literal [workspace] members paths (no glob) so release-please updates all members"
     );
     assert!(
@@ -275,13 +275,11 @@ fn workspace_manifests_and_release_manifest_versions_stay_consistent_f133_r22_r2
         "template-press-rs",
         "template-press-rs-core",
         "template-press-rs-cli",
-        "template-press-rs-web",
     ];
     for rel in [
         "Cargo.toml",
         "crates/core/Cargo.toml",
         "crates/cli/Cargo.toml",
-        "crates/web/Cargo.toml",
     ] {
         let doc: toml::Value =
             toml::from_str(&read_repo_file(&root, rel)).expect("parse workspace manifest");
@@ -570,31 +568,6 @@ fn packed_artifact_guards_pass_and_discriminate_faults_r26() {
             "{rel} must configure [package.metadata.docs.rs] all-features = true"
         );
     }
-
-    let web_doc: toml::Value = toml::from_str(&read_repo_file(&root, "crates/web/Cargo.toml"))
-        .expect("parse web manifest");
-    assert_eq!(
-        web_doc["package"]
-            .get("publish")
-            .and_then(toml::Value::as_bool),
-        Some(false),
-        "crates/web must declare publish = false (internal service crate, OV-18)"
-    );
-    assert_eq!(
-        web_doc["package"]
-            .get("metadata")
-            .and_then(|m| m.get("dist"))
-            .and_then(|d| d.get("dist"))
-            .and_then(toml::Value::as_bool),
-        Some(false),
-        "crates/web must declare [package.metadata.dist] dist = false"
-    );
-    assert!(
-        !root
-            .join("ci/expected-packed-files/template-press-rs-web.txt")
-            .exists(),
-        "unpublishable crates/web must not have a packed-files baseline"
-    );
 
     // Expectation files exist for all 3 publishable crates and file lists are byte-sorted (LC_ALL=C).
     for (pkg, expect_cargo_lock) in [
@@ -886,66 +859,7 @@ fn release_publish_and_container_workflows_and_docs_match_p11_contract() {
         );
     }
 
-    // 4. publish-container.yml + scripts/publish_container.py (owner 1a-A OVERRIDE of R51)
-    let pc_wf = read_repo_file(&root, ".github/workflows/publish-container.yml");
-    for required in [
-        "permissions: {}",
-        "1a-A",
-        "R51",
-        "release:",
-        "types: [published]",
-        "!github.event.release.draft",
-        "!github.event.release.prerelease",
-        "publish-version:",
-        "promote-latest:",
-        "packages: write",
-        "container-version-${{ github.event.release.tag_name }}",
-        "container-latest",
-        "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1",
-        "scripts/publish_container.py publish",
-        "scripts/publish_container.py promote",
-    ] {
-        assert!(
-            pc_wf.contains(required),
-            "publish-container.yml missing required 1a-A GHCR clause `{required}`"
-        );
-    }
-
-    let pc_script = root.join("scripts/publish_container.py");
-    assert!(pc_script.is_file(), "missing scripts/publish_container.py");
-    let pc_py = read_repo_file(&root, "scripts/publish_container.py");
-    for required in [
-        "ghcr.io",
-        "linux/amd64",
-        "org.opencontainers.image.source",
-        "org.opencontainers.image.version",
-        "org.opencontainers.image.revision",
-        "docker-content-digest",
-        "/healthz",
-        "nonroot:nonroot",
-        "143",
-        "GITHUB_STEP_SUMMARY",
-    ] {
-        assert!(
-            pc_py.contains(required),
-            "scripts/publish_container.py missing required GHCR verification clause `{required}`"
-        );
-    }
-
-    // Exercise scripts/publish_container.py self-check mode against workspace manifests & lockfile.
-    let self_test = Command::new("python3")
-        .args([pc_script.to_str().expect("utf8 path"), "self-test"])
-        .current_dir(&root)
-        .output()
-        .expect("run python3 scripts/publish_container.py self-test");
-    assert!(
-        self_test.status.success(),
-        "scripts/publish_container.py self-test failed:\nstdout={}\nstderr={}",
-        String::from_utf8_lossy(&self_test.stdout),
-        String::from_utf8_lossy(&self_test.stderr)
-    );
-
-    // 5. docs/RELEASE.md covers end-to-end release, crates.io, cargo-dist, and GHCR flow.
+    // 4. docs/RELEASE.md covers end-to-end release, crates.io, and cargo-dist flow.
     let release_doc = read_repo_file(&root, "docs/RELEASE.md");
     for required in [
         "release-please",

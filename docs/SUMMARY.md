@@ -27,7 +27,6 @@
 - [Reference Overview](reference/README.md)
   - [Library Reference](reference/library-reference.md)
   - [CLI Reference](reference/cli-reference.md)
-  - [Web API Reference](reference/web-api-reference.md)
   - [Project Structure](reference/project-structure.md)
 
 # Tools
