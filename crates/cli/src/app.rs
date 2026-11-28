@@ -135,6 +135,24 @@ pub struct CliRuntime<'a> {
     pub allow_spawn_pager: bool,
 }
 
+impl std::fmt::Debug for CliRuntime<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CliRuntime")
+            .field("cwd", &self.cwd)
+            .field("paths", &self.paths)
+            .field("terminal", &self.terminal)
+            .field(
+                "stdin_token",
+                &self.stdin_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("has_credential_store", &self.credential_store.is_some())
+            .field("has_injected_port", &self.injected_port.is_some())
+            .field("has_port_factory", &self.port_factory.is_some())
+            .field("allow_spawn_pager", &self.allow_spawn_pager)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Typed CLI failure returned to the binary boundary (`R67`, `OV-18`).
 #[derive(Debug)]
 pub enum CliError {
@@ -1369,5 +1387,60 @@ fn parse_log_format_arg(token: &str) -> Option<crate::args::LogFormatArg> {
         "console" => Some(crate::args::LogFormatArg::Console),
         "json" => Some(crate::args::LogFormatArg::Json),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use template_press_rs::Paths;
+
+    use super::CliRuntime;
+    use crate::clipboard::RecordingClipboard;
+    use crate::prompter::ScriptedPrompter;
+    use crate::{MapEnv, TerminalState};
+
+    #[test]
+    fn cli_runtime_debug_redacts_stdin_token() {
+        let env = MapEnv::default();
+        let prompter = ScriptedPrompter::forbid_all();
+        let clipboard = RecordingClipboard::new();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let runtime = CliRuntime {
+            env: &env,
+            cwd: PathBuf::from("/tmp/work"),
+            paths: Paths::from_roots(
+                PathBuf::from("/tmp/c"),
+                PathBuf::from("/tmp/d"),
+                PathBuf::from("/tmp/s"),
+                PathBuf::from("/tmp/k"),
+            ),
+            terminal: TerminalState::default(),
+            stdin_token: Some("sk_live_CLI_STDIN_SECRET".to_owned()),
+            credential_store: None,
+            injected_port: None,
+            port_factory: None,
+            prompter: &prompter,
+            clipboard: &clipboard,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            on_telemetry: None,
+            allow_spawn_pager: false,
+        };
+        let rendered = format!("{runtime:?}");
+        assert!(
+            rendered.contains("CliRuntime"),
+            "Debug output must include struct name: {rendered}"
+        );
+        assert!(
+            rendered.contains("[REDACTED]"),
+            "Debug output must redact stdin_token: {rendered}"
+        );
+        assert!(
+            !rendered.contains("sk_live_CLI_STDIN_SECRET"),
+            "Debug output must never leak stdin_token: {rendered}"
+        );
     }
 }

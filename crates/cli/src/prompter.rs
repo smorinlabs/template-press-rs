@@ -233,6 +233,10 @@ impl ScriptedPrompter {
 }
 
 impl Prompter for ScriptedPrompter {
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "test double panics immediately on mismatched scripted prompt kind"
+    )]
     fn confirm(&self, _message: &str, _default: bool) -> Result<Option<bool>, PromptError> {
         match self.pop("confirm") {
             ScriptedAnswer::Confirm(res) => res,
@@ -240,6 +244,10 @@ impl Prompter for ScriptedPrompter {
         }
     }
 
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "test double panics immediately on mismatched scripted prompt kind"
+    )]
     fn text(&self, _message: &str, _default: Option<&str>) -> Result<Option<String>, PromptError> {
         match self.pop("text") {
             ScriptedAnswer::Text(res) => res,
@@ -247,6 +255,10 @@ impl Prompter for ScriptedPrompter {
         }
     }
 
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "test double panics immediately on mismatched scripted prompt kind"
+    )]
     fn select(
         &self,
         _message: &str,
@@ -259,6 +271,10 @@ impl Prompter for ScriptedPrompter {
         }
     }
 
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "test double panics immediately on mismatched scripted prompt kind"
+    )]
     fn multi_select(
         &self,
         _message: &str,

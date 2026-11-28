@@ -4,11 +4,8 @@
 members = [
     "crates/cli",
     "crates/core",
-    "crates/web",
 ]
-# Default workspace commands build and test the standalone library, core, and CLI without pulling
-# in the optional Axum/Tokio web service (`OV-18`). Pass `--workspace` or `-p template-press-rs-web`
-# to include the web service crate.
+# Default workspace commands build and test the standalone library, core, and CLI (`OV-18`).
 default-members = [
     ".",
     "crates/core",
@@ -29,11 +26,12 @@ rust-version = "1.98"
 [workspace.lints.rust]
 # Safe-authoring hard boundary (R06): single source of truth; inherited via `[lints] workspace = true`.
 unsafe_code = "forbid"
-# Curated public-API surface enforcement (R04).
+# Curated public-API surface enforcement (R04) + BeautifulRust library discipline.
 unreachable_pub = "deny"
 private_interfaces = "deny"
 private_bounds = "deny"
 missing_docs = "deny"
+missing_debug_implementations = "warn"
 # Type-check strictness (R30); priority = -1 allows individual lints to override.
 rust_2018_idioms = { level = "warn", priority = -1 }
 
@@ -47,12 +45,22 @@ unnecessary_safety_comment = "deny"
 # Per-member disallowed API enforcement (R02 F009 + per-crate clippy.toml + OV-18).
 disallowed_types = "deny"
 disallowed_methods = "deny"
-# Named lints on top of Clippy's default groups (R28; no group line so correctness stays deny).
+# Named lints on top of Clippy's default groups (R28 + BeautifulRust; no group line so correctness stays deny).
+allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
+clone_on_ref_ptr = "warn"
 dbg_macro = "warn"
+fn_params_excessive_bools = "warn"
+missing_assert_message = "warn"
+panic_in_result_fn = "warn"
+rc_buffer = "warn"
+redundant_clone = "warn"
+string_add = "warn"
+struct_excessive_bools = "warn"
 todo = "warn"
 unimplemented = "warn"
 unwrap_used = "warn"
+wildcard_imports = "warn"
 
 [package]
 name = "template-press-rs"

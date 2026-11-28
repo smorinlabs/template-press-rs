@@ -311,8 +311,6 @@ fn expected_p10_workflows_and_supporting_files_exist_and_shellcheck_retired() {
         "secret-scan.yml",
         "large-file-guard.yml",
         "commitlint.yml",
-        "api-contract.yml",
-        "docker-web.yml",
         "canary.yml",
         "manual-pr-security-scan.yml",
         "claude-code-review.yml",
@@ -1455,55 +1453,6 @@ fn security_contract_and_freshness_workflows_satisfy_r13_r14_r16_r17_r19_r34_r38
             "commitlint.yml missing R38 clause `{required}`"
         );
     }
-
-    // R71: api-contract.yml (no trigger-level paths:, pinned oasdiff v1.32.1 + sha256)
-    let api_contract = read_workflow(&root, "api-contract.yml");
-    let api_on = api_contract.split("\njobs:").next().unwrap();
-    let api_on_code: String = api_on
-        .lines()
-        .map(|l| l.split('#').next().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        !api_on_code.contains("paths:") && !api_on_code.contains("paths-ignore:"),
-        "api-contract.yml must not use trigger-level paths: filter (R11/R71)"
-    );
-    for required in [
-        "1.32.1",
-        "7c8939fc49b75ee11fec66a5b83b37a2fca6aee109fed85013b1ba2ac2a1ee7f",
-        "--allow-external-refs=false",
-        "--fail-on ERR",
-        "--severity-levels openapi/oasdiff-levels.txt",
-        "--err-ignore openapi/breaking-accepted.txt",
-        "--test openapi",
-    ] {
-        assert!(
-            api_contract.contains(required),
-            "api-contract.yml missing R71 clause `{required}`"
-        );
-    }
-
-    // R51: docker-web.yml (fail-closed plan, BuildKit, smoke checks, no registry push)
-    let docker_web = read_workflow(&root, "docker-web.yml");
-    for required in [
-        "DOCKER_BUILDKIT=1",
-        "--platform linux/amd64",
-        "nonroot:nonroot",
-        "/healthz",
-        "143",
-        "Dockerfile",
-        ".dockerignore",
-    ] {
-        assert!(
-            docker_web.contains(required),
-            "docker-web.yml missing R51 clause `{required}`"
-        );
-    }
-    assert!(
-        !docker_web.contains("docker/login-action")
-            && !docker_web.contains("docker/build-push-action"),
-        "docker-web.yml must not log in or push to a registry (R51; GHCR publish is P11)"
-    );
 
     // R34: canary.yml (3-leg matrix, Tuesday schedule, no PR trigger, no cache, no continue-on-error)
     let canary = read_workflow(&root, "canary.yml");

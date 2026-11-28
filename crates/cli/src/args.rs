@@ -128,6 +128,10 @@ pub enum LogFormatArg {
 }
 
 /// Stackable global flags accepted before or after any subcommand (`R60` F270 / R4.5).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap derive models independent CLI boolean flags"
+)]
 #[derive(Debug, Clone, Default, Args)]
 pub struct GlobalArgs {
     /// Print version information and exit.
@@ -397,6 +401,10 @@ pub enum ConfigAction {
 }
 
 /// Successful parse result carrying CLI values plus explicit-flag provenance (`R66`).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "tracks independent CLI-vs-env provenance flags from clap ArgMatches"
+)]
 #[derive(Debug, Clone)]
 pub struct ParsedCli {
     /// Parsed command-line arguments.

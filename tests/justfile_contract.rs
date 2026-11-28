@@ -120,14 +120,6 @@ fn justfile_lists_required_p04_recipes() {
         "blaze-run",
         "blaze-status",
         "install-blaze",
-        "serve",
-        "serve-once",
-        "export-openapi",
-        "check-openapi",
-        "api-breaking",
-        "test-contract",
-        "generate-client",
-        "docker-web",
     ] {
         assert!(
             recipes.contains(&required),

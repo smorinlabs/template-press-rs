@@ -10,12 +10,11 @@ emit structured, redacted diagnostics out of the box.
 The Cargo workspace separates domain logic from front-end adapters (`R01`,
 `R02`, `R05`):
 
-| Package / Path        | Crate Name               | Role                                                                                                         |
-| --------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `crates/core/`        | `template-press-rs-core` | Pure synchronous domain models, `ProjectsPort`, `ProjectsService`, config (`config`), secrets, errors.       |
-| `Cargo.toml` / `src/` | `template-press-rs`      | Standalone `[lib]`-only Rust library: `HttpProjectsPort` (`http`), optional `keychain`, curated facade.      |
-| `crates/cli/`         | `template-press-rs-cli`  | Published CLI binary (`tpress`): `clap`, renderers, color, pager, prompter, clipboard, crash sink, logs.     |
-| `crates/web/`         | `template-press-rs-web`  | Optional internal Axum HTTP service (`publish = false`, `tpress-serve`). See [EXAMPLEWEB.md](EXAMPLEWEB.md). |
+| Package / Path        | Crate Name               | Role                                                                                                     |
+| --------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `crates/core/`        | `template-press-rs-core` | Pure synchronous domain models, `ProjectsPort`, `ProjectsService`, config (`config`), secrets, errors.   |
+| `Cargo.toml` / `src/` | `template-press-rs`      | Standalone `[lib]`-only Rust library: `HttpProjectsPort` (`http`), optional `keychain`, curated facade.  |
+| `crates/cli/`         | `template-press-rs-cli`  | Published CLI binary (`tpress`): `clap`, renderers, color, pager, prompter, clipboard, crash sink, logs. |
 
 Every command operates on typed `crates/core` models (`Project`, `Diagnostics`,
 `ValidConfig`) that serialize directly to JSON and render through `crates/cli`
