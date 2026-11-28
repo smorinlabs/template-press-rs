@@ -34,6 +34,18 @@ pub enum IndexKind {
     Gitlink,
 }
 
+impl IndexKind {
+    /// Canonical wire string matching Python `IndexKind`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Symlink => "symlink",
+            Self::Gitlink => "gitlink",
+        }
+    }
+}
+
 /// Live worktree node classification obtained via `lstat` without following symlinks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WorktreeKind {
@@ -49,6 +61,20 @@ pub enum WorktreeKind {
     Other,
 }
 
+impl WorktreeKind {
+    /// Canonical wire string matching Python `WorktreeKind`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Symlink => "symlink",
+            Self::Directory => "directory",
+            Self::Missing => "missing",
+            Self::Other => "other",
+        }
+    }
+}
+
 /// Origin category of one Git exclusion input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum VisibilityOrigin {
@@ -58,6 +84,18 @@ pub enum VisibilityOrigin {
     InfoExclude,
     /// Repository-configured `core.excludesFile`.
     CoreExcludesFile,
+}
+
+impl VisibilityOrigin {
+    /// Canonical wire string matching Python `VisibilityOrigin`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Gitignore => "gitignore",
+            Self::InfoExclude => "info_exclude",
+            Self::CoreExcludesFile => "core_excludes_file",
+        }
+    }
 }
 
 /// One Git-listed relative path with independent index and worktree facts.

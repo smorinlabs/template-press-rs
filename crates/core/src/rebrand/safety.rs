@@ -150,6 +150,46 @@ pub enum SafetyError {
     },
 }
 
+#[cfg(feature = "config")]
+pub(crate) fn lstat_io(path: &Path, op: &str) -> Result<fs::Metadata, SafetyError> {
+    fs::symlink_metadata(path).map_err(|source| SafetyError::Io {
+        context: format!("{op} {}", path.display()),
+        source,
+    })
+}
+
+#[cfg(feature = "config")]
+pub(crate) fn read_bytes_io(path: &Path, op: &str) -> Result<Vec<u8>, SafetyError> {
+    fs::read(path).map_err(|source| SafetyError::Io {
+        context: format!("{op} {}", path.display()),
+        source,
+    })
+}
+
+#[cfg(feature = "config")]
+pub(crate) fn remove_file_io(path: &Path, op: &str) -> Result<(), SafetyError> {
+    fs::remove_file(path).map_err(|source| SafetyError::Io {
+        context: format!("{op} {}", path.display()),
+        source,
+    })
+}
+
+#[cfg(feature = "config")]
+pub(crate) fn read_dir_entries_io(dir: &Path) -> Result<Vec<fs::DirEntry>, SafetyError> {
+    let rd = fs::read_dir(dir).map_err(|source| SafetyError::Io {
+        context: format!("read_dir {}", dir.display()),
+        source,
+    })?;
+    let mut entries = Vec::new();
+    for entry in rd {
+        entries.push(entry.map_err(|source| SafetyError::Io {
+            context: format!("read_dir entry in {}", dir.display()),
+            source,
+        })?);
+    }
+    Ok(entries)
+}
+
 fn format_closure_unauthorized(
     source_prefix: &str,
     findings: &[(String, String)],
@@ -1829,5 +1869,16 @@ mod tests {
             !marker.exists(),
             "hardened git must never execute on-target hooks or fsmonitor"
         );
+    }
+
+    #[cfg(feature = "config")]
+    #[test]
+    fn io_context_helpers_report_path_scoped_errors() {
+        let td = TempDir::new().expect("tempdir");
+        let missing = td.path().join("does_not_exist");
+        assert!(super::lstat_io(&missing, "lstat").is_err());
+        assert!(super::read_bytes_io(&missing, "read").is_err());
+        assert!(super::remove_file_io(&missing, "unlink").is_err());
+        assert!(super::read_dir_entries_io(&missing).is_err());
     }
 }

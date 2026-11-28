@@ -559,7 +559,7 @@ fn format_platforms(platforms: &BTreeSet<Platform>) -> String {
     format!("[{}]", items.join(", "))
 }
 
-fn reject_reserved(kind: &str, file: &str) -> Result<(), ValidationError> {
+pub(crate) fn reject_reserved(kind: &str, file: &str) -> Result<(), ValidationError> {
     let key = control_alias_key(file);
     if ROOT_CONTROL.iter().any(|c| control_alias_key(c) == key) {
         return Err(ValidationError::new(format!(
@@ -570,12 +570,12 @@ fn reject_reserved(kind: &str, file: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
-fn declared_rel_path(context: &str, val: Option<&Value>) -> Result<String, ValidationError> {
-    let Some(s) = val.and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+pub(crate) fn declared_rel_path_str(context: &str, s: &str) -> Result<String, ValidationError> {
+    if s.is_empty() {
         return Err(ValidationError::new(format!(
             "{RULES_REL}: {context} must be a non-empty relative path string"
         )));
-    };
+    }
     if s.contains('\0') {
         return Err(ValidationError::new(format!(
             "{RULES_REL}: {context} must not contain NUL"
@@ -589,6 +589,15 @@ fn declared_rel_path(context: &str, val: Option<&Value>) -> Result<String, Valid
     let rel = SafeRelPath::new(s)
         .map_err(|err| ValidationError::new(format!("{RULES_REL}: {context}: {err}")))?;
     Ok(rel.as_posix().to_owned())
+}
+
+fn declared_rel_path(context: &str, val: Option<&Value>) -> Result<String, ValidationError> {
+    let Some(s) = val.and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        return Err(ValidationError::new(format!(
+            "{RULES_REL}: {context} must be a non-empty relative path string"
+        )));
+    };
+    declared_rel_path_str(context, s)
 }
 
 fn parse_str_list(
