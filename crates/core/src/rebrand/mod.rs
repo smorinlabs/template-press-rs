@@ -14,9 +14,13 @@ pub(crate) mod matcher;
 #[cfg(feature = "config")]
 pub(crate) mod node_manifest;
 pub(crate) mod pathing;
+pub(crate) mod pipeline;
 #[cfg(feature = "config")]
 pub(crate) mod press_config;
 pub(crate) mod removal_types;
 #[cfg(feature = "config")]
 pub(crate) mod rules;
+pub(crate) mod rust_text;
 pub(crate) mod safety;
+#[cfg(feature = "config")]
+pub(crate) mod substitutions;

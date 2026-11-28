@@ -27,9 +27,12 @@ src/rebrand/matcher.rs
 src/rebrand/mod.rs
 src/rebrand/node_manifest.rs
 src/rebrand/pathing.rs
+src/rebrand/pipeline.rs
 src/rebrand/press_config.rs
 src/rebrand/removal_types.rs
 src/rebrand/rules.rs
+src/rebrand/rust_text.rs
 src/rebrand/safety.rs
+src/rebrand/substitutions.rs
 src/secrets.rs
 src/service.rs
