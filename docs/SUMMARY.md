@@ -1,0 +1,60 @@
+# Summary
+
+[Introduction](README.md)
+
+# About
+
+- [Overview](about/README.md)
+  - [Architecture](about/architecture.md)
+  - [Design Decisions](about/design-decisions.md)
+
+# Tutorials
+
+- [Tutorials Overview](tutorials/README.md)
+  - [Getting Started](tutorials/getting-started.md)
+
+# Tasks
+
+- [Tasks Overview](tasks/README.md)
+  - [Development Workflow](tasks/development-workflow.md)
+  - [Configuration, Secrets, and Logging](tasks/config-secrets-logging.md)
+  - [Testing and Coverage](tasks/testing-and-coverage.md)
+  - [CI/CD and Security](tasks/ci-cd-and-security.md)
+  - [Troubleshooting](tasks/troubleshooting.md)
+
+# Reference
+
+- [Reference Overview](reference/README.md)
+  - [Library Reference](reference/library-reference.md)
+  - [CLI Reference](reference/cli-reference.md)
+  - [Web API Reference](reference/web-api-reference.md)
+  - [Project Structure](reference/project-structure.md)
+
+# Tools
+
+- [Tools Overview](tools/README.md)
+  - [Blaze Local Accelerator](tools/blaze.md)
+  - [Toolchain and Quality Gates](tools/toolchain-and-quality.md)
+  - [CLA Assistant](tools/cla-assistant.md)
+
+# Operations and Contributing
+
+- [Contributing Overview](contributing/README.md)
+  - [Contributing Guide](contributing/contributing-guide.md)
+  - [CLA FAQ](contributing/cla-faq.md)
+    - [Individual CLA](contributing/cla/individual-cla.md)
+    - [Corporate CLA](contributing/cla/corporate-cla.md)
+    - [CLA Setup Guide](contributing/cla/cla-setup-guide.md)
+  - [Documentation Authoring Guide](docs.md)
+  - [Project Setup Checklist](PROJECT_SETUP.md)
+  - [Post-Initialization Notes](POST_INIT.md)
+  - [Release Process](RELEASE.md)
+  - [Bootstrap Skill Guide](skills/new-rust-project.md)
+
+# Engineering Records
+
+- [Architecture Decision Records](adr/README.md)
+  - [ADR Template](adr/template.md)
+  - [0001 — Library-First Workspace Topology](adr/0001-library-first-workspace-topology.md)
+- [Design Specifications](design/README.md)
+- [Research Notes](research/README.md)

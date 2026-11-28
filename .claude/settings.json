@@ -1,0 +1,5 @@
+{
+  "companyAnnouncements": [
+    "rs-launch-blueprint: a production-ready Rust template shipping a CLI, a library crate, and an optional web service behind a Cargo feature. Commands: just setup (toolchain and hooks), just check (format, non-code format, security, hygiene, lint, typecheck, test, deny), just security (ast-grep rules), just check-deps (toolchain check), just debug-info (environment report); just --list for the rest. See AGENTS.md for the project charter and the Justfile for all recipes."
+  ]
+}
