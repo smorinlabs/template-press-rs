@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use rs_launch_blueprint::{InMemoryProjectsPort, Project, ProjectsPort, ProjectsService};
-use rs_launch_blueprint_web::{AppState, WebSettings, build_router};
+use template_press_rs::{InMemoryProjectsPort, Project, ProjectsPort, ProjectsService};
+use template_press_rs_web::{AppState, WebSettings, build_router};
 use tower::ServiceExt;
 
 fn state_with_settings(settings: WebSettings) -> AppState {
@@ -41,7 +41,7 @@ async fn metrics_route_returns_404_when_metrics_feature_is_not_compiled() {
 mod enabled {
     use super::*;
     use axum::body::to_bytes;
-    use rs_launch_blueprint_web::{
+    use template_press_rs_web::{
         HTTP_REQUEST_DURATION_SECONDS, HTTP_UNMATCHED_REQUESTS_TOTAL, PROMETHEUS_CONTENT_TYPE,
         REQUEST_ID, RateLimitPolicy,
     };
@@ -266,7 +266,7 @@ mod enabled {
     async fn metrics_disabled_setting_returns_404_while_business_routes_serve() {
         // Ensure the global recorder is initialized so this test exercises the case where another
         // router in the same process enabled metrics while this router has metrics_enabled=false.
-        let handle = rs_launch_blueprint_web::metrics_recorder();
+        let handle = template_press_rs_web::metrics_recorder();
         let parse_unmatched = |rendered: &str| -> u64 {
             rendered
                 .lines()

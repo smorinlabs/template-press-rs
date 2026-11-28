@@ -6,9 +6,9 @@ command = [
     "cargo",
     "run",
     "-p",
-    "rs-launch-blueprint-web",
+    "template-press-rs-web",
     "--bin",
-    "rslbp-serve",
+    "tpress-serve",
 ]
 need_stdout = false
 allow_warnings = true

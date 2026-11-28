@@ -1,3 +1,0 @@
-[workspace]
-members = ["public", "internal"]
-resolver = "3"

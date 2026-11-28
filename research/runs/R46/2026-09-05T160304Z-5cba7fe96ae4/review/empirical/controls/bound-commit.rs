@@ -1,2 +1,0 @@
-// Commit hook helpers
-//! docs

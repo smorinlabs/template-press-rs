@@ -11,7 +11,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::FromRef;
 use axum::routing::get;
-use rs_launch_blueprint::{
+use template_press_rs::{
     Diagnostics, ErasedProjectsService, ErrorCode, InMemoryProjectsPort, ProjectsPort,
     ProjectsService,
 };
@@ -267,7 +267,7 @@ pub fn openapi_json() -> String {
     serialize_openapi(&openapi_document())
 }
 
-/// Process exit-code taxonomy for `rslbp-serve` (`R67`, `R69`, `OV-18`).
+/// Process exit-code taxonomy for `tpress-serve` (`R67`, `R69`, `OV-18`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Exit {

@@ -7,11 +7,11 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{HeaderValue, Method, Request, StatusCode, header};
 use axum::response::IntoResponse;
-use rs_launch_blueprint::{
+use template_press_rs::{
     AuthError, DomainError, ErrorCode, InMemoryProjectsPort, PortError, ProjectsPort,
     ProjectsService,
 };
-use rs_launch_blueprint_web::{
+use template_press_rs_web::{
     AppState, DEFAULT_PROBLEM_BASE_URI, FieldError, NOT_REQUEST_REACHABLE, PROBLEM_CONTENT_TYPE,
     WebError, WebSettings, build_router, detail_is_public, http_code, http_status,
     join_error_to_web_error, problem_catalog, problem_type,
@@ -347,7 +347,7 @@ async fn web_error_headers_documentation_and_join_error_redaction() {
     )
     .with_header(
         header::WWW_AUTHENTICATE,
-        HeaderValue::from_static("Bearer realm=\"rslbp\""),
+        HeaderValue::from_static("Bearer realm=\"tpress\""),
     )
     .with_documentation("https://docs.example.com/auth")
     .with_errors(vec![FieldError {
@@ -360,7 +360,7 @@ async fn web_error_headers_documentation_and_join_error_redaction() {
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
         res.headers().get(header::WWW_AUTHENTICATE).unwrap(),
-        "Bearer realm=\"rslbp\""
+        "Bearer realm=\"tpress\""
     );
     assert_eq!(
         res.headers().get(header::CACHE_CONTROL).unwrap(),

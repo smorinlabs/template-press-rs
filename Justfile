@@ -1,11 +1,11 @@
-# rs-launch-blueprint Level 2 task runner (R42, R27–R35, R37–R41, R50, R02, py P11, Blaze §3.3).
+# template-press-rs Level 2 task runner (R42, R27–R35, R37–R41, R50, R02, py P11, Blaze §3.3).
 # Level 1 base-toolchain bootstrap (`rustup` + `just`) lives in `Makefile`.
 # Every tool invocation follows R42: `cargo <sub>` for `cargo-<sub>` executables
 # (including rustup components `rustfmt` and `clippy`), bare `<tool>` on PATH
 # otherwise, with no provisioner prefix and no Cargo aliases.
 
-package_name := "rs-launch-blueprint"
-app_name := "rslbp"
+package_name := "template-press-rs"
+app_name := "tpress"
 
 # Single authoritative declared dev-tool table (R42).
 # Format: <executable>:<install-tool spec>
@@ -298,8 +298,8 @@ check-lockfile:
 [group('dev')]
 lint:
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo clippy -p rs-launch-blueprint-core --no-default-features --locked -- -D warnings
-    cargo clippy -p rs-launch-blueprint --no-default-features --locked -- -D warnings
+    cargo clippy -p template-press-rs-core --no-default-features --locked -- -D warnings
+    cargo clippy -p template-press-rs --no-default-features --locked -- -D warnings
     cargo clippy --workspace --all-targets --locked --all-features -- -D warnings
 
 alias l := lint
@@ -313,8 +313,8 @@ lint-fix:
 [group('dev')]
 typecheck:
     CARGO_BUILD_WARNINGS=deny cargo check --workspace --all-targets --locked --keep-going
-    CARGO_BUILD_WARNINGS=deny cargo check -p rs-launch-blueprint-core --no-default-features --locked --keep-going
-    CARGO_BUILD_WARNINGS=deny cargo check -p rs-launch-blueprint --no-default-features --locked --keep-going
+    CARGO_BUILD_WARNINGS=deny cargo check -p template-press-rs-core --no-default-features --locked --keep-going
+    CARGO_BUILD_WARNINGS=deny cargo check -p template-press-rs --no-default-features --locked --keep-going
     CARGO_BUILD_WARNINGS=deny cargo check --workspace --all-targets --all-features --locked --keep-going
 
 alias tc := typecheck
@@ -324,8 +324,8 @@ alias tc := typecheck
 test *options:
     cargo nextest run --locked --workspace {{options}}
     cargo nextest run --locked --workspace --all-features {{options}}
-    cargo test --doc --locked -p rs-launch-blueprint-core --no-default-features
-    cargo test --doc --locked -p rs-launch-blueprint --no-default-features
+    cargo test --doc --locked -p template-press-rs-core --no-default-features
+    cargo test --doc --locked -p template-press-rs --no-default-features
     cargo test --doc --locked --workspace
     cargo test --doc --locked --workspace --all-features
 
@@ -339,7 +339,7 @@ test-slow:
 # Run R83 OpenAPI 3.1 contract-fuzzing proptest suite (excluded from default fast run)
 [group('test'), group('web')]
 test-contract:
-    cargo nextest run --locked -p rs-launch-blueprint-web --test contract_fuzz --run-ignored all
+    cargo nextest run --locked -p template-press-rs-web --test contract_fuzz --run-ignored all
 
 # Run ignored live tests only (R32 M5)
 [group('test')]
@@ -368,13 +368,13 @@ lib-check:
     #!/usr/bin/env bash
     set -euo pipefail
     meta=$(cargo metadata --no-deps --format-version 1)
-    ver=$(python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"]=="rs-launch-blueprint"))' <<<"$meta")
+    ver=$(python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"]=="template-press-rs"))' <<<"$meta")
     target_dir=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<<"$meta")
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
 
-    cargo package -p rs-launch-blueprint-core -p rs-launch-blueprint --locked --allow-dirty --no-verify
-    for pkg in rs-launch-blueprint-core rs-launch-blueprint; do
+    cargo package -p template-press-rs-core -p template-press-rs --locked --allow-dirty --no-verify
+    for pkg in template-press-rs-core template-press-rs; do
         archive="${target_dir}/package/${pkg}-${ver}.crate"
         test -f "$archive"
         tar -xzf "$archive" -C "$scratch"
@@ -389,21 +389,21 @@ lib-check:
     edition = "2024"
 
     [dependencies]
-    rs-launch-blueprint = "${ver}"
+    template-press-rs = "${ver}"
 
     [patch.crates-io]
-    rs-launch-blueprint-core = { path = "${scratch}/rs-launch-blueprint-core-${ver}" }
-    rs-launch-blueprint = { path = "${scratch}/rs-launch-blueprint-${ver}" }
+    template-press-rs-core = { path = "${scratch}/template-press-rs-core-${ver}" }
+    template-press-rs = { path = "${scratch}/template-press-rs-${ver}" }
     EOF
     cat > "${scratch}/consumer-default/src/main.rs" <<'EOF'
-    use rs_launch_blueprint::{
+    use template_press_rs::{
         CreateProjectInput, HttpProjectsPort, Paths, ProjectQuery, Token, in_memory_service,
         workspace_info,
     };
 
     fn main() {
         let info = workspace_info();
-        assert_eq!(info.version, rs_launch_blueprint::VERSION);
+        assert_eq!(info.version, template_press_rs::VERSION);
         let svc = in_memory_service([]);
         let created = svc
             .create_project(&CreateProjectInput {
@@ -433,14 +433,14 @@ lib-check:
     edition = "2024"
 
     [dependencies]
-    rs-launch-blueprint = { version = "${ver}", default-features = false }
+    template-press-rs = { version = "${ver}", default-features = false }
 
     [patch.crates-io]
-    rs-launch-blueprint-core = { path = "${scratch}/rs-launch-blueprint-core-${ver}" }
-    rs-launch-blueprint = { path = "${scratch}/rs-launch-blueprint-${ver}" }
+    template-press-rs-core = { path = "${scratch}/template-press-rs-core-${ver}" }
+    template-press-rs = { path = "${scratch}/template-press-rs-${ver}" }
     EOF
     cat > "${scratch}/consumer-minimal/src/main.rs" <<'EOF'
-    use rs_launch_blueprint::{CreateProjectInput, ErrorCode, ProjectQuery, in_memory_service};
+    use template_press_rs::{CreateProjectInput, ErrorCode, ProjectQuery, in_memory_service};
 
     fn main() {
         let svc = in_memory_service([]);
@@ -469,13 +469,13 @@ lib-check:
 
     # 3. Private module visibility boundary check (must fail to compile)
     cat > "${scratch}/consumer-minimal/src/main.rs" <<'EOF'
-    use rs_launch_blueprint::internal::InternalMarker;
+    use template_press_rs::internal::InternalMarker;
     fn main() {
         let _ = InternalMarker;
     }
     EOF
     if cargo check --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --target-dir "${target_dir}/lib-check" >/dev/null 2>&1; then
-        echo "lib-check: private module rs_launch_blueprint::internal unexpectedly compiled" >&2
+        echo "lib-check: private module template_press_rs::internal unexpectedly compiled" >&2
         exit 1
     fi
     echo "lib-check passed: default + minimal consumers and private-module boundary verified (v${ver})"
@@ -491,13 +491,13 @@ install-check mode="":
         exit 2
     fi
     meta=$(cargo metadata --no-deps --format-version 1)
-    ver=$(python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"]=="rs-launch-blueprint"))' <<<"$meta")
+    ver=$(python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"]=="template-press-rs"))' <<<"$meta")
     target_dir=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<<"$meta")
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
 
     if [ "$mode" = "web" ]; then
-        cargo build --locked -p rs-launch-blueprint-web --bin {{app_name}}-serve --target-dir "${target_dir}/install-check"
+        cargo build --locked -p template-press-rs-web --bin {{app_name}}-serve --target-dir "${target_dir}/install-check"
         serve_bin="${target_dir}/install-check/debug/{{app_name}}-serve"
         test -x "$serve_bin"
         got=$("$serve_bin" --version)
@@ -510,8 +510,8 @@ install-check mode="":
         exit 0
     fi
 
-    cargo package -p rs-launch-blueprint-core -p rs-launch-blueprint -p rs-launch-blueprint-cli --locked --no-verify
-    for pkg in rs-launch-blueprint-core rs-launch-blueprint rs-launch-blueprint-cli; do
+    cargo package -p template-press-rs-core -p template-press-rs -p template-press-rs-cli --locked --no-verify
+    for pkg in template-press-rs-core template-press-rs template-press-rs-cli; do
         archive="${target_dir}/package/${pkg}-${ver}.crate"
         test -f "$archive"
         tar -xzf "$archive" -C "$scratch"
@@ -519,12 +519,12 @@ install-check mode="":
 
     cat > "${scratch}/patch.toml" <<EOF
     [patch.crates-io]
-    rs-launch-blueprint-core = { path = "${scratch}/rs-launch-blueprint-core-${ver}" }
-    rs-launch-blueprint = { path = "${scratch}/rs-launch-blueprint-${ver}" }
+    template-press-rs-core = { path = "${scratch}/template-press-rs-core-${ver}" }
+    template-press-rs = { path = "${scratch}/template-press-rs-${ver}" }
     EOF
 
     cargo install \
-        --path "${scratch}/rs-launch-blueprint-cli-${ver}" \
+        --path "${scratch}/template-press-rs-cli-${ver}" \
         --root "${scratch}/root" \
         --locked \
         --debug \
@@ -540,7 +540,7 @@ install-check mode="":
         exit 1
     fi
     if [ -e "${scratch}/root/bin/{{app_name}}-serve" ]; then
-        echo "install-check: unexpected rslbp-serve binary installed from CLI crate" >&2
+        echo "install-check: unexpected tpress-serve binary installed from CLI crate" >&2
         exit 1
     fi
     echo "install-check (default) passed: ${got}"
@@ -640,9 +640,9 @@ serve-once *args:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ "$#" -gt 0 ]; then
-        exec cargo run -p rs-launch-blueprint-web --bin {{app_name}}-serve -- "$@"
+        exec cargo run -p template-press-rs-web --bin {{app_name}}-serve -- "$@"
     fi
-    exec cargo run -p rs-launch-blueprint-web --bin {{app_name}}-serve
+    exec cargo run -p template-press-rs-web --bin {{app_name}}-serve
 
 # ================================
 # OPENAPI CONTRACTS, CLIENT GEN & CONTAINER IMAGE (R51, R71, R84)
@@ -652,12 +652,12 @@ serve-once *args:
 [group('web'), group('build')]
 export-openapi:
     mkdir -p openapi
-    EXPECTORATE=overwrite cargo test --locked -p rs-launch-blueprint-web --test openapi openapi_snapshot_is_current
+    EXPECTORATE=overwrite cargo test --locked -p template-press-rs-web --test openapi openapi_snapshot_is_current
 
 # Verify zero drift between code and committed openapi/openapi.json plus F307/F312 invariants (R71)
 [group('web'), group('test')]
 check-openapi:
-    cargo nextest run --locked -p rs-launch-blueprint-web --test openapi
+    cargo nextest run --locked -p template-press-rs-web --test openapi
 
 # Compare working openapi/openapi.json against a base ref with oasdiff (R71 F333)
 [group('web'), group('test')]
@@ -697,7 +697,7 @@ generate-client:
     openapi-to-rust generate --config openapi-to-rust.toml --quiet
     printf '%s\n' \
         '[package]' \
-        'name = "rs-launch-blueprint-client"' \
+        'name = "template-press-rs-client"' \
         'version = "0.0.0"' \
         'edition = "2024"' \
         'rust-version = "1.98"' \
@@ -714,9 +714,9 @@ generate-client:
 
 alias client-rust := generate-client
 
-# Build the production multi-stage container image for rslbp-serve (R51; GHCR publish via owner 1a-A override in P11)
+# Build the production multi-stage container image for tpress-serve (R51; GHCR publish via owner 1a-A override in P11)
 [group('web'), group('build')]
-docker-web tag="rslbp-web:dev":
+docker-web tag="tpress-web:dev":
     #!/usr/bin/env bash
     set -euo pipefail
     if ! command -v docker >/dev/null 2>&1; then
@@ -758,7 +758,7 @@ blaze-test *args:
     fi
     exec cargo test --workspace --locked
 
-# Fast local run of the rslbp CLI binary via Blaze, falling back cleanly to Cargo
+# Fast local run of the tpress CLI binary via Blaze, falling back cleanly to Cargo
 [group('blaze')]
 [positional-arguments]
 blaze-run *args:
@@ -811,15 +811,15 @@ blaze-status:
     }
     echo "Live compatibility probes:"
     probe_blaze "default workspace" check
-    probe_blaze "core crate" check -p rs-launch-blueprint-core
-    probe_blaze "root library crate" check -p rs-launch-blueprint
-    probe_blaze "web crate" check -p rs-launch-blueprint-web
+    probe_blaze "core crate" check -p template-press-rs-core
+    probe_blaze "root library crate" check -p template-press-rs
+    probe_blaze "web crate" check -p template-press-rs-web
     echo ""
     echo "Upstream issue & feature policy (re-probed in P09 on blaze 0.20261127.0):"
     echo "  #598 (utoipa-gen 6.0.1)   : RESOLVED in isolated probe; web crate check still blocked by utoipa-axum 0.3.0 routes! macro"
     echo "  #1826 (metrics-util/prom) : RESOLVED in isolated probe (metrics 0.24.6 + metrics-exporter-prometheus 0.18.3 pass)"
     echo "  otel (0.33 / t-otel 0.34) : PASS in isolated probe; CLI lacks --features so Cargo remains authoritative"
-    echo "  core/library loop         : \`blaze test -p rs-launch-blueprint-core\` and \`blaze build -p rs-launch-blueprint-cli --bin rslbp\` pass"
+    echo "  core/library loop         : \`blaze test -p template-press-rs-core\` and \`blaze build -p template-press-rs-cli --bin tpress\` pass"
     echo "  http_adapter_boundary     : Cargo-authoritative while blaze hits async-lock easy_wrapper! macro resolution"
     echo "  cli binary/insta/proptest : Cargo-authoritative while blaze skips ring C objs and virtualizes CARGO_MANIFEST_DIR"
 

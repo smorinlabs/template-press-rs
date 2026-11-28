@@ -1,6 +1,6 @@
 # Contributing Guide
 
-Thank you for contributing to `rs-launch-blueprint`. Every contributor follows
+Thank you for contributing to `template-press-rs`. Every contributor follows
 one streamlined workflow enforced equally by local `lefthook` hooks and GitHub
 Actions (`ci-ok`).
 
@@ -56,7 +56,7 @@ at `commit-msg` time and in CI):
   are configured), an `OWNER`, `MEMBER`, or `COLLABORATOR` can comment
   `@claude please re-review` as documented in `.github/CONTRIBUTING.md`.
 - When filing a bug report, include the output of `just debug-info` (and
-  `rslbp diagnostics --bundle --json` for runtime issues).
+  `tpress diagnostics --bundle --json` for runtime issues).
 
 ## Community Standards & Security
 

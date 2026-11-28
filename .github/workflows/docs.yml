@@ -47,7 +47,7 @@ jobs:
 
       - name: Check whether GitHub Pages deployment is enabled
         id: pages-preflight
-        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'smorinlabs/rs-launch-blueprint' }}
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'smorinlabs/template-press-rs' }}
         uses: actions/github-script@v9
         with:
           script: |
@@ -81,7 +81,7 @@ jobs:
   docs-deploy:
     name: docs-deploy
     needs: docs-build
-    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'smorinlabs/rs-launch-blueprint' && needs.docs-build.outputs.pages-enabled == 'true' }}
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'smorinlabs/template-press-rs' && needs.docs-build.outputs.pages-enabled == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       pages: write

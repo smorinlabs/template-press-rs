@@ -1,5 +1,5 @@
 {
-  "name": "rs-launch-blueprint",
+  "name": "template-press-rs",
 
   // Digest-pinned per R20's principle applied to an OCI reference: the
   // immutable identity is pinned, the human-readable release identity travels

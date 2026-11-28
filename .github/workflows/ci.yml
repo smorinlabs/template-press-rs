@@ -98,7 +98,7 @@ jobs:
                   patch="$(git diff -U0 "${BASE_SHA}...HEAD" -- "$f")" || return 1
                   hunks="$(grep -E '^[+-]' <<<"$patch" | grep -vE '^(\+\+\+|---) ' || true)"
                   [ -n "$hunks" ] || continue
-                  if grep -qvE "^(-version = \"${old}\"|\\+version = \"${new}\"|-(rs-launch-blueprint(-core|-cli|-web)?) = \\{ version = \"${old}\", path = \"(crates/(core|cli|web)|\\.\\./(core|cli|web)|\\.\\./\\.\\.)\"(, default-features = false)?(, optional = true)? \\}|\\+(rs-launch-blueprint(-core|-cli|-web)?) = \\{ version = \"${new}\", path = \"(crates/(core|cli|web)|\\.\\./(core|cli|web)|\\.\\./\\.\\.)\"(, default-features = false)?(, optional = true)? \\})\$" <<<"$hunks"; then
+                  if grep -qvE "^(-version = \"${old}\"|\\+version = \"${new}\"|-(template-press-rs(-core|-cli|-web)?) = \\{ version = \"${old}\", path = \"(crates/(core|cli|web)|\\.\\./(core|cli|web)|\\.\\./\\.\\.)\"(, default-features = false)?(, optional = true)? \\}|\\+(template-press-rs(-core|-cli|-web)?) = \\{ version = \"${new}\", path = \"(crates/(core|cli|web)|\\.\\./(core|cli|web)|\\.\\./\\.\\.)\"(, default-features = false)?(, optional = true)? \\})\$" <<<"$hunks"; then
                     return 1
                   fi
                   ;;
@@ -368,7 +368,7 @@ jobs:
         with:
           env-vars: "ImageOS"
           cache-on-failure: "true"
-          prefix-key: "v1-rslbp"
+          prefix-key: "v1-tpress"
       - name: Install pinned test and dependency tools
         id: tools
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
@@ -417,8 +417,8 @@ jobs:
       - name: Clippy, minimal standalone library crates (--no-default-features) (OV-18)
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
-          cargo clippy --locked -p rs-launch-blueprint-core --no-default-features -- -D warnings
-          cargo clippy --locked -p rs-launch-blueprint --no-default-features -- -D warnings
+          cargo clippy --locked -p template-press-rs-core --no-default-features -- -D warnings
+          cargo clippy --locked -p template-press-rs --no-default-features -- -D warnings
       - name: Clippy, all features (http, config, mock, keychain, clipboard, metrics, otel)
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -429,23 +429,23 @@ jobs:
         run: cargo check --workspace --all-targets --all-features --locked --keep-going
       - name: Test, library and CLI packages (zero web crates) (R11, R32, OV-18)
         if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' }}
-        run: cargo nextest run --locked --profile ci -p rs-launch-blueprint -p rs-launch-blueprint-core -p rs-launch-blueprint-cli
+        run: cargo nextest run --locked --profile ci -p template-press-rs -p template-press-rs-core -p template-press-rs-cli
       - name: Test, web crate default features (without otel/metrics) (py P10)
         if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' }}
-        run: cargo nextest run --locked --profile ci -p rs-launch-blueprint-web
+        run: cargo nextest run --locked --profile ci -p template-press-rs-web
       - name: Test, all features (http, config, mock, keychain, clipboard, metrics, otel) (R32, py P10)
         if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' }}
         run: cargo nextest run --locked --profile ci --workspace --all-features
       - name: Doc tests, minimal, default, and all features (R32, OV-18)
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
-          cargo test --doc --locked -p rs-launch-blueprint-core --no-default-features
-          cargo test --doc --locked -p rs-launch-blueprint --no-default-features
+          cargo test --doc --locked -p template-press-rs-core --no-default-features
+          cargo test --doc --locked -p template-press-rs --no-default-features
           cargo test --doc --locked --workspace
           cargo test --doc --locked --workspace --all-features
-      - name: Build rslbp-serve binary
+      - name: Build tpress-serve binary
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo build --locked -p rs-launch-blueprint-web --bin rslbp-serve
+        run: cargo build --locked -p template-press-rs-web --bin tpress-serve
       - name: Rustdoc build (warnings denied) (R82)
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         env:
@@ -477,7 +477,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           env-vars: "ImageOS"
-          prefix-key: "v1-rslbp"
+          prefix-key: "v1-tpress"
       - name: Verify declared MSRV floor across workspace targets
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
@@ -525,20 +525,20 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           env-vars: "ImageOS"
-          prefix-key: "v1-rslbp"
-      - name: Check rs-launch-blueprint-core public API with cargo-semver-checks (R04)
+          prefix-key: "v1-tpress"
+      - name: Check template-press-rs-core public API with cargo-semver-checks (R04)
         if: ${{ steps.semver-baseline.outputs.rev != '' }}
         uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
         with:
-          package: rs-launch-blueprint-core
+          package: template-press-rs-core
           baseline-rev: ${{ steps.semver-baseline.outputs.rev }}
           feature-group: all-features
           rust-toolchain: stable
-      - name: Check rs-launch-blueprint standalone library public API with cargo-semver-checks (R04)
+      - name: Check template-press-rs standalone library public API with cargo-semver-checks (R04)
         if: ${{ steps.semver-baseline.outputs.rev != '' }}
         uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
         with:
-          package: rs-launch-blueprint
+          package: template-press-rs
           baseline-rev: ${{ steps.semver-baseline.outputs.rev }}
           feature-group: all-features
           rust-toolchain: stable
@@ -561,16 +561,16 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           env-vars: "ImageOS"
-          prefix-key: "v1-rslbp"
+          prefix-key: "v1-tpress"
       - name: Install just
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: just@1.58.0
       - name: Library consumer smoke (default and --no-default-features) (OV-18)
         run: just lib-check
-      - name: Install smoke, CLI crate (rslbp)
+      - name: Install smoke, CLI crate (tpress)
         run: just install-check
-      - name: Install smoke, web binary (rslbp-serve)
+      - name: Install smoke, web binary (tpress-serve)
         if: ${{ needs.plan.outputs.web == 'true' || needs.plan.outputs.release == 'true' }}
         run: just install-check web
 
@@ -595,7 +595,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           env-vars: "ImageOS"
-          prefix-key: "v1-rslbp"
+          prefix-key: "v1-tpress"
       - name: Install cargo-llvm-cov and just
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:

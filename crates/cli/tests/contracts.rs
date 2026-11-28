@@ -10,11 +10,11 @@ use anstream::{AutoStream, ColorChoice};
 use clap::CommandFactory;
 use indicatif::{InMemoryTerm, ProgressDrawTarget};
 use proptest::prelude::*;
-use rs_launch_blueprint::{
+use template_press_rs::{
     AuthError, ColorPreference, ConfigError, DomainError, ErrorCode, LogLevel, OutputFormat,
     PortError, Project,
 };
-use rs_launch_blueprint_cli::{
+use template_press_rs_cli::{
     CURATED_ENV_VARS, Cli, ClipboardError, ClipboardPort, ColorArg, EnvLookup, Exit,
     FailingClipboard, LogFormatArg, LogLevelArg, MapEnv, OutputFormatArg, ProcessEnv,
     ProjectListView, SpinnerGuard, TermCaps, cli_hint_for_domain_error, is_clipboard_daemon_argv,
@@ -24,7 +24,7 @@ use rs_launch_blueprint_cli::{
 
 fn args(slice: &[&str]) -> Vec<OsString> {
     let mut out = Vec::with_capacity(slice.len() + 1);
-    out.push(OsString::from("rslbp"));
+    out.push(OsString::from("tpress"));
     out.extend(slice.iter().map(OsString::from));
     out
 }
@@ -89,7 +89,7 @@ fn r60_clap_grammar_invariants_curated_env_depth_singular_nouns_and_hidden_alias
 
     assert_eq!(
         render_version_line(),
-        format!("rslbp {}\n", env!("CARGO_PKG_VERSION"))
+        format!("tpress {}\n", env!("CARGO_PKG_VERSION"))
     );
     assert!(is_clipboard_daemon_argv(&args(&["--clipboard-daemon"])));
     assert!(!is_clipboard_daemon_argv(&args(&["version"])));
@@ -274,14 +274,14 @@ fn r65_color_precedence_ladder_and_stream_independence() {
     }
 
     let built = MapEnv::new()
-        .with("RSLBP_B", "2")
-        .with("RSLBP_A", "1")
+        .with("TPRESS_B", "2")
+        .with("TPRESS_A", "1")
         .with("OTHER", "3");
     assert_eq!(
-        built.iter_prefixed("RSLBP_"),
+        built.iter_prefixed("TPRESS_"),
         vec![
-            ("RSLBP_A".to_owned(), "1".to_owned()),
-            ("RSLBP_B".to_owned(), "2".to_owned()),
+            ("TPRESS_A".to_owned(), "1".to_owned()),
+            ("TPRESS_B".to_owned(), "2".to_owned()),
         ]
     );
     let _ = ProcessEnv.iter_prefixed("");
@@ -344,7 +344,7 @@ fn exit_taxonomy_and_error_code_mapping_match_cli_design_standard_r6_1() {
     assert!(
         cli_hint_for_domain_error(&prohibited)
             .expect("CLI hint")
-            .contains("RSLBP_TOKEN")
+            .contains("TPRESS_TOKEN")
     );
     let unauth = DomainError::from(PortError::Unauthorized {
         detail: "expired".to_owned(),
@@ -378,30 +378,30 @@ fn clipboard_error_variants_and_failing_default() {
 }
 
 #[test]
-fn rslbp_binary_reports_version() {
-    let bin = env!("CARGO_BIN_EXE_rslbp");
+fn tpress_binary_reports_version() {
+    let bin = env!("CARGO_BIN_EXE_tpress");
     let output = std::process::Command::new(bin)
         .arg("--version")
         .output()
-        .expect("rslbp --version must execute");
+        .expect("tpress --version must execute");
     assert!(
         output.status.success(),
-        "rslbp --version exited with {:?}",
+        "tpress --version exited with {:?}",
         output.status
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(
         stdout.trim(),
-        format!("rslbp {}", rs_launch_blueprint::VERSION),
-        "rslbp --version must print `rslbp <VERSION>`"
+        format!("tpress {}", template_press_rs::VERSION),
+        "tpress --version must print `tpress <VERSION>`"
     );
 }
 
 #[cfg(all(feature = "clipboard", target_os = "linux"))]
 #[test]
 fn linux_headless_clipboard_fails_fast_and_daemon_exits_cleanly() {
-    use rs_launch_blueprint_cli::ArboardClipboard;
     use std::process::{Command, Stdio};
+    use template_press_rs_cli::ArboardClipboard;
 
     if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
         return;
@@ -414,13 +414,13 @@ fn linux_headless_clipboard_fails_fast_and_daemon_exits_cleanly() {
         "unexpected clipboard error: {err}"
     );
 
-    let status = Command::new(env!("CARGO_BIN_EXE_rslbp"))
+    let status = Command::new(env!("CARGO_BIN_EXE_tpress"))
         .arg("--clipboard-daemon")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .expect("spawn rslbp --clipboard-daemon");
+        .expect("spawn tpress --clipboard-daemon");
     assert!(
         !status.success(),
         "clipboard daemon without Linux display server must exit non-zero"

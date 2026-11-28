@@ -1,6 +1,6 @@
 # Testing and Coverage
 
-`rs-launch-blueprint` pairs `cargo-nextest` for fast isolated test execution
+`template-press-rs` pairs `cargo-nextest` for fast isolated test execution
 with property-based tests, golden snapshots, hand-written fakes, built-binary
 CLI verification, OpenAPI contract fuzzing, and LLVM source-based coverage
 gates (`R32`–`R35`, `R48`, `R83`).
@@ -29,7 +29,7 @@ cargo nextest run --locked --workspace --features web -E 'test(idempotency)'
   `crates/web`, and `src/`, using the shipped `InMemoryProjectsPort` and
   `RecordingPort<P>` spy rather than mocking HTTP clients.
 - **Built-binary CLI integration tests (`tests/cli/`):** invoke the compiled
-  `CARGO_BIN_EXE_rslbp` binary via `assert_cmd` and `predicates`, verifying
+  `CARGO_BIN_EXE_tpress` binary via `assert_cmd` and `predicates`, verifying
   real argv parsing, exit codes, stdout/stderr separation, and `insta` golden
   snapshots.
 - **Property-based testing (`tests/properties.rs`):** exercises invariants across

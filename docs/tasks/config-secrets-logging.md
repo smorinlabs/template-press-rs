@@ -1,6 +1,6 @@
 # Configuration, Secrets, and Logging
 
-This guide covers how `rslbp` and `rslbp-serve` discover layered configuration,
+This guide covers how `tpress` and `tpress-serve` discover layered configuration,
 protect credentials, and format redacted diagnostic logs (`R52`–`R59`).
 
 ## Six-Rung Configuration Precedence (`R54`)
@@ -9,16 +9,16 @@ Every non-secret CLI setting resolves through six layers, highest precedence
 first:
 
 1. **CLI flags** (`-o`, `--color`, `--log-level`, `--config`, ...)
-2. **Environment variables** (`RSLBP_OUTPUT`, `RSLBP_LOG_LEVEL`,
-   `RSLBP_LOG_FORMAT`, `RSLBP_CONFIG`)
-3. **Project layer:** nearest `.rslbp/rslbp_config.toml` discovered walking
+2. **Environment variables** (`TPRESS_OUTPUT`, `TPRESS_LOG_LEVEL`,
+   `TPRESS_LOG_FORMAT`, `TPRESS_CONFIG`)
+3. **Project layer:** nearest `.tpress/tpress_config.toml` discovered walking
    upward from the working directory, stopping inclusively at `.git` or a
    `Cargo.toml` declaring `[workspace]`
-4. **User layer:** `$XDG_CONFIG_HOME/rslbp/rslbp_config.toml` (via `etcetera`)
+4. **User layer:** `$XDG_CONFIG_HOME/tpress/tpress_config.toml` (via `etcetera`)
 5. **System layer:** each `$XDG_CONFIG_DIRS` entry (defaults to `/etc/xdg`)
 6. **Built-in defaults** (`crates/core/src/config/schema.rs`)
 
-Passing `--config <PATH>` (or `RSLBP_CONFIG=<PATH>`) replaces layered discovery
+Passing `--config <PATH>` (or `TPRESS_CONFIG=<PATH>`) replaces layered discovery
 entirely.
 
 ## Error Tolerance & Comment-Preserving Writes (`R52`, `R53`, `R55`)
@@ -31,7 +31,7 @@ entirely.
   missing explicit path or defective _discovered_ layer degrades to a warning so
   a stray file never bricks the CLI. Invalid leaf values drop with a warning
   naming the file and dotted key path.
-- **Writing config safely:** `rslbp config set <key> <value>` uses
+- **Writing config safely:** `tpress config set <key> <value>` uses
   `toml_edit 0.25.15` to preserve existing comments and formatting and writes
   atomically with POSIX mode `0600` at creation (`F243`).
 
@@ -40,24 +40,24 @@ entirely.
 `crates/core/src/paths.rs` resolves all four directories once at the composition
 root via `etcetera 0.11.0` (XDG strategy on both Linux and macOS):
 
-| Directory | Default Path (Linux & macOS) | Contents                                             |
-| --------- | ---------------------------- | ---------------------------------------------------- |
-| Config    | `$XDG_CONFIG_HOME/rslbp/`    | `rslbp_config.toml`                                  |
-| Data      | `$XDG_DATA_HOME/rslbp/`      | Persistent application data                          |
-| State     | `$XDG_STATE_HOME/rslbp/`     | `credentials.toml`, `rslbp.log`, `rslbp_crash.jsonl` |
-| Cache     | `$XDG_CACHE_HOME/rslbp/`     | Disposable cache artifacts                           |
+| Directory | Default Path (Linux & macOS) | Contents                                               |
+| --------- | ---------------------------- | ------------------------------------------------------ |
+| Config    | `$XDG_CONFIG_HOME/tpress/`   | `tpress_config.toml`                                   |
+| Data      | `$XDG_DATA_HOME/tpress/`     | Persistent application data                            |
+| State     | `$XDG_STATE_HOME/tpress/`    | `credentials.toml`, `tpress.log`, `tpress_crash.jsonl` |
+| Cache     | `$XDG_CACHE_HOME/tpress/`    | Disposable cache artifacts                             |
 
 ## Secret Policy (`R56`)
 
 Layered configuration files **never** carry secrets:
 
-- Any `token` key found in `rslbp_config.toml` is ignored with a warning.
-- `rslbp config set token <value>` is refused with `RSLB204` (exit `2`).
+- Any `token` key found in `tpress_config.toml` is ignored with a warning.
+- `tpress config set token <value>` is refused with `RSLB204` (exit `2`).
 - Credentials resolve strictly across three tiers:
   1. `--token-file <PATH>` (or `--token-file -` for stdin; missing/empty fails
      with `RSLB401` and never falls through)
-  2. `RSLBP_TOKEN` environment variable (empty string treated as unset)
-  3. Dedicated `0600` credential store (`$XDG_STATE_HOME/rslbp/credentials.toml`,
+  2. `TPRESS_TOKEN` environment variable (empty string treated as unset)
+  3. Dedicated `0600` credential store (`$XDG_STATE_HOME/tpress/credentials.toml`,
      or OS keychain when built with `--features keychain`)
 - Files containing secrets with group/other permission bits (`mode & 0o077 != 0`)
   emit a non-fatal remediation warning (`chmod 600 ...`).
@@ -73,9 +73,9 @@ the log level updates after config loads without dropping early startup events:
 - **CLI profile (`Profile::Cli`):** default level `warn`; `--log-format auto`
   renders human console lines on a TTY and NDJSON when piped. Precedence ladder:
   `--debug` > `--log-level` > `--quiet` (`error`) > `-v/-vv/-vvv` >
-  `RSLBP_LOG_LEVEL` > `[logging].level` > `warn`.
+  `TPRESS_LOG_LEVEL` > `[logging].level` > `warn`.
 - **Service profile (`Profile::Service`):** configured solely via
-  `RSLBP_WEB_LOG_LEVEL` (default `info`) and `RSLBP_WEB_LOG_FORMAT` (`json`
+  `TPRESS_WEB_LOG_LEVEL` (default `info`) and `TPRESS_WEB_LOG_FORMAT` (`json`
   default or `console`; `auto` is rejected with `RSLB203`).
 - **Format-time redaction:** template-owned console and JSON formatters mask
   keys matching `token`, `password`, `secret`, `authorization`, `api_key`,

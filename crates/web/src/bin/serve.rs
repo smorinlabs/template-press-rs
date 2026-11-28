@@ -1,4 +1,4 @@
-//! Optional web service binary entrypoint (`rslbp-serve`, `R69`, `R77`, `R80`, `R67`, `OV-18`).
+//! Optional web service binary entrypoint (`tpress-serve`, `R69`, `R77`, `R80`, `R67`, `OV-18`).
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
@@ -10,26 +10,26 @@ use std::sync::Arc;
 
 use clap::Parser;
 use clap::error::ErrorKind;
-use rs_launch_blueprint::{
+use template_press_rs::{
     ConfigDiscoveryInputs, DEFAULT_API_BASE_URL, DiagnosticsContext, ErrorCode, ErrorEnvelope,
     LogLevel, Paths, TOKEN_ENV_VAR, TokenResolutionInputs, VERSION, default_credential_store,
     in_memory_service, load_config, resolve_token, run_diagnostics,
 };
-use rs_launch_blueprint_web::{
+use template_press_rs_web::{
     DiagnosticsRunner, Exit, ServiceTelemetryProfile, WebSettings, build_web_app_state,
     install_panic_hook, run_server_blocking, web_production_service,
 };
 #[cfg(not(feature = "otel"))]
-use rs_launch_blueprint_web::{init_service_telemetry, warn_if_otlp_env_ignored};
+use template_press_rs_web::{init_service_telemetry, warn_if_otlp_env_ignored};
 
-/// Minimal R4.1 core CLI surface for `rslbp-serve`; all service configuration lives in
-/// `RSLBP_WEB_*` environment variables (`R77`).
+/// Minimal R4.1 core CLI surface for `tpress-serve`; all service configuration lives in
+/// `TPRESS_WEB_*` environment variables (`R77`).
 #[derive(Debug, Parser)]
 #[command(
-    name = "rslbp-serve",
+    name = "tpress-serve",
     version = VERSION,
-    about = "Run the optional rs-launch-blueprint HTTP API service",
-    long_about = "Run the optional rs-launch-blueprint HTTP API service.\n\nService configuration is supplied via RSLBP_WEB_* environment variables; stdout remains empty during serving while structured logs go to stderr."
+    about = "Run the optional template-press-rs HTTP API service",
+    long_about = "Run the optional template-press-rs HTTP API service.\n\nService configuration is supplied via TPRESS_WEB_* environment variables; stdout remains empty during serving while structured logs go to stderr."
 )]
 struct ServeArgs {
     /// Increase diagnostic log verbosity (-v = info, -vv = debug, -vvv = trace).
@@ -90,28 +90,28 @@ fn main() -> ExitCode {
                 return Exit::Success.into();
             }
             ErrorKind::DisplayVersion => {
-                write_stdout(&format!("rslbp-serve {VERSION}\n"));
+                write_stdout(&format!("tpress-serve {VERSION}\n"));
                 return Exit::Success.into();
             }
             _ => {
                 write_stderr_error(
                     ErrorCode::Usage,
                     err.to_string().trim(),
-                    Some("run `rslbp-serve --help` for supported flags"),
+                    Some("run `tpress-serve --help` for supported flags"),
                 );
                 return Exit::Usage.into();
             }
         },
     };
 
-    // 1. Parse and validate all RSLBP_WEB_* settings once at startup before telemetry or bind (R77).
+    // 1. Parse and validate all TPRESS_WEB_* settings once at startup before telemetry or bind (R77).
     let settings = match WebSettings::from_env() {
         Ok(s) => s,
         Err(err) => {
             write_stderr_error(
                 err.error_code(),
                 &err.to_string(),
-                Some("check RSLBP_WEB_* environment variables"),
+                Some("check TPRESS_WEB_* environment variables"),
             );
             return Exit::Usage.into();
         }
@@ -127,24 +127,24 @@ fn main() -> ExitCode {
 
     #[cfg(feature = "otel")]
     let otel_guard = {
-        let otel_cfg = rs_launch_blueprint_web::OtelConfig::from_process_env(
+        let otel_cfg = template_press_rs_web::OtelConfig::from_process_env(
             settings.otel_enabled,
             settings.drain_budget(),
         );
-        match rs_launch_blueprint_web::init_otel_from_config(&otel_cfg) {
-            rs_launch_blueprint_web::OtelInit::Active { layer, guard } => {
+        match template_press_rs_web::init_otel_from_config(&otel_cfg) {
+            template_press_rs_web::OtelInit::Active { layer, guard } => {
                 let _telemetry =
-                    rs_launch_blueprint_web::init_service_telemetry_with_otel(profile, Some(layer));
+                    template_press_rs_web::init_service_telemetry_with_otel(profile, Some(layer));
                 Some(guard)
             }
-            rs_launch_blueprint_web::OtelInit::Disabled => {
+            template_press_rs_web::OtelInit::Disabled => {
                 let _telemetry =
-                    rs_launch_blueprint_web::init_service_telemetry_with_otel(profile, None);
+                    template_press_rs_web::init_service_telemetry_with_otel(profile, None);
                 None
             }
-            rs_launch_blueprint_web::OtelInit::Unavailable { reason } => {
+            template_press_rs_web::OtelInit::Unavailable { reason } => {
                 let _telemetry =
-                    rs_launch_blueprint_web::init_service_telemetry_with_otel(profile, None);
+                    template_press_rs_web::init_service_telemetry_with_otel(profile, None);
                 tracing::warn!(error = %reason, "otel_unavailable");
                 None
             }
@@ -162,7 +162,7 @@ fn main() -> ExitCode {
 
     install_panic_hook();
 
-    // 3. Resolve XDG paths and load layered config (honoring --config / RSLBP_CONFIG).
+    // 3. Resolve XDG paths and load layered config (honoring --config / TPRESS_CONFIG).
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let paths = Paths::from_process_env().unwrap_or_else(|_| {
         Paths::from_roots(
@@ -172,7 +172,7 @@ fn main() -> ExitCode {
             cwd.join(".cache"),
         )
     });
-    let explicit_env_cfg = env::var_os("RSLBP_CONFIG");
+    let explicit_env_cfg = env::var_os("TPRESS_CONFIG");
     let xdg_config_dirs = env::var_os("XDG_CONFIG_DIRS");
     if let Err(err) = load_config(&ConfigDiscoveryInputs {
         explicit_flag: args.config.as_deref(),
@@ -210,7 +210,7 @@ fn main() -> ExitCode {
         Ok(resolution) => match resolution.resolved {
             Some(resolved) => {
                 let src = resolved.source.as_str().to_owned();
-                let api_url = env::var("RSLBP_API_URL")
+                let api_url = env::var("TPRESS_API_URL")
                     .ok()
                     .filter(|v| !v.trim().is_empty())
                     .unwrap_or_else(|| DEFAULT_API_BASE_URL.to_owned());

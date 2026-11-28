@@ -1,3 +1,0 @@
-feat(cli): add --json output flag
-
-This body line is deliberately written to run well past the seventy-two column cap.

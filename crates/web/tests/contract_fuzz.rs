@@ -18,11 +18,11 @@ use std::sync::Arc;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, header};
 use proptest::test_runner::{Config, TestRunner};
-use rs_launch_blueprint::{InMemoryProjectsPort, Project, ProjectsPort, ProjectsService};
-use rs_launch_blueprint_web::{
+use serde_json::Value;
+use template_press_rs::{InMemoryProjectsPort, Project, ProjectsPort, ProjectsService};
+use template_press_rs_web::{
     AppState, OPENAPI_PATH, PROBLEM_CONTENT_TYPE, RateLimitPolicy, WebSettings, build_router,
 };
-use serde_json::Value;
 use tower::ServiceExt;
 
 fn fuzz_router() -> axum::Router {

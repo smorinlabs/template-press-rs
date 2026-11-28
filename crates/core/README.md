@@ -1,23 +1,23 @@
-# rs-launch-blueprint-core
+# template-press-rs-core
 
-Transport-, CLI-, web-, and runtime-agnostic domain core for `rs-launch-blueprint`.
+Transport-, CLI-, web-, and runtime-agnostic domain core for `template-press-rs`.
 
 Most Rust library consumers should depend on the top-level
-[`rs-launch-blueprint`](https://crates.io/crates/rs-launch-blueprint) facade crate, which
+[`template-press-rs`](https://crates.io/crates/template-press-rs) facade crate, which
 re-exports this crate alongside optional HTTP (`ureq`) and OS keychain adapters. Depend on
-`rs-launch-blueprint-core` directly when you only need the domain models, synchronous
+`template-press-rs-core` directly when you only need the domain models, synchronous
 `ProjectsPort` trait, `ProjectsService`, secret redaction (`Token`), and `ErrorCode` catalog.
 
 ## Installation
 
 ```sh
-cargo add rs-launch-blueprint-core
+cargo add template-press-rs-core
 ```
 
 For a minimal pure-domain dependency graph without XDG path discovery or TOML config parsing:
 
 ```sh
-cargo add rs-launch-blueprint-core --no-default-features
+cargo add template-press-rs-core --no-default-features
 ```
 
 ## Feature flags
@@ -30,7 +30,7 @@ cargo add rs-launch-blueprint-core --no-default-features
 ## Usage
 
 ```rust
-use rs_launch_blueprint_core::{
+use template_press_rs_core::{
     InMemoryProjectsPort, Project, ProjectQuery, ProjectsService,
 };
 
@@ -42,7 +42,7 @@ let port = InMemoryProjectsPort::with_projects([Project {
 let service = ProjectsService::new(port);
 let projects = service.list_projects(&ProjectQuery::default())?;
 assert_eq!(projects.len(), 1);
-# Ok::<(), rs_launch_blueprint_core::DomainError>(())
+# Ok::<(), template_press_rs_core::DomainError>(())
 ```
 
 ## License

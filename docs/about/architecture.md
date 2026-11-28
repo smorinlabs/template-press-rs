@@ -1,6 +1,6 @@
 # Workspace Architecture
 
-`rs-launch-blueprint` implements a **library-first hexagonal (ports-and-adapters)
+`template-press-rs` implements a **library-first hexagonal (ports-and-adapters)
 architecture** enforced at compile time by a four-package Cargo workspace
 (`R01`–`R06`, [ADR 0001 / `OV-18`](../adr/0001-library-first-workspace-topology.md)).
 
@@ -9,9 +9,9 @@ architecture** enforced at compile time by a four-package Cargo workspace
 ```text
 +--------------------+          +--------------------+
 |     crates/cli     |          |     crates/web     |
-| rs-launch-blueprint|          | rs-launch-blueprint|
+| template-press-rs|          | template-press-rs|
 |       -cli         |          |  -web (publish=no) |
-| [[bin]] rslbp      |          | [[bin]] rslbp-serve|
+| [[bin]] tpress      |          | [[bin]] tpress-serve|
 | clap · clipboard   |          | axum · tokio       |
 | crash_sink · logs  |          | idempotency · otel |
 +---------+----------+          +---------+----------+
@@ -19,7 +19,7 @@ architecture** enforced at compile time by a four-package Cargo workspace
           +---------------+---------------+
                           v
         +-----------------------------------+
-        |  rs-launch-blueprint (root [lib]) |
+        |  template-press-rs (root [lib]) |
         |  src/lib.rs · src/composition.rs  |
         |  src/http_adapter.rs (opt: http)  |
         |  src/keychain.rs (opt: keychain)  |
@@ -29,7 +29,7 @@ architecture** enforced at compile time by a four-package Cargo workspace
                           v
         +-----------------------------------+
         |   crates/core (pure sync domain)  |
-        |   rs-launch-blueprint-core        |
+        |   template-press-rs-core        |
         |   ProjectsPort · ProjectsService  |
         |   ErrorCode · Token · Diagnostics |
         |   Paths & TOML config (opt:config)|
@@ -39,7 +39,7 @@ architecture** enforced at compile time by a four-package Cargo workspace
 Every arrow is a legal Cargo dependency; every forbidden direction is physically
 impossible to compile:
 
-- **`crates/core` (`rs-launch-blueprint-core`):** pure synchronous domain models
+- **`crates/core` (`template-press-rs-core`):** pure synchronous domain models
   (`Project`, `CreateProjectInput`, `ProjectQuery`), driven port trait
   (`ProjectsPort: Send + Sync`), generic application service
   (`ProjectsService<P>`), shipped `InMemoryProjectsPort` and `RecordingPort<P>`,
@@ -47,22 +47,22 @@ impossible to compile:
   `Paths`, layered TOML config, `FileCredentialStore`), and the transport-neutral
   `RSLB###` error catalog. Depends on **no** CLI framework, HTTP client or server,
   async runtime, clipboard, idempotency store, or `tracing-subscriber`.
-- **Root standalone library (`rs-launch-blueprint`, `src/`):** `[lib]`-only crate
+- **Root standalone library (`template-press-rs`, `src/`):** `[lib]`-only crate
   published on crates.io (`default = ["http", "config"]`, optional `mock` and
   `keychain`). Wires synchronous `HttpProjectsPort` (`ureq` with caller-supplied
   `HeaderInjector` hook) and optional `KeychainCredentialStore`, and re-exports the
   curated public API in `src/lib.rs`. Carries **17** unique normal crates with
   `--no-default-features` and **56** with defaults (`74` with `--all-features`).
-- **`crates/cli` (`rs-launch-blueprint-cli`):** published CLI crate owning
-  `[[bin]] rslbp`, `Exit`, `clap` grammar, output renderers, color, pager,
+- **`crates/cli` (`template-press-rs-cli`):** published CLI crate owning
+  `[[bin]] tpress`, `Exit`, `clap` grammar, output renderers, color, pager,
   prompter, spinner, `ClipboardPort`/`ArboardClipboard`, `FileCrashSink`, and CLI
-  `tracing-subscriber` + rotating file sink. Depends on `rs-launch-blueprint` —
+  `tracing-subscriber` + rotating file sink. Depends on `template-press-rs` —
   never on `crates/web`.
-- **`crates/web` (`rs-launch-blueprint-web`, `publish = false`):** internal Axum
-  - Tokio HTTP service owning `[[bin]] rslbp-serve`, RFC 9457 error responses,
+- **`crates/web` (`template-press-rs-web`, `publish = false`):** internal Axum
+  - Tokio HTTP service owning `[[bin]] tpress-serve`, RFC 9457 error responses,
     OpenAPI 3.1 (`utoipa`), `IdempotencyStore`, rate limiting, service telemetry,
     and optional `metrics` / `otel` features (injecting W3C `traceparent` into
-    `HttpProjectsPort::with_header_injector`). Depends on `rs-launch-blueprint` —
+    `HttpProjectsPort::with_header_injector`). Depends on `template-press-rs` —
     never on `crates/cli`.
 
 ## Driven-I/O Seam (`R01`, `R03`, `R05`)
@@ -74,7 +74,7 @@ impossible to compile:
    `NotFound` variant. HTTP `404` maps to `Ok(None)` in `HttpProjectsPort`,
    and `ProjectsService` translates `None` into `DomainError::NotFound`
    (`RSLB301`, CLI exit `3`, HTTP `404`).
-3. **Sync library & CLI, async web (`R05`, `OV-18`):** `rs-launch-blueprint` pulls
+3. **Sync library & CLI, async web (`R05`, `OV-18`):** `template-press-rs` pulls
    zero async runtime crates (**17** normal crates minimal, **56** default).
    Inside `crates/web`, Axum handlers invoke the synchronous
    `Arc<ErasedProjectsService>` inside `tokio::task::spawn_blocking`, preserving
@@ -95,7 +95,7 @@ Architectural rules are enforced by tools rather than prose:
 - **Curated public API (`R04`):** root `Cargo.toml` denies `unreachable_pub`,
   `private_interfaces`, `private_bounds`, and `missing_docs`, backed by
   `compile_fail` doctests, `just lib-check`, and `cargo-semver-checks` on both
-  `rs-launch-blueprint-core` and `rs-launch-blueprint` in PR CI and release publish.
+  `template-press-rs-core` and `template-press-rs` in PR CI and release publish.
 - **Safe-code floor (`R06`):** `[workspace.lints.rust] unsafe_code = "forbid"`
   is inherited by every crate via `[lints] workspace = true`.
 - **Contract tests:** `tests/workspace_edges.rs`, `tests/ports_contract.rs`, and

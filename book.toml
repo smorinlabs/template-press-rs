@@ -1,5 +1,5 @@
 [book]
-title = "rs-launch-blueprint"
+title = "template-press-rs"
 authors = ["Steve Morin"]
 language = "en"
 src = "docs"
@@ -12,4 +12,4 @@ edition = "2024"
 
 [output.html]
 definition-lists = false
-git-repository-url = "https://github.com/smorinlabs/rs-launch-blueprint"
+git-repository-url = "https://github.com/smorinlabs/template-press-rs"

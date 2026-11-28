@@ -13,11 +13,11 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderValue, Method, Request, StatusCode, header};
 use axum::routing::{get, post};
-use rs_launch_blueprint::{
+use template_press_rs::{
     Check, CheckStatus, Diagnostics, DiagnosticsContext, ErrorCode, InMemoryProjectsPort, LogLevel,
     ProjectsPort, ProjectsService, run_diagnostics,
 };
-use rs_launch_blueprint_web::{
+use template_press_rs_web::{
     AppState, InMemoryRateLimitStore, InboundTraceparent, REQUEST_ID, Readiness, ServeError,
     ServiceLogFormat, ShutdownSignal, TRACEPARENT, WEB_ENV_PREFIX, WEB_ENV_VARS, WebSettings,
     apply_middleware, build_router, inbound_traceparent, serve_until,
@@ -42,7 +42,7 @@ fn empty_state() -> AppState {
 #[test]
 fn web_settings_from_vars_prefix_defaults_validation_and_env_isolation() {
     // AC1: compile-time derived prefix.
-    assert_eq!(WEB_ENV_PREFIX, "RSLBP_WEB_");
+    assert_eq!(WEB_ENV_PREFIX, "TPRESS_WEB_");
 
     // Defaults (R77, R74, R73, R80).
     let def = WebSettings::from_vars(Vec::<(OsString, OsString)>::new()).unwrap();
@@ -63,55 +63,55 @@ fn web_settings_from_vars_prefix_defaults_validation_and_env_isolation() {
     // AC3: unprefixed and exported-but-empty vars leave defaults intact.
     let ignored = WebSettings::from_vars(vars(&[
         ("PORT", "9999"),
-        ("RSLBP_WEB_PORT", ""),
-        ("RSLBP_WEB_HOST", ""),
-        ("RSLBP_WEB_RATE_LIMIT_PER_IP", ""),
-        ("RSLBP_WEB_READINESS_PAUSE_SECONDS", ""),
+        ("TPRESS_WEB_PORT", ""),
+        ("TPRESS_WEB_HOST", ""),
+        ("TPRESS_WEB_RATE_LIMIT_PER_IP", ""),
+        ("TPRESS_WEB_READINESS_PAUSE_SECONDS", ""),
     ]))
     .unwrap();
     assert_eq!(ignored, def);
 
     // AC2: malformed port names variable, offending value, and expectation (R77).
-    let err = WebSettings::from_vars(vars(&[("RSLBP_WEB_PORT", "eighty")])).unwrap_err();
+    let err = WebSettings::from_vars(vars(&[("TPRESS_WEB_PORT", "eighty")])).unwrap_err();
     assert_eq!(err.error_code(), ErrorCode::ConfigInvalid);
     let msg = err.to_string();
-    assert!(msg.contains("RSLBP_WEB_PORT"), "msg: {msg}");
+    assert!(msg.contains("TPRESS_WEB_PORT"), "msg: {msg}");
     assert!(msg.contains("eighty"), "msg: {msg}");
     assert!(msg.contains("0..=65535"), "msg: {msg}");
 
     // Service log format rejects `auto` (R58).
-    let auto_err = WebSettings::from_vars(vars(&[("RSLBP_WEB_LOG_FORMAT", "auto")])).unwrap_err();
-    assert!(auto_err.to_string().contains("RSLBP_WEB_LOG_FORMAT"));
+    let auto_err = WebSettings::from_vars(vars(&[("TPRESS_WEB_LOG_FORMAT", "auto")])).unwrap_err();
+    assert!(auto_err.to_string().contains("TPRESS_WEB_LOG_FORMAT"));
 
     // AC12: root_path rejects version segments (/v1, /v2, /v1.0) and accepts /api.
     for bad_root in ["/v1", "/v2", "/v1.0", "/api/v1", "no-leading-slash"] {
-        let e = WebSettings::from_vars(vars(&[("RSLBP_WEB_ROOT_PATH", bad_root)])).unwrap_err();
+        let e = WebSettings::from_vars(vars(&[("TPRESS_WEB_ROOT_PATH", bad_root)])).unwrap_err();
         assert!(
-            e.to_string().contains("RSLBP_WEB_ROOT_PATH"),
+            e.to_string().contains("TPRESS_WEB_ROOT_PATH"),
             "bad root {bad_root}: {e}"
         );
     }
-    let ok_root = WebSettings::from_vars(vars(&[("RSLBP_WEB_ROOT_PATH", "/api")])).unwrap();
+    let ok_root = WebSettings::from_vars(vars(&[("TPRESS_WEB_ROOT_PATH", "/api")])).unwrap();
     assert_eq!(ok_root.root_path, "/api");
 
     // AC15: readiness pause < graceful_shutdown budget invariant.
     let paused =
-        WebSettings::from_vars(vars(&[("RSLBP_WEB_READINESS_PAUSE_SECONDS", "3")])).unwrap();
+        WebSettings::from_vars(vars(&[("TPRESS_WEB_READINESS_PAUSE_SECONDS", "3")])).unwrap();
     assert_eq!(paused.readiness_pause, Duration::from_secs(3));
     assert_eq!(paused.drain_budget(), Duration::from_secs(5));
 
     let pause_err =
-        WebSettings::from_vars(vars(&[("RSLBP_WEB_READINESS_PAUSE_SECONDS", "8")])).unwrap_err();
+        WebSettings::from_vars(vars(&[("TPRESS_WEB_READINESS_PAUSE_SECONDS", "8")])).unwrap_err();
     let pmsg = pause_err.to_string();
     assert!(
-        pmsg.contains("RSLBP_WEB_READINESS_PAUSE_SECONDS")
-            && pmsg.contains("RSLBP_WEB_GRACEFUL_SHUTDOWN_SECONDS")
+        pmsg.contains("TPRESS_WEB_READINESS_PAUSE_SECONDS")
+            && pmsg.contains("TPRESS_WEB_GRACEFUL_SHUTDOWN_SECONDS")
     );
 
     // R74: rate limit can never be disabled via env.
     for bad_rl in ["off", "none", "0/second"] {
         assert!(
-            WebSettings::from_vars(vars(&[("RSLBP_WEB_RATE_LIMIT_PER_IP", bad_rl)])).is_err(),
+            WebSettings::from_vars(vars(&[("TPRESS_WEB_RATE_LIMIT_PER_IP", bad_rl)])).is_err(),
             "rate limit must reject {bad_rl}"
         );
     }
@@ -119,12 +119,12 @@ fn web_settings_from_vars_prefix_defaults_validation_and_env_isolation() {
     // R70: problem base URI must be https, never http or about:blank.
     for bad_uri in ["http://example.com", "about:blank", "not-a-uri"] {
         assert!(
-            WebSettings::from_vars(vars(&[("RSLBP_WEB_PROBLEM_BASE_URI", bad_uri)])).is_err(),
+            WebSettings::from_vars(vars(&[("TPRESS_WEB_PROBLEM_BASE_URI", bad_uri)])).is_err(),
             "problem base URI must reject {bad_uri}"
         );
     }
     let ok_uri = WebSettings::from_vars(vars(&[(
-        "RSLBP_WEB_PROBLEM_BASE_URI",
+        "TPRESS_WEB_PROBLEM_BASE_URI",
         "https://errors.example.com/problems",
     )]))
     .unwrap();
@@ -135,7 +135,7 @@ fn web_settings_from_vars_prefix_defaults_validation_and_env_isolation() {
 
     // R76/R77: comma-separated CORS origins; malformed origin rejected.
     let cors = WebSettings::from_vars(vars(&[(
-        "RSLBP_WEB_CORS_ORIGINS",
+        "TPRESS_WEB_CORS_ORIGINS",
         "https://a.example, https://b.example:8443",
     )]))
     .unwrap();
@@ -146,7 +146,7 @@ fn web_settings_from_vars_prefix_defaults_validation_and_env_isolation() {
             HeaderValue::from_static("https://b.example:8443"),
         ]
     );
-    assert!(WebSettings::from_vars(vars(&[("RSLBP_WEB_CORS_ORIGINS", "not-an-origin")])).is_err());
+    assert!(WebSettings::from_vars(vars(&[("TPRESS_WEB_CORS_ORIGINS", "not-an-origin")])).is_err());
 
     // AC11 + AC13: no secret-shaped variable names and no applicability-switch variable names.
     for &var in WEB_ENV_VARS {
@@ -365,7 +365,7 @@ async fn middleware_stack_request_id_traceparent_security_headers_access_log_pan
     assert!(
         cap.events()
             .iter()
-            .any(|e| e.target == "rs_launch_blueprint::http_access"
+            .any(|e| e.target == "template_press_rs::http_access"
                 && e.level == tracing::Level::INFO
                 && e.fields.get("request_id").map(String::as_str) == Some("panic-req-1")
                 && e.fields.get("status").map(String::as_str) == Some("500")),
@@ -427,7 +427,7 @@ async fn middleware_stack_request_id_traceparent_security_headers_access_log_pan
         !cap2
             .events()
             .iter()
-            .any(|e| e.target == "rs_launch_blueprint::http_access"),
+            .any(|e| e.target == "template_press_rs::http_access"),
         "/healthz must be excluded from access logs: {:?}",
         cap2.events()
     );
@@ -446,7 +446,7 @@ async fn middleware_stack_request_id_traceparent_security_headers_access_log_pan
     assert!(
         cap2.events()
             .iter()
-            .any(|e| e.target == "rs_launch_blueprint::http_access"
+            .any(|e| e.target == "template_press_rs::http_access"
                 && e.fields.get("status").map(String::as_str) == Some("404")),
         "unmatched /healthz/ 404 MUST be logged: {:?}",
         cap2.events()
@@ -456,7 +456,7 @@ async fn middleware_stack_request_id_traceparent_security_headers_access_log_pan
 #[tokio::test]
 async fn probes_healthz_readyz_redaction_and_shutdown_latch() {
     let readiness = Readiness::new();
-    let missing_cfg = PathBuf::from("/nonexistent-r80-secret-dir/rslbp_config.toml");
+    let missing_cfg = PathBuf::from("/nonexistent-r80-secret-dir/tpress_config.toml");
     let cfg_clone = missing_cfg.clone();
     let diag_runner = Arc::new(move || {
         run_diagnostics(&DiagnosticsContext {
@@ -504,7 +504,7 @@ async fn probes_healthz_readyz_redaction_and_shutdown_latch() {
     assert_eq!(b1, b2, "AC2: /healthz body must be byte-stable");
     let hjson: serde_json::Value = serde_json::from_slice(&b1).unwrap();
     assert_eq!(hjson["status"], "ok");
-    assert_eq!(hjson["version"], rs_launch_blueprint::VERSION);
+    assert_eq!(hjson["version"], template_press_rs::VERSION);
     assert_eq!(hjson["os"], std::env::consts::OS);
     assert_eq!(hjson["arch"], std::env::consts::ARCH);
     assert_eq!(hjson.as_object().unwrap().len(), 4);

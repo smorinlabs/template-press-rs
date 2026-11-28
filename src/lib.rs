@@ -1,8 +1,8 @@
-//! Standalone Rust library facade for `rs-launch-blueprint` (`OV-18`, `R04`).
+//! Standalone Rust library facade for `template-press-rs` (`OV-18`, `R04`).
 //!
 //! This crate is a pure `[lib]` package with zero CLI (`clap`, `inquire`, `arboard`, `anyhow`)
 //! and zero web (`axum`, `tokio`, `opentelemetry`) dependencies. Add it to any Rust project with
-//! `cargo add rs-launch-blueprint` (or `--no-default-features` for the minimal domain-only core).
+//! `cargo add template-press-rs` (or `--no-default-features` for the minimal domain-only core).
 //!
 //! All implementation modules are private and the curated public surface is re-exported from this
 //! crate root (`R04`).
@@ -19,11 +19,11 @@
 //! # Examples
 //!
 //! ```
-//! use rs_launch_blueprint::{Project, ProjectQuery, in_memory_service, workspace_info};
+//! use template_press_rs::{Project, ProjectQuery, in_memory_service, workspace_info};
 //!
 //! let info = workspace_info();
-//! assert_eq!(info.version, rs_launch_blueprint::VERSION);
-//! assert_eq!(info.package, "rs-launch-blueprint");
+//! assert_eq!(info.version, template_press_rs::VERSION);
+//! assert_eq!(info.package, "template-press-rs");
 //!
 //! let service = in_memory_service([Project {
 //!     id: "1".to_owned(),
@@ -36,12 +36,12 @@
 //! Private modules cannot be deep-imported by external consumers (`R04`):
 //!
 //! ```compile_fail,E0603
-//! use rs_launch_blueprint::internal::InternalMarker;
+//! use template_press_rs::internal::InternalMarker;
 //! let _ = std::mem::size_of::<InternalMarker>();
 //! ```
 //!
 //! ```compile_fail,E0603
-//! let _ = rs_launch_blueprint::composition::workspace_info();
+//! let _ = template_press_rs::composition::workspace_info();
 //! ```
 
 mod composition;
@@ -68,8 +68,8 @@ pub use http_adapter::{DEFAULT_HTTP_TIMEOUT, HeaderInjector, HttpProjectsPort};
 #[cfg(feature = "keychain")]
 pub use keychain::KeychainCredentialStore;
 #[cfg(feature = "mock")]
-pub use rs_launch_blueprint_core::MockProjectsPort;
-pub use rs_launch_blueprint_core::{
+pub use template_press_rs_core::MockProjectsPort;
+pub use template_press_rs_core::{
     AuthError, CORE_NAME, Check, CheckStatus, ConfigError, CreateProjectInput, CredentialStore,
     CredentialWarning, CredentialWarningKind, DEFAULT_PROJECT_LIMIT, Diagnostics,
     DiagnosticsContext, DomainError, ErasedProjectsService, ErrorBody, ErrorCode, ErrorEnvelope,
@@ -80,7 +80,7 @@ pub use rs_launch_blueprint_core::{
     run_diagnostics,
 };
 #[cfg(feature = "config")]
-pub use rs_launch_blueprint_core::{
+pub use template_press_rs_core::{
     CONFIG_FILE_NAME, CRASH_LOG_FILE_NAME, CREDENTIALS_FILE_NAME, ColorPreference,
     ConfigDiscoveryInputs, ConfigFile, ConfigOverrides, ConfigSource, ConfigTier, ConfigWarning,
     ConfigWarningKind, ExplicitOrigin, FileCredentialStore, FileLogFormat, LOG_FILE_NAME,

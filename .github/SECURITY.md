@@ -1,44 +1,31 @@
 # Security Policy
 
-This security policy applies to `smorinlabs/rs-launch-blueprint`. Projects
-stamped from this template receive a clean starter security policy via
-`press/stubs/security.md` and should maintain their own reporting process.
+> Customize the supported versions and contact channel below for this project.
 
 ## Supported Versions
 
-Security updates are applied to the latest state of `main` and the most recent
-tagged release.
+Security fixes are applied to the latest minor release on `main`.
 
 ## Reporting a Vulnerability
 
-Please report security vulnerabilities privately rather than opening a public
-GitHub issue:
+Please report suspected security vulnerabilities privately rather than opening a
+public issue:
 
-1. Use GitHub's **Report a vulnerability** button under **Security -> Advisories**
-   (Private Vulnerability Reporting), or
-2. Email the maintainer at `steve.morin@gmail.com`.
+1. Use GitHub's **Report a vulnerability** button under the repository's
+   **Security -> Advisories** tab (Private Vulnerability Reporting), or
+2. Contact the maintainers listed in `Cargo.toml`.
 
-Please include reproduction steps, affected versions or commits, and estimated
-impact. We aim to acknowledge reports within 72 hours and coordinate a fix
-before public disclosure.
-
-## Security Controls
-
-- **Static analysis:** CodeQL (`.github/workflows/codeql.yml`) and `ast-grep`
-  security rules (`just security`)
-- **Supply-chain & dependency audits:** `cargo-audit`, `cargo-deny`,
-  OSV-Scanner, and GitHub Dependency Review
-- **Secret scanning:** `gitleaks` (pre-commit and CI) and TruffleHog
-- **Workflow hardening:** `zizmor`, `actionlint`, least-privilege `permissions`,
-  and SHA-pinned third-party actions
+Include reproduction steps, affected versions, and potential impact. Maintainers
+aim to acknowledge reports within 72 hours and coordinate a fix before public
+disclosure.
 
 ## Code Scanning Setup
 
-This repository runs CodeQL explicitly via `.github/workflows/codeql.yml`.
-Disable GitHub's built-in default CodeQL setup to prevent duplicate or
-conflicting runs:
+This repository runs CodeQL via `.github/workflows/codeql.yml` rather than
+GitHub's default setup. If GitHub's default CodeQL setup is enabled on the
+repository, disable it so workflow runs do not conflict:
 
 ```bash
-gh api --method PATCH "repos/smorinlabs/rs-launch-blueprint/code-scanning/default-setup" \
+gh api --method PATCH "repos/{owner}/{repo}/code-scanning/default-setup" \
   -f state=not-configured
 ```

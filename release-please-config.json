@@ -4,7 +4,7 @@
   "packages": {
     ".": {
       "release-type": "rust",
-      "package-name": "rs-launch-blueprint",
+      "package-name": "template-press-rs",
       "include-component-in-tag": false,
       "include-v-in-tag": true,
       "draft": true,

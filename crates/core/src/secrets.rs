@@ -1,11 +1,11 @@
 //! Secret policy, redacted [`Token`] carrier, credential stores, and three-tier resolution
 //! (`R56`).
 //!
-//! Layered configuration files (`rslbp_config.toml`) NEVER supply credentials. Credentials
+//! Layered configuration files (`tpress_config.toml`) NEVER supply credentials. Credentials
 //! resolve strictly in the order:
 //!
 //! 1. Explicit token file path (or `Path::new("-")` for pre-read stdin contents)
-//! 2. `RSLBP_TOKEN` environment variable (empty string treated as unset per F242)
+//! 2. `TPRESS_TOKEN` environment variable (empty string treated as unset per F242)
 //! 3. Stored credential (`0600 credentials.toml` under `state_dir()`, or optional OS keychain)
 
 use std::fmt;
@@ -26,7 +26,7 @@ use zeroize::Zeroize;
 use crate::error::AuthError;
 
 /// Environment variable supplying an API token (`R56` F241).
-pub const TOKEN_ENV_VAR: &str = "RSLBP_TOKEN";
+pub const TOKEN_ENV_VAR: &str = "TPRESS_TOKEN";
 
 #[cfg(feature = "config")]
 static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -85,7 +85,7 @@ pub enum TokenSource {
     TokenFile,
     /// Supplied via pre-read standard input (`Path::new("-")`).
     Stdin,
-    /// Supplied via `RSLBP_TOKEN`.
+    /// Supplied via `TPRESS_TOKEN`.
     Env,
     /// Supplied by the dedicated credential store (`credentials.toml` or OS keychain).
     Stored,
@@ -369,13 +369,13 @@ pub struct TokenResolutionInputs<'a> {
     pub token_file: Option<&'a Path>,
     /// Pre-read stdin contents used when `token_file == Some(Path::new("-"))`.
     pub stdin_token: Option<&'a str>,
-    /// Value of `RSLBP_TOKEN` environment variable (empty string treated as unset per F242).
+    /// Value of `TPRESS_TOKEN` environment variable (empty string treated as unset per F242).
     pub env_token: Option<&'a str>,
     /// Dedicated stored-credential backend (`FileCredentialStore` or OS keychain).
     pub store: Option<&'a dyn CredentialStore>,
 }
 
-/// Resolve an API token across the three R56 tiers (explicit token file > `RSLBP_TOKEN` > stored).
+/// Resolve an API token across the three R56 tiers (explicit token file > `TPRESS_TOKEN` > stored).
 ///
 /// Never reads the layered config file and never writes to stdout or stderr (`R56` AC10).
 /// An explicit token file pointing to a missing or empty file fails with
@@ -437,7 +437,7 @@ pub fn resolve_token(inputs: &TokenResolutionInputs<'_>) -> Result<TokenResoluti
         });
     }
 
-    // Tier 2: RSLBP_TOKEN (empty string treated as unset per F242).
+    // Tier 2: TPRESS_TOKEN (empty string treated as unset per F242).
     if let Some(env_val) = inputs.env_token {
         let trimmed = env_val.trim_end_matches(['\r', '\n']);
         if !trimmed.is_empty() {
@@ -487,7 +487,7 @@ pub(crate) fn write_atomic_0600(target: &Path, bytes: &[u8]) -> io::Result<()> {
     let file_name = target
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("rslbp");
+        .unwrap_or("tpress");
     let pid = std::process::id();
 
     let (tmp_path, mut file) = loop {

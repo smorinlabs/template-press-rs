@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
-use rs_launch_blueprint::{Diagnostics, ErrorCode, LogLevel, Token, in_memory_service};
-use rs_launch_blueprint_web::{
+use template_press_rs::{Diagnostics, ErrorCode, LogLevel, Token, in_memory_service};
+use template_press_rs_web::{
     DiagnosticsRunner, Exit, REDACTED, SENSITIVE_KEY_PARTS, ServiceLogFormat, ServiceTelemetryInit,
     ServiceTelemetryProfile, WebSettings, build_router, build_service_subscriber,
     build_web_app_state, init_service_telemetry, is_sensitive_key, web_http_projects_port,

@@ -7,8 +7,8 @@ distribution, and GHCR container publication across four coordinated workflows:
 | ----------------------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.github/workflows/release-please.yml`    | Push to `main` (or manual dispatch)   | Maintains the Release PR; on merge, pushes tag `vX.Y.Z` and creates a **draft** GitHub Release (`R23`, `R24`, `R25`, `R68`).                                                                                                                                                                   |
 | `.github/workflows/publish.yml`           | Tag `v*` (or manual dispatch on `v*`) | Verifies tag ancestry & version lockstep, runs all 3 publishable packed `.crate` guards (`R26`), runs `cargo-semver-checks` on both library crates (`R04`, `OV-18`), dry-runs workspace publish, and publishes the 3 publishable crates to crates.io in the protected `crates-io` environment. |
-| `.github/workflows/release.yml`           | PRs (`dist plan`) and tag `v*`        | Runs `cargo-dist` (`dist` `0.33.0`) in follower mode (`create-release = false`): builds `rslbp` archives + shell installer + SHA-256 checksums for all 3 targets, uploads assets to the draft GitHub Release, and undrafts it (`R68`).                                                         |
-| `.github/workflows/publish-container.yml` | Published stable GitHub Release       | Builds, smoke-tests, and publishes `linux/amd64` `rslbp-serve` to `ghcr.io/smorinlabs/rs-launch-blueprint`, verifies anonymous pull + immutable `@sha256:` digest, and reconciles `:latest` (owner review-gate `1a-A` OVERRIDE of `R51`).                                                      |
+| `.github/workflows/release.yml`           | PRs (`dist plan`) and tag `v*`        | Runs `cargo-dist` (`dist` `0.33.0`) in follower mode (`create-release = false`): builds `tpress` archives + shell installer + SHA-256 checksums for all 3 targets, uploads assets to the draft GitHub Release, and undrafts it (`R68`).                                                        |
+| `.github/workflows/publish-container.yml` | Published stable GitHub Release       | Builds, smoke-tests, and publishes `linux/amd64` `tpress-serve` to `ghcr.io/smorinlabs/template-press-rs`, verifies anonymous pull + immutable `@sha256:` digest, and reconciles `:latest` (owner review-gate `1a-A` OVERRIDE of `R51`).                                                       |
 
 ---
 
@@ -39,7 +39,7 @@ distribution, and GHCR container publication across four coordinated workflows:
    parallel.
 5. Once `release.yml` uploads all binary archives and checksums to the draft release, it undrafts
    the release (`--draft=false`) using the release App token/PAT. Undrafting emits
-   `release: published`, which triggers `publish-container.yml` to publish the `rslbp-serve` GHCR
+   `release: published`, which triggers `publish-container.yml` to publish the `tpress-serve` GHCR
    container image.
 
 ### First-Release Bootstrap Notes
@@ -63,8 +63,8 @@ Before anything can reach crates.io, the read-only `verify` job enforces:
    `Cargo.toml` manifests and `.release-please-manifest.json`.
 2. **Packed `.crate` content guards (`R26`, `OV-18`):** Executed via
    `bash scripts/check-packed-artifacts.sh` (also runnable locally via `just check-packaging`)
-   across the **3 publishable crates** (`rs-launch-blueprint-core`, `rs-launch-blueprint`, and
-   `rs-launch-blueprint-cli`) while asserting that `rs-launch-blueprint-web` remains `publish = false`:
+   across the **3 publishable crates** (`template-press-rs-core`, `template-press-rs`, and
+   `template-press-rs-cli`) while asserting that `template-press-rs-web` remains `publish = false`:
    - **Element 1 (`F039` file-set allow-list):** `cargo package -p <pkg> --list --no-verify --offline --locked`
      diffed in byte order (`LC_ALL=C`) against `ci/expected-packed-files/<pkg>.txt`.
    - **Element 2 (`F078` packaged-metadata):** Packs freshly (removing any prior `.crate` and
@@ -77,15 +77,15 @@ Before anything can reach crates.io, the read-only `verify` job enforces:
    - **Element 4:** Enforces explicit `[package] include` (including `README.md`, `LICENSE`, and
      `LICENSE-MIT`) with no `[package] exclude` in every publishable crate manifest.
 3. **Public-API SemVer check (`R04`, `OV-18`):** Runs `obi1kenobi/cargo-semver-checks-action`
-   (`feature-group: all-features`) on **both** `rs-launch-blueprint-core` and
-   `rs-launch-blueprint` against the most recent prior Rust crate release tag (both on PRs in
+   (`feature-group: all-features`) on **both** `template-press-rs-core` and
+   `template-press-rs` against the most recent prior Rust crate release tag (both on PRs in
    `ci.yml` and on release tags in `publish.yml`), skipping with a notice before the initial
    crate publication.
 4. **Workspace publish (`F075`):** The `publish-crates-io` job runs in the protected `crates-io`
    GitHub Environment and publishes the three publishable crates in topological order
-   (`rs-launch-blueprint-core` -> `rs-launch-blueprint` -> `rs-launch-blueprint-cli`) via
+   (`template-press-rs-core` -> `template-press-rs` -> `template-press-rs-cli`) via
    `cargo publish --workspace --locked` (Cargo automatically skips `publish = false`
-   `rs-launch-blueprint-web`).
+   `template-press-rs-web`).
 
 ---
 
@@ -95,11 +95,11 @@ Before anything can reach crates.io, the read-only `verify` job enforces:
 
 - **Targets:** `x86_64-unknown-linux-gnu` (`ubuntu-latest`), `x86_64-apple-darwin`
   (`macos-latest`), and `aarch64-apple-darwin` (`macos-latest`).
-- **Artifacts per release:** `rs-launch-blueprint-<triple>.tar.xz` + `.sha256` per target,
-  `rs-launch-blueprint-installer.sh`, `source.tar.gz` + `.sha256`, `sha256.sum`, and
+- **Artifacts per release:** `template-press-rs-<triple>.tar.xz` + `.sha256` per target,
+  `template-press-rs-installer.sh`, `source.tar.gz` + `.sha256`, `sha256.sum`, and
   `dist-manifest.json`.
-- **CLI-only archive boundary:** `[dist.binaries]` restricts release archives to `rslbp`. The
-  optional `web`-gated `rslbp-serve` binary is distributed as a container image rather than in CLI
+- **CLI-only archive boundary:** `[dist.binaries]` restricts release archives to `tpress`. The
+  optional `web`-gated `tpress-serve` binary is distributed as a container image rather than in CLI
   tarballs.
 - **Release build profile (`R68` Subject B):** Root `Cargo.toml` sets `[profile.release]` to
   `lto = "fat"` and `codegen-units = 1` (deliberately leaving `opt-level`, `strip`, `panic`, and
@@ -107,25 +107,25 @@ Before anything can reach crates.io, the read-only `verify` job enforces:
   and `[profile.dist]` inherits `release` with no `lto = "thin"` override. Downstream library
   consumers do not inherit `[profile.*]` tables from dependencies.
 - **`cargo-binstall` compatibility:** No `[package.metadata.binstall]` block is required because
-  `cargo-dist` archive names (`{name}-{target}.tar.xz`) and binary name (`rslbp`) match
+  `cargo-dist` archive names (`{name}-{target}.tar.xz`) and binary name (`tpress`) match
   `cargo-binstall`'s built-in GitHub release defaults.
 
 ### End-User Install Commands (`F220`, `OV-18`)
 
 Standalone Rust library:
 
-1. `cargo add rs-launch-blueprint` (default `http` + `config` features)
-2. `cargo add rs-launch-blueprint --no-default-features` (minimal domain/ports surface)
+1. `cargo add template-press-rs` (default `http` + `config` features)
+2. `cargo add template-press-rs --no-default-features` (minimal domain/ports surface)
 
-CLI binary (`rslbp` in `rs-launch-blueprint-cli`):
+CLI binary (`tpress` in `template-press-rs-cli`):
 
-1. `cargo binstall rs-launch-blueprint-cli` (pre-built binary via GitHub Release metadata)
-2. Shell installer (`rs-launch-blueprint-cli-installer.sh` attached to each GitHub Release):
+1. `cargo binstall template-press-rs-cli` (pre-built binary via GitHub Release metadata)
+2. Shell installer (`template-press-rs-cli-installer.sh` attached to each GitHub Release):
    ```bash
    curl --proto '=https' --tlsv1.2 -LsSf \
-     https://github.com/smorinlabs/rs-launch-blueprint/releases/latest/download/rs-launch-blueprint-cli-installer.sh | sh
+     https://github.com/smorinlabs/template-press-rs/releases/latest/download/template-press-rs-cli-installer.sh | sh
    ```
-3. `cargo install --locked rs-launch-blueprint-cli` (source compile from crates.io)
+3. `cargo install --locked template-press-rs-cli` (source compile from crates.io)
 
 ### Updating `dist-workspace.toml`
 
@@ -140,10 +140,10 @@ CLI binary (`rslbp` in `rs-launch-blueprint-cli`):
 > **Governance record:** On 2026-11-27, owner review-gate ruling **`1a-A`**
 > (`docs/superpowers/specs/2026-11-27-rs-implementation-roadmap-design.md`) formally approved an
 > **OVERRIDE of `R51` member 5** (which originally limited container support to a checked-in,
-> CI-verified `Dockerfile` with no registry push) to publish the `rslbp-serve` image to GHCR on
+> CI-verified `Dockerfile` with no registry push) to publish the `tpress-serve` image to GHCR on
 > stable releases for full parity with `py-launch-blueprint` `v4.2.0` (`PR #529`, `#606`).
 
-- **Registry image:** `ghcr.io/smorinlabs/rs-launch-blueprint` (stamped children publish under their
+- **Registry image:** `ghcr.io/smorinlabs/template-press-rs` (stamped children publish under their
   own lowercase `ghcr.io/<owner>/<repo>`).
 - **Supported platform:** `linux/amd64` (multi-stage distroless image from `Dockerfile`, running as
   `nonroot:nonroot` on port `8000`).
@@ -196,7 +196,7 @@ unprovisioned repositories stay green instead of failing on missing secrets.
 
 ### Library-Only Opt-Out (Dropping `crates/cli` and/or `crates/web`)
 
-Because the root crate (`rs-launch-blueprint`) and `crates/core` have zero dependencies on
+Because the root crate (`template-press-rs`) and `crates/core` have zero dependencies on
 `crates/cli` or `crates/web` (`OV-18`), a downstream project that only ships a Rust library can
 drop either or both front-end crates cleanly:
 

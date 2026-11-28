@@ -1,4 +1,4 @@
-# AGENTS.md — rs-launch-blueprint charter
+# AGENTS.md — template-press-rs charter
 
 `AGENTS.md` is the single canonical AI-assistant instruction hub for this
 repository (read directly by Cursor, Devin, Codex, and Antigravity, and

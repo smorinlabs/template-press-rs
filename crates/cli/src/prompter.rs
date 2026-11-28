@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use inquire::error::InquireError;
 use inquire::ui::RenderConfig;
 use inquire::{Confirm, MultiSelect, Select, Text};
-use rs_launch_blueprint::{DomainError, PortError};
+use template_press_rs::{DomainError, PortError};
 
 /// Single call-site interactivity gate evaluated BEFORE any prompt type is constructed (`R61`).
 #[must_use]

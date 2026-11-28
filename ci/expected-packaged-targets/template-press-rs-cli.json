@@ -1,0 +1,14 @@
+[
+  {
+    "name": "build-script-build",
+    "kind": ["custom-build"]
+  },
+  {
+    "name": "template_press_rs_cli",
+    "kind": ["lib"]
+  },
+  {
+    "name": "tpress",
+    "kind": ["bin"]
+  }
+]

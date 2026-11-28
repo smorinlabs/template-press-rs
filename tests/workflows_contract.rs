@@ -763,23 +763,23 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
     .unwrap();
     fs::write(
         repo.join("Cargo.toml"),
-        "[package]\nname = \"rs-launch-blueprint\"\nversion = \"0.1.0\"\n[dependencies]\nrs-launch-blueprint-core = { version = \"0.1.0\", path = \"crates/core\", default-features = false }\n",
+        "[package]\nname = \"template-press-rs\"\nversion = \"0.1.0\"\n[dependencies]\ntemplate-press-rs-core = { version = \"0.1.0\", path = \"crates/core\", default-features = false }\n",
     )
     .unwrap();
     fs::write(
         repo.join("crates/core/Cargo.toml"),
-        "[package]\nname = \"rs-launch-blueprint-core\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"template-press-rs-core\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     fs::create_dir_all(repo.join("crates/cli/src")).unwrap();
     fs::write(
         repo.join("crates/cli/Cargo.toml"),
-        "[package]\nname = \"rs-launch-blueprint-cli\"\nversion = \"0.1.0\"\n[dependencies]\nrs-launch-blueprint = { version = \"0.1.0\", path = \"../..\" }\n",
+        "[package]\nname = \"template-press-rs-cli\"\nversion = \"0.1.0\"\n[dependencies]\ntemplate-press-rs = { version = \"0.1.0\", path = \"../..\" }\n",
     )
     .unwrap();
     fs::write(
         repo.join("Cargo.lock"),
-        "[[package]]\nname = \"rs-launch-blueprint\"\nversion = \"0.1.0\"\n",
+        "[[package]]\nname = \"template-press-rs\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     fs::write(repo.join("src/lib.rs"), "pub fn a() {}\n").unwrap();
@@ -800,8 +800,8 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
             ev,
             "",
             "",
-            "smorinlabs/rs-launch-blueprint",
-            "smorinlabs/rs-launch-blueprint",
+            "smorinlabs/template-press-rs",
+            "smorinlabs/template-press-rs",
         );
         assert_eq!(out.get("code").map(String::as_str), Some("true"), "ev={ev}");
         assert_eq!(out.get("web").map(String::as_str), Some("true"), "ev={ev}");
@@ -832,12 +832,12 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
                 &base_sha,
                 branch,
                 head_repo,
-                "smorinlabs/rs-launch-blueprint",
+                "smorinlabs/template-press-rs",
             )
         };
 
     // Case 2: Docs-only PR skips compile tier (`code=false`, `web=false`, `workflows=false`).
-    let docs_only = test_pr_change("feat/docs", "smorinlabs/rs-launch-blueprint", &|r| {
+    let docs_only = test_pr_change("feat/docs", "smorinlabs/template-press-rs", &|r| {
         fs::create_dir_all(r.join(".vscode")).unwrap();
         fs::create_dir_all(r.join(".github/ISSUE_TEMPLATE")).unwrap();
         fs::write(r.join("docs/guide.md"), "# updated\n").unwrap();
@@ -853,7 +853,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
 
     // Case 3: Packaging inputs (README.md, CHANGELOG.md, LICENSE, LICENSE-MIT) force code=true.
     for pkg_file in ["README.md", "CHANGELOG.md", "LICENSE", "LICENSE-MIT"] {
-        let out = test_pr_change("feat/pkg", "smorinlabs/rs-launch-blueprint", &|r| {
+        let out = test_pr_change("feat/pkg", "smorinlabs/template-press-rs", &|r| {
             fs::write(r.join(pkg_file), "updated\n").unwrap();
         });
         assert_eq!(
@@ -868,7 +868,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
 
     // Case 4: Nested Markdown inside packaged dirs (`src/`, `crates/`) sets code=true.
     for nested_md in ["src/notes.md", "crates/core/README.md"] {
-        let out = test_pr_change("feat/nested-md", "smorinlabs/rs-launch-blueprint", &|r| {
+        let out = test_pr_change("feat/nested-md", "smorinlabs/template-press-rs", &|r| {
             fs::write(r.join(nested_md), "# nested\n").unwrap();
         });
         assert_eq!(
@@ -884,7 +884,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
         "openapi/openapi.json",
         "unknown.txt",
     ] {
-        let out = test_pr_change("feat/code", "smorinlabs/rs-launch-blueprint", &|r| {
+        let out = test_pr_change("feat/code", "smorinlabs/template-press-rs", &|r| {
             fs::write(r.join(path), "changed\n").unwrap();
         });
         assert_eq!(out["code"], "true", "`{path}` must set code=true");
@@ -892,7 +892,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
     }
 
     // Case 6: Rename out of packaged path into docs/ still sets code=true (`--no-renames`).
-    let rename_out = test_pr_change("feat/rename", "smorinlabs/rs-launch-blueprint", &|r| {
+    let rename_out = test_pr_change("feat/rename", "smorinlabs/template-press-rs", &|r| {
         git_cmd(r, &["mv", "src/lib.rs", "docs/moved.rs"]);
     });
     assert_eq!(
@@ -908,7 +908,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
         ".github/actions/café/action.yml",
         ".github/actionlint.yaml",
     ] {
-        let out = test_pr_change("feat/wf", "smorinlabs/rs-launch-blueprint", &|r| {
+        let out = test_pr_change("feat/wf", "smorinlabs/template-press-rs", &|r| {
             let full = r.join(wf_path);
             fs::create_dir_all(full.parent().unwrap()).unwrap();
             fs::write(&full, "updated: true\n").unwrap();
@@ -920,7 +920,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
     }
 
     // Case 8: Pipe-buffer stress (>150 KiB changed-path list) must not SIGPIPE fail-open (R11 rev 5).
-    let stress_docs = test_pr_change("feat/big-docs", "smorinlabs/rs-launch-blueprint", &|r| {
+    let stress_docs = test_pr_change("feat/big-docs", "smorinlabs/template-press-rs", &|r| {
         let dir = r.join("docs/generated-many-pages-padding-directory-name");
         fs::create_dir_all(&dir).unwrap();
         for i in 0..2200 {
@@ -938,7 +938,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
         "large docs-only list must still prove skippable without SIGPIPE"
     );
 
-    let stress_code = test_pr_change("feat/big-code", "smorinlabs/rs-launch-blueprint", &|r| {
+    let stress_code = test_pr_change("feat/big-code", "smorinlabs/template-press-rs", &|r| {
         let dir = r.join("docs/generated-many-pages-padding-directory-name");
         fs::create_dir_all(&dir).unwrap();
         for i in 0..2200 {
@@ -960,7 +960,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
     // Case 9: Release-please fast-path (py P12) — valid version bump vs tampered PRs.
     let rp_ok = test_pr_change(
         "release-please--branches--main",
-        "smorinlabs/rs-launch-blueprint",
+        "smorinlabs/template-press-rs",
         &|r| {
             fs::write(
                 r.join(".release-please-manifest.json"),
@@ -970,17 +970,17 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
             fs::write(r.join("CHANGELOG.md"), "# changelog\n## 0.2.0\n").unwrap();
             fs::write(
                 r.join("Cargo.toml"),
-                "[package]\nname = \"rs-launch-blueprint\"\nversion = \"0.2.0\"\n[dependencies]\nrs-launch-blueprint-core = { version = \"0.2.0\", path = \"crates/core\", default-features = false }\n",
+                "[package]\nname = \"template-press-rs\"\nversion = \"0.2.0\"\n[dependencies]\ntemplate-press-rs-core = { version = \"0.2.0\", path = \"crates/core\", default-features = false }\n",
             )
             .unwrap();
             fs::write(
                 r.join("crates/cli/Cargo.toml"),
-                "[package]\nname = \"rs-launch-blueprint-cli\"\nversion = \"0.2.0\"\n[dependencies]\nrs-launch-blueprint = { version = \"0.2.0\", path = \"../..\" }\n",
+                "[package]\nname = \"template-press-rs-cli\"\nversion = \"0.2.0\"\n[dependencies]\ntemplate-press-rs = { version = \"0.2.0\", path = \"../..\" }\n",
             )
             .unwrap();
             fs::write(
                 r.join("Cargo.lock"),
-                "[[package]]\nname = \"rs-launch-blueprint\"\nversion = \"0.2.0\"\n",
+                "[[package]]\nname = \"template-press-rs\"\nversion = \"0.2.0\"\n",
             )
             .unwrap();
         },
@@ -992,7 +992,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
     // Release-please from a fork MUST NOT take the fast-path.
     let rp_fork = test_pr_change(
         "release-please--branches--main",
-        "evil/rs-launch-blueprint",
+        "evil/template-press-rs",
         &|r| {
             fs::write(
                 r.join(".release-please-manifest.json"),
@@ -1008,7 +1008,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
     // Release-please touching an extra Cargo.toml dependency line MUST NOT take the fast-path.
     let rp_extra_dep = test_pr_change(
         "release-please--branches--main",
-        "smorinlabs/rs-launch-blueprint",
+        "smorinlabs/template-press-rs",
         &|r| {
             fs::write(
                 r.join(".release-please-manifest.json"),
@@ -1018,7 +1018,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
             fs::write(r.join("CHANGELOG.md"), "# changelog\n## 0.2.0\n").unwrap();
             fs::write(
                 r.join("Cargo.toml"),
-                "[workspace.package]\nversion = \"0.2.0\"\n[dependencies]\nrs-launch-blueprint-core = { version = \"0.2.0\", path = \"crates/core\" }\nevil = \"1.0\"\n",
+                "[workspace.package]\nversion = \"0.2.0\"\n[dependencies]\ntemplate-press-rs-core = { version = \"0.2.0\", path = \"crates/core\" }\nevil = \"1.0\"\n",
             )
             .unwrap();
         },
@@ -1029,7 +1029,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
     // Release-please deleting a tracked workspace member Cargo.toml MUST NOT take the fast-path.
     let rp_deleted_cargo = test_pr_change(
         "release-please--branches--main",
-        "smorinlabs/rs-launch-blueprint",
+        "smorinlabs/template-press-rs",
         &|r| {
             fs::write(
                 r.join(".release-please-manifest.json"),

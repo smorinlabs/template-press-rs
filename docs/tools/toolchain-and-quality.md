@@ -1,6 +1,6 @@
 # Toolchain and Quality Gates
 
-Every development tool in `rs-launch-blueprint` is pinned in one authoritative
+Every development tool in `template-press-rs` is pinned in one authoritative
 table inside `Justfile` (`R42`) and invoked without provisioner prefixes:
 `cargo <sub>` for `cargo-<sub>` executables (including `rustfmt` and `clippy`)
 and bare `<tool>` on `PATH` for standalone binaries.

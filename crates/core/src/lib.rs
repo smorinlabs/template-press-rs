@@ -1,4 +1,4 @@
-//! Core library crate for `rs-launch-blueprint`.
+//! Core library crate for `template-press-rs`.
 //!
 //! All internal modules are private and re-exported through the curated root surface (`R04`).
 //! `crates/core` is strictly transport-, CLI-, web-, and runtime-agnostic: it contains zero
@@ -15,13 +15,13 @@
 //! # Examples
 //!
 //! ```
-//! use rs_launch_blueprint_core::{
+//! use template_press_rs_core::{
 //!     CORE_NAME, InMemoryProjectsPort, Project, ProjectQuery, ProjectsService, WorkspaceInfo,
 //! };
 //!
-//! let info = WorkspaceInfo::new("rs-launch-blueprint", "0.1.0");
-//! assert_eq!(CORE_NAME, "rs-launch-blueprint-core");
-//! assert_eq!(info.package, "rs-launch-blueprint");
+//! let info = WorkspaceInfo::new("template-press-rs", "0.1.0");
+//! assert_eq!(CORE_NAME, "template-press-rs-core");
+//! assert_eq!(info.package, "template-press-rs");
 //!
 //! let port = InMemoryProjectsPort::with_projects([Project {
 //!     id: "1".to_owned(),
@@ -35,18 +35,18 @@
 //! Internal modules cannot be imported directly by external consumers (`R04`):
 //!
 //! ```compile_fail,E0603
-//! use rs_launch_blueprint_core::metadata::WorkspaceInfo;
+//! use template_press_rs_core::metadata::WorkspaceInfo;
 //! let _ = WorkspaceInfo::new("a", "0.1.0");
 //! ```
 //!
 //! ```compile_fail,E0603
-//! use rs_launch_blueprint_core::ports::ProjectsPort;
+//! use template_press_rs_core::ports::ProjectsPort;
 //! ```
 //!
 //! Incomplete implementations of [`ProjectsPort`] fail at compile time (`R01`):
 //!
 //! ```compile_fail,E0046
-//! use rs_launch_blueprint_core::{PortError, Project, ProjectQuery, ProjectsPort};
+//! use template_press_rs_core::{PortError, Project, ProjectQuery, ProjectsPort};
 //!
 //! struct Incomplete;
 //! impl ProjectsPort for Incomplete {

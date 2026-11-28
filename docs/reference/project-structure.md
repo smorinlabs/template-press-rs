@@ -1,13 +1,13 @@
 # Project Structure
 
-This reference maps the top-level layout of `rs-launch-blueprint` and explains
+This reference maps the top-level layout of `template-press-rs` and explains
 the ownership boundary of every directory and configuration file under the
 library-first workspace topology ([ADR 0001 / `OV-18`](../adr/0001-library-first-workspace-topology.md)).
 
 ## Workspace Crates
 
 ```text
-Cargo.toml                  # Workspace root + standalone `[lib]`-only crate (`rs-launch-blueprint`)
+Cargo.toml                  # Workspace root + standalone `[lib]`-only crate (`template-press-rs`)
 Cargo.lock                  # Committed lockfile synchronized across all 4 packages
 clippy.toml                 # Root library disallowed APIs (zero CLI/web/process exit)
 src/
@@ -17,17 +17,17 @@ src/
   keychain.rs               # Optional OS keychain credential store (`--features keychain`, R56)
   internal.rs               # Private internal helpers verified unreachable by compile_fail doctests
 crates/
-  core/                     # `rs-launch-blueprint-core`: sync domain models, ports, config (opt), secrets, errors
+  core/                     # `template-press-rs-core`: sync domain models, ports, config (opt), secrets, errors
     README.md               # Crates.io package README
     LICENSE / LICENSE-MIT   # Packed dual-license copies (parity-checked with root)
     clippy.toml             # Disallowed APIs preventing env/process/CLI/web bleed in core (R02)
-  cli/                      # `rs-launch-blueprint-cli`: `[[bin]] rslbp`, clap, output, color, pager, prompter,
+  cli/                      # `template-press-rs-cli`: `[[bin]] tpress`, clap, output, color, pager, prompter,
                             #   clipboard (`arboard`), `Exit`, `FileCrashSink`, CLI telemetry + rotating file sink
     README.md               # Crates.io package README
     LICENSE / LICENSE-MIT   # Packed dual-license copies (parity-checked with root)
     clippy.toml             # CLI-crate Clippy configuration
     build.rs                # Dependency-free compile-time target & rustc metadata (R60)
-  web/                      # `rs-launch-blueprint-web` (`publish = false`): `[[bin]] rslbp-serve`, Axum router,
+  web/                      # `template-press-rs-web` (`publish = false`): `[[bin]] tpress-serve`, Axum router,
                             #   RFC 9457, OpenAPI, middleware, `IdempotencyStore`, service telemetry, `metrics`, `otel`
     clippy.toml             # Web-crate Clippy configuration
 ```

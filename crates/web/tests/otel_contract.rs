@@ -6,10 +6,10 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use rs_launch_blueprint::LogLevel;
+use template_press_rs::LogLevel;
 #[cfg(not(feature = "otel"))]
-use rs_launch_blueprint_web::build_service_subscriber;
-use rs_launch_blueprint_web::{ServiceLogFormat, ServiceTelemetryProfile};
+use template_press_rs_web::build_service_subscriber;
+use template_press_rs_web::{ServiceLogFormat, ServiceTelemetryProfile};
 use tracing::{info, info_span};
 
 fn repo_root() -> PathBuf {
@@ -87,9 +87,9 @@ fn dockerfile_and_dockerignore_satisfy_r51_and_1a_a_contract() {
         "--mount=type=cache,target=/usr/local/cargo/registry,sharing=locked",
         "--mount=type=cache,target=/src/target,sharing=locked",
         "cargo build --release --locked",
-        "--bin rslbp-serve",
-        "install -D -m 0755 target/release/rslbp-serve /out/rslbp-serve",
-        "ENV RSLBP_WEB_HOST=0.0.0.0",
+        "--bin tpress-serve",
+        "install -D -m 0755 target/release/tpress-serve /out/tpress-serve",
+        "ENV TPRESS_WEB_HOST=0.0.0.0",
         "EXPOSE 8000",
         "USER nonroot:nonroot",
         "HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3",
@@ -97,7 +97,7 @@ fn dockerfile_and_dockerignore_satisfy_r51_and_1a_a_contract() {
         "\"-T\"",
         "\"2\"",
         "\"http://127.0.0.1:8000/healthz\"",
-        "ENTRYPOINT [\"/usr/local/bin/rslbp-serve\"]",
+        "ENTRYPOINT [\"/usr/local/bin/tpress-serve\"]",
         "org.opencontainers.image.source=",
     ] {
         assert!(
@@ -108,9 +108,9 @@ fn dockerfile_and_dockerignore_satisfy_r51_and_1a_a_contract() {
     assert!(
         !dockerfile.lines().any(|line| {
             let trimmed = line.trim();
-            !trimmed.starts_with('#') && trimmed.contains("RSLBP_WEB_PORT")
+            !trimmed.starts_with('#') && trimmed.contains("TPRESS_WEB_PORT")
         }),
-        "Dockerfile must NOT set RSLBP_WEB_PORT; port 8000 stays R77's single source of truth (R51 C15h)"
+        "Dockerfile must NOT set TPRESS_WEB_PORT; port 8000 stays R77's single source of truth (R51 C15h)"
     );
     assert!(
         !dockerfile.contains("localhost:8000"),
@@ -151,7 +151,7 @@ mod otel_disabled {
             .args([
                 "tree",
                 "-p",
-                "rs-launch-blueprint-web",
+                "template-press-rs-web",
                 "--edges",
                 "normal",
                 "--prefix",
@@ -159,7 +159,7 @@ mod otel_disabled {
             ])
             .current_dir(repo_root())
             .output()
-            .expect("cargo tree -p rs-launch-blueprint-web must run");
+            .expect("cargo tree -p template-press-rs-web must run");
         assert!(
             out.status.success(),
             "cargo tree failed: {}",
@@ -194,8 +194,8 @@ mod otel_disabled {
             let _e = span.enter();
             info!(status = 200u16, "handled without otel");
         }
-        rs_launch_blueprint_web::warn_if_otlp_env_ignored(false, None);
-        rs_launch_blueprint_web::warn_if_otlp_env_ignored(true, Some("http://127.0.0.1:4318"));
+        template_press_rs_web::warn_if_otlp_env_ignored(false, None);
+        template_press_rs_web::warn_if_otlp_env_ignored(true, Some("http://127.0.0.1:4318"));
         drop(_guard);
 
         let text = buf.text();
@@ -232,8 +232,8 @@ mod otel_enabled {
     use opentelemetry_http::HeaderExtractor;
     use opentelemetry_sdk::error::OTelSdkResult;
     use opentelemetry_sdk::trace::{SpanData, SpanExporter};
-    use rs_launch_blueprint::{ProjectQuery, ProjectsPort, Token};
-    use rs_launch_blueprint_web::{
+    use template_press_rs::{ProjectQuery, ProjectsPort, Token};
+    use template_press_rs_web::{
         OtelConfig, OtelInit, RedactingSpanExporter, build_otel_layer_with_exporter,
         build_service_subscriber_with_otel, init_otel_from_config, inject_trace_context,
         web_http_projects_port,
@@ -298,7 +298,7 @@ mod otel_enabled {
 
         let exporter = InMemoryExporter::default();
         let (otel_layer, otel_guard) =
-            build_otel_layer_with_exporter("rslbp-web", exporter.clone(), Duration::from_secs(2));
+            build_otel_layer_with_exporter("tpress-web", exporter.clone(), Duration::from_secs(2));
 
         let log_buf = CaptureBuf::default();
         let writer = log_buf.clone();
@@ -458,7 +458,7 @@ mod otel_enabled {
         let disabled = init_otel_from_config(&OtelConfig {
             enabled: false,
             sdk_disabled: false,
-            service_name: "rslbp-web".to_owned(),
+            service_name: "tpress-web".to_owned(),
             shutdown_timeout: Duration::from_secs(2),
             endpoint_override: None,
         });
@@ -468,7 +468,7 @@ mod otel_enabled {
         let killed = init_otel_from_config(&OtelConfig {
             enabled: true,
             sdk_disabled: true,
-            service_name: "rslbp-web".to_owned(),
+            service_name: "tpress-web".to_owned(),
             shutdown_timeout: Duration::from_secs(2),
             endpoint_override: None,
         });
@@ -478,7 +478,7 @@ mod otel_enabled {
         let bad_ep = init_otel_from_config(&OtelConfig {
             enabled: true,
             sdk_disabled: false,
-            service_name: "rslbp-web".to_owned(),
+            service_name: "tpress-web".to_owned(),
             shutdown_timeout: Duration::from_secs(2),
             endpoint_override: Some("::not a valid url".to_owned()),
         });
@@ -513,7 +513,7 @@ mod otel_enabled {
         // Direct RedactingSpanExporter wrapper compiles cleanly on arbitrary SpanExporter.
         let _wrapped = RedactingSpanExporter::new(InMemoryExporter::default());
         let _cfg = OtelConfig::from_process_env(false, Duration::from_secs(2));
-        rs_launch_blueprint_web::warn_if_otlp_env_ignored(true, Some("http://127.0.0.1:4318"));
+        template_press_rs_web::warn_if_otlp_env_ignored(true, Some("http://127.0.0.1:4318"));
     }
 
     #[derive(Debug)]
@@ -547,7 +547,7 @@ mod otel_enabled {
         let _otel_lock = lock_otel_tests();
         let exporter = InMemoryExporter::default();
         let (otel_layer, otel_guard) =
-            build_otel_layer_with_exporter("rslbp-web", exporter.clone(), Duration::from_secs(2));
+            build_otel_layer_with_exporter("tpress-web", exporter.clone(), Duration::from_secs(2));
 
         let log_buf = CaptureBuf::default();
         let writer = log_buf.clone();
@@ -638,7 +638,7 @@ mod otel_enabled {
         let _otel_lock = lock_otel_tests();
         let mut redacting = RedactingSpanExporter::new(InMemoryExporter::default());
         let resource = opentelemetry_sdk::Resource::builder()
-            .with_service_name("rslbp-test")
+            .with_service_name("tpress-test")
             .build();
         redacting.set_resource(&resource);
         redacting.force_flush().expect("force_flush delegates");
@@ -654,7 +654,7 @@ mod otel_enabled {
         let cfg = OtelConfig {
             enabled: true,
             sdk_disabled: false,
-            service_name: "rslbp-web-test".to_owned(),
+            service_name: "tpress-web-test".to_owned(),
             shutdown_timeout: Duration::from_millis(50),
             endpoint_override: Some("http://127.0.0.1:1/v1/traces".to_owned()),
         };

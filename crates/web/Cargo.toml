@@ -1,9 +1,9 @@
 [package]
-name = "rs-launch-blueprint-web"
+name = "template-press-rs-web"
 version = "0.1.0"
 authors.workspace = true
 autobins = false
-default-run = "rslbp-serve"
+default-run = "tpress-serve"
 edition.workspace = true
 homepage.workspace = true
 include = ["/src"]
@@ -11,17 +11,17 @@ license.workspace = true
 publish = false
 repository.workspace = true
 rust-version.workspace = true
-description = "Optional Axum HTTP web service binary (`rslbp-serve`) and middleware for rs-launch-blueprint."
+description = "Optional Axum HTTP web service binary (`tpress-serve`) and middleware for template-press-rs."
 
 [package.metadata.dist]
 dist = false
 
 [lib]
-name = "rs_launch_blueprint_web"
+name = "template_press_rs_web"
 path = "src/lib.rs"
 
 [[bin]]
-name = "rslbp-serve"
+name = "tpress-serve"
 path = "src/bin/serve.rs"
 
 [features]
@@ -56,10 +56,10 @@ opentelemetry_sdk = { version = ">=0.33.0, <0.34.0", optional = true, default-fe
     "trace",
 ] }
 problem_details = { version = "0.10.0", features = ["axum", "json"] }
-rs-launch-blueprint = { version = "0.1.0", path = "../.." }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = { version = "0.11.0", default-features = false, features = ["alloc"] }
+template-press-rs = { version = "0.1.0", path = "../.." }
 thiserror = "2.0.20"
 tokio = { version = "1.53.1", features = [
     "macros",

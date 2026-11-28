@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rs_launch_blueprint_core::{
+use template_press_rs_core::{
     AuthError, ColorPreference, ConfigDiscoveryInputs, ConfigError, ConfigOverrides,
     ConfigWarningKind, CredentialStore, ErrorCode, FileCredentialStore, FileLogFormat, LogLevel,
     MERGE_STRATEGY_DOC, OutputFormat, PRECEDENCE_CHAIN_DOC, Paths, PermissionCheck, TOOL_NAME,
@@ -31,7 +31,7 @@ impl TempDir {
             .as_nanos();
         let seq = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "rslbp-p06-{label}-{}-{nanos}-{seq}",
+            "tpress-p06-{label}-{}-{nanos}-{seq}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp dir");
@@ -68,24 +68,27 @@ fn paths_namespaces_four_xdg_dirs_without_creating_them() {
         home.join(".cache"),
     );
 
-    assert_eq!(TOOL_NAME, "rslbp");
-    assert_eq!(paths.config_dir(), home.join(".config/rslbp"));
-    assert_eq!(paths.data_dir(), home.join(".local/share/rslbp"));
-    assert_eq!(paths.state_dir(), home.join(".local/state/rslbp"));
-    assert_eq!(paths.cache_dir(), home.join(".cache/rslbp"));
+    assert_eq!(TOOL_NAME, "tpress");
+    assert_eq!(paths.config_dir(), home.join(".config/tpress"));
+    assert_eq!(paths.data_dir(), home.join(".local/share/tpress"));
+    assert_eq!(paths.state_dir(), home.join(".local/state/tpress"));
+    assert_eq!(paths.cache_dir(), home.join(".cache/tpress"));
 
     assert_eq!(
         paths.config_file(),
-        home.join(".config/rslbp/rslbp_config.toml")
+        home.join(".config/tpress/tpress_config.toml")
     );
     assert_eq!(
         paths.credentials_file(),
-        home.join(".local/state/rslbp/credentials.toml")
+        home.join(".local/state/tpress/credentials.toml")
     );
-    assert_eq!(paths.log_file(), home.join(".local/state/rslbp/rslbp.log"));
+    assert_eq!(
+        paths.log_file(),
+        home.join(".local/state/tpress/tpress.log")
+    );
     assert_eq!(
         paths.crash_log_file(),
-        home.join(".local/state/rslbp/rslbp_crash.jsonl")
+        home.join(".local/state/tpress/tpress_crash.jsonl")
     );
 
     // Resolution is pure: creates zero directories on disk (R57 B5).
@@ -131,23 +134,23 @@ fn system_config_dirs_honours_order_ignores_relative_and_falls_back_to_etc_xdg()
     assert_eq!(
         dirs,
         vec![
-            first.join("rslbp/rslbp_config.toml"),
-            second.join("rslbp/rslbp_config.toml"),
+            first.join("tpress/tpress_config.toml"),
+            second.join("tpress/tpress_config.toml"),
         ]
     );
 
     // Unset, empty, or relative-only falls back to /etc/xdg.
     assert_eq!(
         discover_system_config_files(None),
-        vec![PathBuf::from("/etc/xdg/rslbp/rslbp_config.toml")]
+        vec![PathBuf::from("/etc/xdg/tpress/tpress_config.toml")]
     );
     assert_eq!(
         discover_system_config_files(Some(OsStr::new(""))),
-        vec![PathBuf::from("/etc/xdg/rslbp/rslbp_config.toml")]
+        vec![PathBuf::from("/etc/xdg/tpress/tpress_config.toml")]
     );
     assert_eq!(
         discover_system_config_files(Some(OsStr::new("rel/only"))),
-        vec![PathBuf::from("/etc/xdg/rslbp/rslbp_config.toml")]
+        vec![PathBuf::from("/etc/xdg/tpress/tpress_config.toml")]
     );
 }
 
@@ -166,7 +169,7 @@ fn project_discovery_walks_up_stops_at_git_dir_or_file_and_workspace_cargo_toml(
         &root.join("crates/foo/Cargo.toml"),
         "[package]\nname = \"foo\"\n",
     );
-    let root_cfg = root.join(".rslbp/rslbp_config.toml");
+    let root_cfg = root.join(".tpress/tpress_config.toml");
     write_file(&root_cfg, "[output]\nformat = \"json\"\n");
 
     assert_eq!(
@@ -179,7 +182,7 @@ fn project_discovery_walks_up_stops_at_git_dir_or_file_and_workspace_cargo_toml(
     let tmp2 = TempDir::new("proj-git-dir");
     let outer = tmp2.path().join("outer");
     write_file(
-        &outer.join(".rslbp/rslbp_config.toml"),
+        &outer.join(".tpress/tpress_config.toml"),
         "[output]\nformat = \"name\"\n",
     );
     let inner = outer.join("inner");
@@ -196,7 +199,7 @@ fn project_discovery_walks_up_stops_at_git_dir_or_file_and_workspace_cargo_toml(
     let tmp3 = TempDir::new("proj-git-file");
     let parent = tmp3.path().join("parent");
     write_file(
-        &parent.join(".rslbp/rslbp_config.toml"),
+        &parent.join(".tpress/tpress_config.toml"),
         "[output]\nformat = \"name\"\n",
     );
     let wt = parent.join("worktree");
@@ -207,7 +210,7 @@ fn project_discovery_walks_up_stops_at_git_dir_or_file_and_workspace_cargo_toml(
         None,
         ".git file must block config above worktree root"
     );
-    let wt_cfg = wt.join(".rslbp/rslbp_config.toml");
+    let wt_cfg = wt.join(".tpress/tpress_config.toml");
     write_file(&wt_cfg, "[output]\nformat = \"markdown\"\n");
     assert_eq!(
         discover_project_config_file(&wt.join("sub")),
@@ -227,11 +230,11 @@ fn six_rung_precedence_and_recursive_merge_work_end_to_end() {
 
     // Rung 5: two system tiers — sys1 outranks sys2 (R54 AC2).
     write_file(
-        &sys2.join("rslbp/rslbp_config.toml"),
+        &sys2.join("tpress/tpress_config.toml"),
         "[output]\nformat = \"name\"\ncolor = \"never\"\nlimit = 10\n[logging]\nlevel = \"error\"\n",
     );
     write_file(
-        &sys1.join("rslbp/rslbp_config.toml"),
+        &sys1.join("tpress/tpress_config.toml"),
         "[output]\nformat = \"markdown\"\nlimit = 20\n",
     );
 
@@ -249,7 +252,7 @@ fn six_rung_precedence_and_recursive_merge_work_end_to_end() {
 
     // Rung 3: project tier overrides only `output.limit`, preserving user's `output.format` (recursive merge!).
     write_file(
-        &project.join(".rslbp/rslbp_config.toml"),
+        &project.join(".tpress/tpress_config.toml"),
         "[output]\nlimit = 50\n",
     );
 
@@ -372,12 +375,12 @@ fn error_tolerance_preserves_lower_tier_values_and_handles_explicit_faults() {
 
     // R54 AC12a / R55 F238: invalid project leaf falls back to USER value, sibling keeps project value.
     write_file(
-        &sys.join("rslbp/rslbp_config.toml"),
+        &sys.join("tpress/tpress_config.toml"),
         "[logging]\nlevel = \"info\"\n",
     );
     write_file(&paths.config_file(), "[output]\nformat = \"json\"\n");
     write_file(
-        &project.join(".rslbp/rslbp_config.toml"),
+        &project.join(".tpress/tpress_config.toml"),
         "token = \"sk_live_MUST_NOT_LEAK\"\n[output]\nformat = \"invalid-fmt\"\ncolor = \"never\"\nunknown_leaf = 42\n",
     );
 
@@ -415,7 +418,7 @@ fn error_tolerance_preserves_lower_tier_values_and_handles_explicit_faults() {
     assert!(loaded.warnings.iter().any(|w| {
         matches!(w.kind, ConfigWarningKind::ProhibitedSecretKey)
             && w.key.as_deref() == Some("token")
-            && w.to_string().contains("rslbp_config.toml")
+            && w.to_string().contains("tpress_config.toml")
     }));
     assert!(loaded.warnings.iter().any(|w| {
         matches!(w.kind, ConfigWarningKind::InvalidValue { .. })
@@ -428,7 +431,7 @@ fn error_tolerance_preserves_lower_tier_values_and_handles_explicit_faults() {
 
     // R54 AC12b: corrupt discovered project file warns and preserves user + system tiers.
     write_file(
-        &project.join(".rslbp/rslbp_config.toml"),
+        &project.join(".tpress/tpress_config.toml"),
         "[output\nbroken =",
     );
     let loaded_corrupt = load_config(&ConfigDiscoveryInputs {
@@ -505,7 +508,7 @@ fn error_tolerance_preserves_lower_tier_values_and_handles_explicit_faults() {
 #[test]
 fn toml_edit_writer_preserves_comments_enforces_0600_and_refuses_corrupt_or_secret() {
     let tmp = TempDir::new("writer");
-    let cfg_path = tmp.path().join("nested/rslbp_config.toml");
+    let cfg_path = tmp.path().join("nested/tpress_config.toml");
 
     // R56 AC7: `config set token <value>` MUST fail with RSLB204.
     let err_secret = set_config_value(&cfg_path, "token", "sk_live_forbidden")
@@ -632,7 +635,7 @@ fn secret_policy_precedence_redaction_and_0600_permissions() {
     assert!(res_700.warnings.is_empty());
     fs::set_permissions(&cred_path, fs::Permissions::from_mode(0o600)).expect("chmod 0600");
 
-    // Middle rung: RSLBP_TOKEN outranks stored credential (R56 AC4).
+    // Middle rung: TPRESS_TOKEN outranks stored credential (R56 AC4).
     let res_env = resolve_token(&TokenResolutionInputs {
         token_file: None,
         stdin_token: None,
@@ -644,7 +647,7 @@ fn secret_policy_precedence_redaction_and_0600_permissions() {
     assert_eq!(env_resolved.source, TokenSource::Env);
     assert_eq!(env_resolved.token.expose_secret(), secret_env);
 
-    // Top rung: --token-file outranks RSLBP_TOKEN and stored credential (R56 AC4).
+    // Top rung: --token-file outranks TPRESS_TOKEN and stored credential (R56 AC4).
     let tok_file = tmp.path().join("my.tok");
     write_file(&tok_file, &format!("{secret_file}\n"));
     fs::set_permissions(&tok_file, fs::Permissions::from_mode(0o600)).expect("chmod 0600");
@@ -716,12 +719,12 @@ fn secret_policy_precedence_redaction_and_0600_permissions() {
 #[cfg(feature = "keychain")]
 #[test]
 fn keychain_credential_store_round_trips_using_keyring_core_mock() {
-    use rs_launch_blueprint::KeychainCredentialStore;
+    use template_press_rs::KeychainCredentialStore;
 
     let backend = keyring_core::mock::Store::new().expect("mock keyring store");
     let store = KeychainCredentialStore::with_store(
         std::sync::Arc::clone(&backend),
-        "rslbp-test",
+        "tpress-test",
         "default",
     );
 
@@ -743,7 +746,7 @@ fn keychain_credential_store_round_trips_using_keyring_core_mock() {
     // Verify backend failures surface cleanly as AuthError::StoreUnavailable across
     // load, save, and delete (via keyring_core::mock::Cred::set_error).
     let erased: std::sync::Arc<keyring_core::CredentialStore> = backend.clone();
-    let entry = keyring_core::Entry::new_in_store(&erased, "rslbp-test", "default")
+    let entry = keyring_core::Entry::new_in_store(&erased, "tpress-test", "default")
         .expect("entry in mock store");
     let mock_cred = entry
         .as_any()
@@ -778,7 +781,7 @@ fn keychain_credential_store_round_trips_using_keyring_core_mock() {
 
     // Exercise KeychainCredentialStore::native constructor across platforms without requiring
     // an unlocked secret service on headless Linux runners.
-    match KeychainCredentialStore::native("rslbp-test", "default") {
+    match KeychainCredentialStore::native("tpress-test", "default") {
         Ok(native) => assert!(format!("{native:?}").contains("KeychainCredentialStore")),
         Err(err) => assert!(matches!(err, AuthError::StoreUnavailable { .. })),
     }
@@ -786,7 +789,7 @@ fn keychain_credential_store_round_trips_using_keyring_core_mock() {
 
 #[test]
 fn schema_display_validation_writer_all_keys_and_in_memory_credential_store() {
-    use rs_launch_blueprint::{
+    use template_press_rs::{
         FileLogFormat, InMemoryCredentialStore, ValidConfig, get_config_value,
         read_config_file_key, validate_config_assignment,
     };
@@ -860,7 +863,7 @@ file-level = 3
 
     // Writer: every writable key get/set/validate/read_config_file_key + error paths.
     let tmp = TempDir::new("writer-all");
-    let cfg_path = tmp.path().join("rslbp_config.toml");
+    let cfg_path = tmp.path().join("tpress_config.toml");
     assert_eq!(
         read_config_file_key(&cfg_path, "output.format").unwrap(),
         None
@@ -871,7 +874,7 @@ file-level = 3
         ("output.color", "always"),
         ("output.limit", "25"),
         ("logging.level", "debug"),
-        ("logging.file", "/tmp/rslbp.log"),
+        ("logging.file", "/tmp/tpress.log"),
         ("logging.file-format", "json"),
         ("logging.file-level", "info"),
     ] {
@@ -1090,8 +1093,8 @@ file-level = 3
     // Discovered unreadable (non-UTF-8) config file warns cleanly instead of failing.
     let bad_disc = tmp.path().join("bad-disc");
     fs::create_dir_all(bad_disc.join(".git")).unwrap();
-    fs::create_dir_all(bad_disc.join(".rslbp")).unwrap();
-    let bad_disc_file = bad_disc.join(".rslbp/rslbp_config.toml");
+    fs::create_dir_all(bad_disc.join(".tpress")).unwrap();
+    let bad_disc_file = bad_disc.join(".tpress/tpress_config.toml");
     fs::write(&bad_disc_file, [0xff_u8, 0xfe]).unwrap();
     let loaded_disc = load_config(&ConfigDiscoveryInputs {
         explicit_flag: None,
@@ -1109,8 +1112,8 @@ file-level = 3
     );
     let bad_parse_disc = tmp.path().join("bad-parse-disc");
     fs::create_dir_all(bad_parse_disc.join(".git")).unwrap();
-    fs::create_dir_all(bad_parse_disc.join(".rslbp")).unwrap();
-    fs::write(bad_parse_disc.join(".rslbp/rslbp_config.toml"), "[broken").unwrap();
+    fs::create_dir_all(bad_parse_disc.join(".tpress")).unwrap();
+    fs::write(bad_parse_disc.join(".tpress/tpress_config.toml"), "[broken").unwrap();
     let loaded_bad_parse = load_config(&ConfigDiscoveryInputs {
         explicit_flag: None,
         explicit_env: None,
@@ -1129,17 +1132,17 @@ file-level = 3
     // unreadable files and non-string values, set_config_value replaces non-value items and reports
     // atomic rename failures onto an existing directory.
     assert!(matches!(
-        rs_launch_blueprint_core::get_config_value(&loaded_disc.config, "token"),
+        template_press_rs_core::get_config_value(&loaded_disc.config, "token"),
         Err(ConfigError::ProhibitedSecretChannel { .. })
     ));
     assert!(matches!(
-        rs_launch_blueprint_core::read_config_file_key(&bad_disc_file, "output.format"),
+        template_press_rs_core::read_config_file_key(&bad_disc_file, "output.format"),
         Err(ConfigError::Unreadable { .. })
     ));
     let bool_cfg = tmp.path().join("bool-val.toml");
     fs::write(&bool_cfg, "[output]\nflag = true\n").unwrap();
     assert_eq!(
-        rs_launch_blueprint_core::read_config_file_key(&bool_cfg, "output.flag").unwrap(),
+        template_press_rs_core::read_config_file_key(&bool_cfg, "output.flag").unwrap(),
         Some("true".to_owned())
     );
     let subtable_cfg = tmp.path().join("subtable-val.toml");

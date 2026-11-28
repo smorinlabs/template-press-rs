@@ -11,11 +11,11 @@ use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use rs_launch_blueprint::{InMemoryProjectsPort, ProjectsPort, ProjectsService};
-use rs_launch_blueprint_web::{
+use serde_json::Value;
+use template_press_rs::{InMemoryProjectsPort, ProjectsPort, ProjectsService};
+use template_press_rs_web::{
     API_DOCUMENT_VERSION, AppState, OPENAPI_PATH, build_router, openapi_json,
 };
-use serde_json::Value;
 use tower::ServiceExt;
 
 const SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../openapi/openapi.json");
@@ -33,7 +33,7 @@ fn empty_state() -> AppState {
 }
 
 /// Regenerate with:
-/// `EXPECTORATE=overwrite cargo test --locked -p rs-launch-blueprint-web --test openapi openapi_snapshot_is_current`
+/// `EXPECTORATE=overwrite cargo test --locked -p template-press-rs-web --test openapi openapi_snapshot_is_current`
 #[test]
 fn openapi_snapshot_is_current() {
     expectorate::assert_contents(SNAPSHOT, &openapi_json());
@@ -200,9 +200,9 @@ async fn served_openapi_endpoint_matches_committed_snapshot_and_rejects_stream()
 
     // When `root_path` is set (e.g. "/api"), served `/openapi.json` prefixes project paths to
     // match the mounted router while keeping operational probes at the root.
-    let settings = rs_launch_blueprint_web::WebSettings {
+    let settings = template_press_rs_web::WebSettings {
         root_path: "/api".to_owned(),
-        ..rs_launch_blueprint_web::WebSettings::default()
+        ..template_press_rs_web::WebSettings::default()
     };
     let prefixed_app = build_router(empty_state().with_settings(settings));
     let prefixed_res = prefixed_app

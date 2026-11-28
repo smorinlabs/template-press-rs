@@ -1,7 +1,7 @@
 //! Web integration-test tier (`R32` F129, `R69`–`R77`, `R80`).
 //!
 //! Lives in `crates/web/tests/web/main.rs` with no file-level `#![cfg(feature = "web")]`
-//! because `rs-launch-blueprint-web` is an optional workspace member (`R69` revision 11).
+//! because `template-press-rs-web` is an optional workspace member (`R69` revision 11).
 
 mod idempotency;
 mod middleware_settings_probes;

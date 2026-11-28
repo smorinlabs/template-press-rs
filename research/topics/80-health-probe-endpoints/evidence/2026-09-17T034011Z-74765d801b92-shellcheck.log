@@ -1,1 +1,0 @@
-shellcheck: clean (exit 0, no findings) for check-offline.sh, check-probe.sh, check-live.sh

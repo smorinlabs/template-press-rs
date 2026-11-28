@@ -1,1 +1,0 @@
-assert-figures exit=0

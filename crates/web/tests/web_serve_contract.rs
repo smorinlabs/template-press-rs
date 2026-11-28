@@ -1,4 +1,4 @@
-//! Crate-isolation (`R69`, `OV-18`) and `rslbp-serve` binary contract tests (`R69`, `R77`,
+//! Crate-isolation (`R69`, `OV-18`) and `tpress-serve` binary contract tests (`R69`, `R77`,
 //! `R80`, `R67`).
 
 use std::path::PathBuf;
@@ -23,7 +23,7 @@ fn library_and_cli_graphs_contain_no_axum_or_tokio() {
         &[
             "tree",
             "-p",
-            "rs-launch-blueprint",
+            "template-press-rs",
             "--no-default-features",
             "--edges",
             "normal",
@@ -33,7 +33,7 @@ fn library_and_cli_graphs_contain_no_axum_or_tokio() {
         &[
             "tree",
             "-p",
-            "rs-launch-blueprint",
+            "template-press-rs",
             "--all-features",
             "--edges",
             "normal",
@@ -43,7 +43,7 @@ fn library_and_cli_graphs_contain_no_axum_or_tokio() {
         &[
             "tree",
             "-p",
-            "rs-launch-blueprint-cli",
+            "template-press-rs-cli",
             "--edges",
             "normal",
             "--prefix",
@@ -80,17 +80,17 @@ mod serve_binary {
     use predicates::str::contains;
 
     fn serve_bin() -> Command {
-        Command::new(env!("CARGO_BIN_EXE_rslbp-serve"))
+        Command::new(env!("CARGO_BIN_EXE_tpress-serve"))
     }
 
     #[test]
     fn serve_binary_supports_r4_1_core_flags_and_rejects_bad_settings_with_rslb203() {
-        // --version -> stdout `rslbp-serve <version>`, exit 0.
+        // --version -> stdout `tpress-serve <version>`, exit 0.
         serve_bin()
             .arg("--version")
             .assert()
             .success()
-            .stdout(format!("rslbp-serve {}\n", rs_launch_blueprint::VERSION))
+            .stdout(format!("tpress-serve {}\n", template_press_rs::VERSION))
             .stderr("");
 
         // --help -> stdout mentions core R4.1 flags, exit 0.
@@ -112,18 +112,18 @@ mod serve_binary {
             .stdout("")
             .stderr(contains("RSLB201"));
 
-        // R77 AC6: malformed RSLBP_WEB_PORT -> exit 2, RSLB203 on stderr, byte-empty stdout.
+        // R77 AC6: malformed TPRESS_WEB_PORT -> exit 2, RSLB203 on stderr, byte-empty stdout.
         serve_bin()
-            .env("RSLBP_WEB_PORT", "eighty")
+            .env("TPRESS_WEB_PORT", "eighty")
             .assert()
             .code(2)
             .stdout("")
             .stderr(contains("RSLB203"))
-            .stderr(contains("RSLBP_WEB_PORT"));
+            .stderr(contains("TPRESS_WEB_PORT"));
 
         // Invalid explicit --config file -> exit 2 + RSLB202 on stderr, empty stdout.
         let tmp_cfg =
-            std::env::temp_dir().join(format!("rslbp-serve-bad-cfg-{}.toml", std::process::id()));
+            std::env::temp_dir().join(format!("tpress-serve-bad-cfg-{}.toml", std::process::id()));
         std::fs::write(&tmp_cfg, "not valid = [toml").unwrap();
         serve_bin()
             .args(["--config", tmp_cfg.to_str().unwrap()])
@@ -138,9 +138,9 @@ mod serve_binary {
         let held_port = held.local_addr().unwrap().port();
         serve_bin()
             .args(["-vv"])
-            .env("RSLBP_WEB_HOST", "127.0.0.1")
-            .env("RSLBP_WEB_PORT", held_port.to_string())
-            .env("RSLBP_TOKEN", "dummy-token-for-prod-wiring")
+            .env("TPRESS_WEB_HOST", "127.0.0.1")
+            .env("TPRESS_WEB_PORT", held_port.to_string())
+            .env("TPRESS_TOKEN", "dummy-token-for-prod-wiring")
             .assert()
             .code(1)
             .stdout("")
@@ -163,15 +163,15 @@ mod serve_binary {
 
             let child = serve_bin()
                 .args(flags)
-                .env("RSLBP_WEB_HOST", "127.0.0.1")
-                .env("RSLBP_WEB_PORT", port.to_string())
-                .env("RSLBP_WEB_LOG_FORMAT", "console")
-                .env("RSLBP_WEB_GRACEFUL_SHUTDOWN_SECONDS", "5")
-                .env_remove("RSLBP_TOKEN")
+                .env("TPRESS_WEB_HOST", "127.0.0.1")
+                .env("TPRESS_WEB_PORT", port.to_string())
+                .env("TPRESS_WEB_LOG_FORMAT", "console")
+                .env("TPRESS_WEB_GRACEFUL_SHUTDOWN_SECONDS", "5")
+                .env_remove("TPRESS_TOKEN")
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .expect("spawn rslbp-serve");
+                .expect("spawn tpress-serve");
 
             let addr = format!("127.0.0.1:{port}");
             let deadline = Instant::now() + Duration::from_secs(5);
@@ -203,15 +203,15 @@ mod serve_binary {
         drop(probe);
 
         let child = serve_bin()
-            .env("RSLBP_WEB_HOST", "127.0.0.1")
-            .env("RSLBP_WEB_PORT", port.to_string())
-            .env("RSLBP_WEB_LOG_FORMAT", "json")
-            .env("RSLBP_WEB_GRACEFUL_SHUTDOWN_SECONDS", "5")
-            .env_remove("RSLBP_TOKEN")
+            .env("TPRESS_WEB_HOST", "127.0.0.1")
+            .env("TPRESS_WEB_PORT", port.to_string())
+            .env("TPRESS_WEB_LOG_FORMAT", "json")
+            .env("TPRESS_WEB_GRACEFUL_SHUTDOWN_SECONDS", "5")
+            .env_remove("TPRESS_TOKEN")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("spawn rslbp-serve");
+            .expect("spawn tpress-serve");
 
         let addr = format!("127.0.0.1:{port}");
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -223,10 +223,10 @@ mod serve_binary {
             }
             std::thread::sleep(Duration::from_millis(25));
         }
-        assert!(ready, "rslbp-serve failed to bind {addr} within 5s");
+        assert!(ready, "tpress-serve failed to bind {addr} within 5s");
 
         fn raw_get(addr: &str, path: &str) -> String {
-            let mut s = TcpStream::connect(addr).expect("connect to rslbp-serve");
+            let mut s = TcpStream::connect(addr).expect("connect to tpress-serve");
             s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
             let req =
                 format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
@@ -238,7 +238,7 @@ mod serve_binary {
 
         let health = raw_get(&addr, "/healthz");
         assert!(health.starts_with("HTTP/1.1 200"), "healthz: {health}");
-        assert!(health.contains(rs_launch_blueprint::VERSION));
+        assert!(health.contains(template_press_rs::VERSION));
 
         let readyz = raw_get(&addr, "/readyz");
         assert!(readyz.starts_with("HTTP/1.1 200"), "readyz: {readyz}");
@@ -254,7 +254,7 @@ mod serve_binary {
             .expect("send SIGINT");
         assert!(kill_status.success());
 
-        let output = child.wait_with_output().expect("wait for rslbp-serve");
+        let output = child.wait_with_output().expect("wait for tpress-serve");
         assert_eq!(
             output.status.code(),
             Some(130),
@@ -264,7 +264,7 @@ mod serve_binary {
         );
         assert!(
             output.stdout.is_empty(),
-            "rslbp-serve must keep stdout empty during serving; got: {:?}",
+            "tpress-serve must keep stdout empty during serving; got: {:?}",
             String::from_utf8_lossy(&output.stdout)
         );
     }

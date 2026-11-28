@@ -14,11 +14,12 @@ use axum::extract::FromRef;
 use axum::http::{HeaderValue, Method, Request, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
-use rs_launch_blueprint::{
+use serde::Deserialize;
+use template_press_rs::{
     Diagnostics, DomainError, ErasedProjectsService, ErrorCode, InMemoryProjectsPort, LogLevel,
     PortError, Project, ProjectsPort, ProjectsService,
 };
-use rs_launch_blueprint_web::{
+use template_press_rs_web::{
     AlwaysFreshIdempotencyStore, AppState, ClaimToken, CompletedOutcome, DEFAULT_PROBLEM_BASE_URI,
     DiagnosticsRunner, IDEMPOTENCY_KEY_HEADER, IdempotencyBegin, IdempotencyCacheKey,
     IdempotencyConfig, IdempotencyStore, InMemoryIdempotencyStore, InMemoryRateLimitStore,
@@ -27,7 +28,6 @@ use rs_launch_blueprint_web::{
     ShutdownSignal, StoreDispatch, WebError, WebSettings, apply_idempotency, build_router,
     decode_cursor, encode_cursor, install_rate_limit, run_server_blocking, serve_until,
 };
-use serde::Deserialize;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
@@ -47,33 +47,33 @@ fn empty_state() -> AppState {
 
 #[test]
 fn settings_covers_every_env_var_valid_invalid_and_non_utf8() {
-    // Valid values for all 19 RSLBP_WEB_* variables.
+    // Valid values for all 19 TPRESS_WEB_* variables.
     let all = WebSettings::from_vars(vars(&[
-        ("RSLBP_WEB_HOST", "::1"),
-        ("RSLBP_WEB_PORT", "9090"),
-        ("RSLBP_WEB_ROOT_PATH", "/api/internal"),
-        ("RSLBP_WEB_LOG_LEVEL", "debug"),
-        ("RSLBP_WEB_LOG_FORMAT", "console"),
+        ("TPRESS_WEB_HOST", "::1"),
+        ("TPRESS_WEB_PORT", "9090"),
+        ("TPRESS_WEB_ROOT_PATH", "/api/internal"),
+        ("TPRESS_WEB_LOG_LEVEL", "debug"),
+        ("TPRESS_WEB_LOG_FORMAT", "console"),
         (
-            "RSLBP_WEB_CORS_ORIGINS",
+            "TPRESS_WEB_CORS_ORIGINS",
             "http://localhost:3000, ,https://a.example",
         ),
-        ("RSLBP_WEB_REQUEST_TIMEOUT_SECONDS", "45"),
-        ("RSLBP_WEB_MAX_BODY_BYTES", "2097152"),
-        ("RSLBP_WEB_RATE_LIMIT_PER_IP", "50/minute"),
-        ("RSLBP_WEB_RATE_LIMIT_PER_IP_BURST", "75"),
-        ("RSLBP_WEB_RATE_LIMIT_MAX_ENTRIES", "500"),
-        ("RSLBP_WEB_IDEMPOTENCY_TTL_SECONDS", "3600"),
-        ("RSLBP_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS", "90"),
-        ("RSLBP_WEB_IDEMPOTENCY_MAX_ENTRIES", "256"),
+        ("TPRESS_WEB_REQUEST_TIMEOUT_SECONDS", "45"),
+        ("TPRESS_WEB_MAX_BODY_BYTES", "2097152"),
+        ("TPRESS_WEB_RATE_LIMIT_PER_IP", "50/minute"),
+        ("TPRESS_WEB_RATE_LIMIT_PER_IP_BURST", "75"),
+        ("TPRESS_WEB_RATE_LIMIT_MAX_ENTRIES", "500"),
+        ("TPRESS_WEB_IDEMPOTENCY_TTL_SECONDS", "3600"),
+        ("TPRESS_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS", "90"),
+        ("TPRESS_WEB_IDEMPOTENCY_MAX_ENTRIES", "256"),
         (
-            "RSLBP_WEB_PROBLEM_BASE_URI",
+            "TPRESS_WEB_PROBLEM_BASE_URI",
             "https://errors.example.com/p/",
         ),
-        ("RSLBP_WEB_METRICS_ENABLED", "0"),
-        ("RSLBP_WEB_OTEL_ENABLED", "1"),
-        ("RSLBP_WEB_GRACEFUL_SHUTDOWN_SECONDS", "15"),
-        ("RSLBP_WEB_READINESS_PAUSE_SECONDS", "4"),
+        ("TPRESS_WEB_METRICS_ENABLED", "0"),
+        ("TPRESS_WEB_OTEL_ENABLED", "1"),
+        ("TPRESS_WEB_GRACEFUL_SHUTDOWN_SECONDS", "15"),
+        ("TPRESS_WEB_READINESS_PAUSE_SECONDS", "4"),
     ]))
     .expect("all valid env vars");
     assert_eq!(all.host, IpAddr::V6(Ipv6Addr::LOCALHOST));
@@ -97,8 +97,8 @@ fn settings_covers_every_env_var_valid_invalid_and_non_utf8() {
 
     // Also test bool "true"/"false" spellings.
     let bools = WebSettings::from_vars(vars(&[
-        ("RSLBP_WEB_METRICS_ENABLED", "true"),
-        ("RSLBP_WEB_OTEL_ENABLED", "false"),
+        ("TPRESS_WEB_METRICS_ENABLED", "true"),
+        ("TPRESS_WEB_OTEL_ENABLED", "false"),
     ]))
     .unwrap();
     assert!(bools.metrics_enabled);
@@ -106,29 +106,29 @@ fn settings_covers_every_env_var_valid_invalid_and_non_utf8() {
 
     // Invalid values for every validated field.
     for (k, v) in [
-        ("RSLBP_WEB_HOST", "not-an-ip"),
-        ("RSLBP_WEB_PORT", "99999"),
-        ("RSLBP_WEB_ROOT_PATH", "/"),
-        ("RSLBP_WEB_ROOT_PATH", "/api/"),
-        ("RSLBP_WEB_ROOT_PATH", "/a//b"),
-        ("RSLBP_WEB_LOG_LEVEL", "verbose"),
-        ("RSLBP_WEB_LOG_FORMAT", "xml"),
-        ("RSLBP_WEB_CORS_ORIGINS", "https://a.example/path"),
-        ("RSLBP_WEB_CORS_ORIGINS", "https://bad\r\nheader"),
-        ("RSLBP_WEB_CORS_ORIGINS", "https://bad\x7fheader"),
-        ("RSLBP_WEB_REQUEST_TIMEOUT_SECONDS", "0"),
-        ("RSLBP_WEB_MAX_BODY_BYTES", "0"),
-        ("RSLBP_WEB_RATE_LIMIT_PER_IP_BURST", "0"),
-        ("RSLBP_WEB_RATE_LIMIT_MAX_ENTRIES", "0"),
-        ("RSLBP_WEB_IDEMPOTENCY_TTL_SECONDS", "0"),
-        ("RSLBP_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS", "0"),
-        ("RSLBP_WEB_IDEMPOTENCY_MAX_ENTRIES", "0"),
-        ("RSLBP_WEB_PROBLEM_BASE_URI", "https://"),
-        ("RSLBP_WEB_PROBLEM_BASE_URI", "https://ex.com?q=1"),
-        ("RSLBP_WEB_METRICS_ENABLED", "maybe"),
-        ("RSLBP_WEB_OTEL_ENABLED", "yes"),
-        ("RSLBP_WEB_GRACEFUL_SHUTDOWN_SECONDS", "0"),
-        ("RSLBP_WEB_READINESS_PAUSE_SECONDS", "-1"),
+        ("TPRESS_WEB_HOST", "not-an-ip"),
+        ("TPRESS_WEB_PORT", "99999"),
+        ("TPRESS_WEB_ROOT_PATH", "/"),
+        ("TPRESS_WEB_ROOT_PATH", "/api/"),
+        ("TPRESS_WEB_ROOT_PATH", "/a//b"),
+        ("TPRESS_WEB_LOG_LEVEL", "verbose"),
+        ("TPRESS_WEB_LOG_FORMAT", "xml"),
+        ("TPRESS_WEB_CORS_ORIGINS", "https://a.example/path"),
+        ("TPRESS_WEB_CORS_ORIGINS", "https://bad\r\nheader"),
+        ("TPRESS_WEB_CORS_ORIGINS", "https://bad\x7fheader"),
+        ("TPRESS_WEB_REQUEST_TIMEOUT_SECONDS", "0"),
+        ("TPRESS_WEB_MAX_BODY_BYTES", "0"),
+        ("TPRESS_WEB_RATE_LIMIT_PER_IP_BURST", "0"),
+        ("TPRESS_WEB_RATE_LIMIT_MAX_ENTRIES", "0"),
+        ("TPRESS_WEB_IDEMPOTENCY_TTL_SECONDS", "0"),
+        ("TPRESS_WEB_IDEMPOTENCY_IN_FLIGHT_SECONDS", "0"),
+        ("TPRESS_WEB_IDEMPOTENCY_MAX_ENTRIES", "0"),
+        ("TPRESS_WEB_PROBLEM_BASE_URI", "https://"),
+        ("TPRESS_WEB_PROBLEM_BASE_URI", "https://ex.com?q=1"),
+        ("TPRESS_WEB_METRICS_ENABLED", "maybe"),
+        ("TPRESS_WEB_OTEL_ENABLED", "yes"),
+        ("TPRESS_WEB_GRACEFUL_SHUTDOWN_SECONDS", "0"),
+        ("TPRESS_WEB_READINESS_PAUSE_SECONDS", "-1"),
     ] {
         let err = WebSettings::from_vars(vars(&[(k, v)])).unwrap_err();
         assert_eq!(err.error_code(), ErrorCode::ConfigInvalid);
@@ -142,12 +142,12 @@ fn settings_covers_every_env_var_valid_invalid_and_non_utf8() {
         let bad_val = OsString::from_vec(vec![0xff, 0xfe]);
         let bad_key = OsString::from_vec(vec![0xff, 0xfe]);
         let err =
-            WebSettings::from_vars(vec![(OsString::from("RSLBP_WEB_PORT"), bad_val)]).unwrap_err();
+            WebSettings::from_vars(vec![(OsString::from("TPRESS_WEB_PORT"), bad_val)]).unwrap_err();
         assert!(err.to_string().contains("non-UTF-8"));
         assert!(WebSettings::from_vars(vec![(bad_key, OsString::from("ignored"))]).is_ok());
     }
 
-    // Exercise from_env() cleanly (assuming CI/dev env has valid or unset RSLBP_WEB_*).
+    // Exercise from_env() cleanly (assuming CI/dev env has valid or unset TPRESS_WEB_*).
     let _ = WebSettings::from_env();
 }
 
@@ -167,7 +167,7 @@ async fn problems_extractors_accessors_and_edge_cases() {
     assert_eq!(err.catalog_code(), "RSLB301");
     assert!(err.to_string().contains("404 resource_not_found (RSLB301)"));
 
-    let catalog = rs_launch_blueprint_web::problem_catalog(DEFAULT_PROBLEM_BASE_URI);
+    let catalog = template_press_rs_web::problem_catalog(DEFAULT_PROBLEM_BASE_URI);
     let catalog_json = serde_json::to_value(&catalog).unwrap();
     assert_eq!(catalog_json.as_array().unwrap().len(), ErrorCode::ALL.len());
 
@@ -335,11 +335,8 @@ async fn problems_extractors_accessors_and_edge_cases() {
     });
     task.abort();
     if let Err(je) = task.await {
-        let we = rs_launch_blueprint_web::join_error_to_web_error(
-            je,
-            DEFAULT_PROBLEM_BASE_URI,
-            "/cancel",
-        );
+        let we =
+            template_press_rs_web::join_error_to_web_error(je, DEFAULT_PROBLEM_BASE_URI, "/cancel");
         assert_eq!(we.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }
@@ -360,8 +357,8 @@ async fn pagination_and_projects_query_error_edges() {
         .body(Body::empty())
         .unwrap()
         .into_parts();
-    let rs_launch_blueprint_web::Pagination(page_req) =
-        <rs_launch_blueprint_web::Pagination as axum::extract::FromRequestParts<AppState>>::from_request_parts(
+    let template_press_rs_web::Pagination(page_req) =
+        <template_press_rs_web::Pagination as axum::extract::FromRequestParts<AppState>>::from_request_parts(
             &mut p_parts,
             &empty_state(),
         )
@@ -757,11 +754,11 @@ async fn rate_limit_ops_and_server_state_builder_edges() {
     // ShutdownSignal::exit mappings & run_server_blocking bind error when port is occupied.
     assert_eq!(
         ShutdownSignal::SigInt.exit(),
-        rs_launch_blueprint_web::Exit::SigInt
+        template_press_rs_web::Exit::SigInt
     );
     assert_eq!(
         ShutdownSignal::SigTerm.exit(),
-        rs_launch_blueprint_web::Exit::SigTerm
+        template_press_rs_web::Exit::SigTerm
     );
 
     let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();

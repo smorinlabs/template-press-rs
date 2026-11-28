@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use httpmock::prelude::*;
-use rs_launch_blueprint::{
+use template_press_rs::{
     CreateProjectInput, DomainError, ErrorCode, HttpProjectsPort, PortError, Project, ProjectQuery,
     ProjectsPort, Token, assert_projects_port_contract, production_service,
 };

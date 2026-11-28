@@ -4,7 +4,7 @@
 use std::error::Error as _;
 use std::io;
 
-use rs_launch_blueprint_core::{
+use template_press_rs_core::{
     AuthError, ConfigError, DomainError, ErrorCode, ErrorEnvelope, PortError,
 };
 
@@ -100,7 +100,7 @@ fn port_error_variants_map_to_r67_rows_and_preserve_cause_chain() {
     assert_eq!(unauth_err.error_code(), ErrorCode::CredentialsRejected);
     let unauth_hint = unauth_err.hint().expect("unauthorized hint");
     assert!(
-        !unauth_hint.contains("--token-file") && !unauth_hint.contains("rslbp auth login"),
+        !unauth_hint.contains("--token-file") && !unauth_hint.contains("tpress auth login"),
         "library hint must stay transport-neutral: {unauth_hint}"
     );
 
@@ -119,7 +119,7 @@ fn port_error_variants_map_to_r67_rows_and_preserve_cause_chain() {
 #[test]
 fn config_and_auth_errors_map_to_expected_r67_codes_with_transport_neutral_hints() {
     let unreadable = DomainError::from(ConfigError::Unreadable {
-        path: "/etc/rslbp/rslbp_config.toml".into(),
+        path: "/etc/tpress/tpress_config.toml".into(),
         source: io::Error::new(io::ErrorKind::PermissionDenied, "denied"),
     });
     assert_eq!(unreadable.error_code(), ErrorCode::ConfigUnreadable);
@@ -137,7 +137,7 @@ fn config_and_auth_errors_map_to_expected_r67_codes_with_transport_neutral_hints
     assert_eq!(prohibited.error_code(), ErrorCode::ProhibitedSecretChannel);
     let prohibited_hint = prohibited.hint().expect("prohibited secret hint");
     assert!(
-        !prohibited_hint.contains("--token-file") && !prohibited_hint.contains("rslbp auth login"),
+        !prohibited_hint.contains("--token-file") && !prohibited_hint.contains("tpress auth login"),
         "library hint must stay transport-neutral: {prohibited_hint}"
     );
 
@@ -147,7 +147,7 @@ fn config_and_auth_errors_map_to_expected_r67_codes_with_transport_neutral_hints
     assert_eq!(auth_missing.error_code(), ErrorCode::CredentialsAbsent);
     let auth_hint = auth_missing.hint().expect("credentials absent hint");
     assert!(
-        !auth_hint.contains("--token-file") && !auth_hint.contains("rslbp auth login"),
+        !auth_hint.contains("--token-file") && !auth_hint.contains("tpress auth login"),
         "library hint must stay transport-neutral: {auth_hint}"
     );
 }

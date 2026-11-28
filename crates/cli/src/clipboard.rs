@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::process::ExitCode;
 use std::sync::Mutex;
 
-use rs_launch_blueprint::ErrorCode;
+use template_press_rs::ErrorCode;
 use thiserror::Error;
 
 #[cfg(feature = "clipboard")]
