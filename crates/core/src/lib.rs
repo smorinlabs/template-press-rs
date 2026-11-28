@@ -145,6 +145,10 @@ pub use rebrand::pathing::{
 };
 #[cfg(feature = "config")]
 pub use rebrand::pathing::{exempt_regenerated_paths, rule_scope_hits};
+pub use rebrand::pipeline::{
+    MAX_RENAME_PASSES, MatcherKind, MatcherSpec, PipelineCandidate, StabilitySink,
+    validate_pipeline,
+};
 #[cfg(feature = "config")]
 pub use rebrand::press_config::{
     PressConfigError, SOURCE_CONFIG_REL, assert_control_real, cargo_names_lines, load_answers,
@@ -158,6 +162,12 @@ pub use rebrand::rules::{
     ReplaceRule, ResetRule, ResetStub, Rules, SelectedRules, load_rules, load_selected_rules,
     regenerate_suggestion, render_replace_pattern, rule_matches_path,
 };
+pub use rebrand::rust_text::{
+    InlineModule, ModuleDeclaration, NOT_RUST_TAGS, PathKind, RustPathLiteral, RustString, Segment,
+    StringRole, compiled_markdown_lines, cut_module_docs, module_declarations, quoted_spans,
+    quoting_renames, rust_code_view, rust_path_literals, rust_source_structure, rust_strings,
+    span_within, split_rust_replacements, string_at, string_role,
+};
 pub use rebrand::safety::{
     FsyncPolicy, GIT_ENV_UNSET, HardlinkPolicy, OwnedSandbox, SafeRelPath, SafetyError,
     assert_ancestors_real, assert_under_root, closure_remedy_argv, git_hardening_args,
@@ -169,6 +179,20 @@ pub use rebrand::safety::{
 pub use rebrand::safety::{chmod_nofollow, read_regular_nofollow, readlink_nofollow};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
 pub use rebrand::safety::{rename_noreplace, require_rename_noreplace_support};
+#[cfg(feature = "config")]
+pub use rebrand::substitutions::{
+    HuntConsumer, HuntPolicy, Provenance, ProvenanceKind, RenamePlan, RenameStep,
+    RenderedSubstitution, SPLIT_PATH_ROW_SUFFIX, SPLIT_RUST_ROW_SUFFIX, Scope, ScopeCoordinates,
+    SplitSpelling, SubstitutionError, SubstitutionTable, Surface, active_cargo_splits,
+    compile_substitution_table, declared_rule_triples, hunt_occurs, identity_row_rewriter,
+    matching_hunts, revalidate_rename_plan, rewrite_file, rewrite_with_row, row_matches_scope,
+    split_spelling, validate_reset_visibility,
+};
+#[cfg(all(feature = "config", unix))]
+pub use rebrand::substitutions::{
+    cargo_path_splits, cargo_split_target_problems, check_target_keep_names,
+    revalidate_substitution_table, revalidate_visibility_inputs,
+};
 #[cfg(feature = "config")]
 pub use secrets::FileCredentialStore;
 pub use secrets::{
