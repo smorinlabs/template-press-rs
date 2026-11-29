@@ -1,0 +1,17 @@
+---
+source: crates/cli/tests/help_snapshots.rs
+expression: help
+---
+Remove ignored entries under declared `[[clean]]` paths
+
+Usage: tpress clean [OPTIONS] --target <PATH>
+
+Options:
+      --target <PATH>
+          Path to the target Git repository
+
+      --show
+          Preview exact files and directory cleanup commands without removing anything
+
+  -h, --help
+          Print help

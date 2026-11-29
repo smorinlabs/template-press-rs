@@ -1,0 +1,811 @@
+//! `tpress verify` — the hermetic sandbox self-press leak check.
+//!
+//! Ported from `template_press.rebrand.verify_cli`. Presses a faithful copy of
+//! the target inside an owned, torn-down sandbox toward a synthetic equality-preserving
+//! destination identity, re-stages the sandbox index, scans for surviving source
+//! identity values and rule literals, and applies source-anchored ignores.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Result, bail};
+use serde::Serialize;
+use template_press_rs::{
+    ApplyOptions, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy, HardlinkPolicy,
+    Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, MatchMode, OwnedSandbox,
+    PathEntryKind, RemoveMode, Rules, SOURCE_CONFIG_REL, SafeRelPath, ScanOptions, UndeclaredName,
+    accepted_origin_from_receipt, apply_ignores, apply_removal_plan, apply_with_options,
+    attach_ignore_hints, build_forward_map, build_plan, capture_surface_snapshot, cargo_ident,
+    cargo_identity_problem, cargo_problems, cargo_warnings, check_target_keep_names,
+    check_target_languages, core_excludes_from_snapshot, discover, exempt_regenerated_paths,
+    find_occurrences, git_hardening_args, is_regular_lstat, load_selected_rules,
+    load_source_config, load_stub_content, load_verify_config, make_sandbox_with_sync,
+    manifest_warnings, mismatches, plan_removals, py_repr, read_regular_nofollow,
+    readlink_nofollow, receipt_binding_problem, removal_receipt_text, removal_rules_view,
+    render_ignored_languages, render_stale, render_undeclared, safe_write_with_sync, scan,
+    scan_paths, scrubbed_git_env, sibling_guidance, synthesize_dest, translate_path,
+    validate_keep_names, validate_removal_conflicts,
+};
+
+use crate::exit::Exit;
+
+fn resolve_target(cwd: &Path, raw: &Path) -> PathBuf {
+    let joined = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        cwd.join(raw)
+    };
+    fs::canonicalize(&joined).unwrap_or(joined)
+}
+
+fn fail(stderr: &mut dyn Write, msg: &str) -> Exit {
+    let _ = writeln!(stderr, "error: {msg}");
+    Exit::Usage
+}
+
+fn discovered_map(found: &Discovered) -> BTreeMap<&'static str, Option<String>> {
+    BTreeMap::from([
+        ("package_name", found.package_name.clone()),
+        ("repo_name", found.repo_name.clone()),
+        ("app_name", found.app_name.clone()),
+        ("author", found.author.clone()),
+        ("email", found.email.clone()),
+        ("owner", found.owner.clone()),
+    ])
+}
+
+#[cfg(unix)]
+fn target_text_corpus(target: &Path, rules: &Rules) -> Result<Vec<String>> {
+    let mut corpus = Vec::new();
+    for entry in scan_paths(target, rules, &[])? {
+        corpus.push(entry.rel_posix());
+        let path = target.join(&entry.rel);
+        match entry.kind {
+            PathEntryKind::Symlink => {
+                if let Ok(link) = readlink_nofollow(&path) {
+                    corpus.push(link);
+                }
+            }
+            PathEntryKind::File if is_regular_lstat(&path) => {
+                if let Ok(bytes) = read_regular_nofollow(&path)
+                    && let Ok(text) = String::from_utf8(bytes)
+                {
+                    corpus.push(text);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(corpus)
+}
+
+fn value_present(
+    field: &str,
+    value: &str,
+    corpus: &[String],
+    substring_fields: &BTreeSet<String>,
+) -> bool {
+    let mode = if substring_fields.contains(field) {
+        MatchMode::Substring
+    } else {
+        MatchMode::Boundary
+    };
+    corpus
+        .iter()
+        .any(|text| !find_occurrences(text, field, value, mode).is_empty())
+}
+
+fn effective_scan_fields(
+    fields: &[String],
+    substring_rewrite_fields: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut out = fields.to_vec();
+    for field in substring_rewrite_fields {
+        if KNOWN_FIELDS.contains(&field.as_str()) && !out.contains(field) {
+            out.push(field.clone());
+        }
+    }
+    out
+}
+
+fn honor_accepted_origin(
+    mut problems: Vec<String>,
+    found: &Discovered,
+    accepted: &BTreeMap<String, String>,
+) -> (Vec<String>, BTreeMap<String, String>) {
+    let mut honored = BTreeMap::new();
+    for field_name in ["owner", "repo_name"] {
+        let Some(recorded) = accepted.get(field_name) else {
+            continue;
+        };
+        let discovered = if field_name == "owner" {
+            found.owner.as_deref()
+        } else {
+            found.repo_name.as_deref()
+        };
+        if discovered != Some(recorded.as_str()) {
+            continue;
+        }
+        let prefix = format!("{field_name}: ");
+        let before = problems.len();
+        problems.retain(|p| !p.starts_with(&prefix));
+        if problems.len() != before {
+            honored.insert(field_name.to_owned(), recorded.clone());
+        }
+    }
+    (problems, honored)
+}
+
+#[cfg(unix)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors Python verify_cli._preflight parameters directly"
+)]
+fn preflight(
+    target: &Path,
+    source: &Identity,
+    rules: &Rules,
+    scan_fields: &[String],
+    substring_fields: &BTreeSet<String>,
+    accepted_origin: &BTreeMap<String, String>,
+    languages: &LanguageDecision,
+    stderr: &mut dyn Write,
+) -> Result<(Vec<String>, BTreeMap<String, String>)> {
+    let ignored: BTreeSet<Language> = languages.ignored.iter().map(|d| d.language).collect();
+    let found = discover(target, Some(&languages.checked), &ignored)?;
+    for warning in manifest_warnings(source, &found) {
+        let _ = writeln!(stderr, "{warning}");
+    }
+    let (mut problems, honored) =
+        honor_accepted_origin(mismatches(source, &found), &found, accepted_origin);
+    if !source.cargo_names.is_empty() {
+        let synth = synthesize_dest(source)?;
+        if let Some(table_problem) = cargo_identity_problem(source, &synth, &BTreeSet::new()) {
+            problems.push(table_problem);
+        }
+    }
+    let mut discovered = discovered_map(&found);
+    if let Some(ref cargo) = found.cargo {
+        if !source.cargo_names.is_empty() {
+            problems.extend(cargo_problems(target, source, None, rules)?);
+        }
+        for warning in cargo_warnings(target, source, rules, None)? {
+            let _ = writeln!(stderr, "{warning}");
+        }
+        let idents: BTreeSet<String> = cargo.names.iter().map(|n| cargo_ident(n)).collect();
+        if idents.contains(&source.package_name) {
+            discovered.insert("package_name", Some(source.package_name.clone()));
+        }
+        if idents.contains(&source.app_name) {
+            discovered.insert("app_name", Some(source.app_name.clone()));
+        }
+    }
+    let declared: BTreeMap<&str, String> = source.as_ordered_fields().into_iter().collect();
+    let scanned: Vec<&str> = scan_fields
+        .iter()
+        .map(String::as_str)
+        .filter(|f| discovered.contains_key(f))
+        .collect();
+    let undiscoverable: Vec<&str> = scanned
+        .iter()
+        .copied()
+        .filter(|f| discovered.get(f).and_then(|v| v.as_ref()).is_none())
+        .collect();
+    let check_display_name =
+        source.display_name.is_some() && scan_fields.iter().any(|f| f == "display_name");
+    if undiscoverable.is_empty() && !check_display_name {
+        return Ok((problems, honored));
+    }
+    let corpus = target_text_corpus(target, rules)?;
+    if check_display_name
+        && let Some(ref display) = source.display_name
+        && !value_present("display_name", display, &corpus, substring_fields)
+    {
+        problems.push(format!(
+            "declared display_name {} not found in target \u{2014} stale or mistyped?",
+            py_repr(display)
+        ));
+    }
+    if undiscoverable.is_empty() {
+        return Ok((problems, honored));
+    }
+    let absent: Vec<&str> = undiscoverable
+        .iter()
+        .copied()
+        .filter(|f| {
+            declared
+                .get(f)
+                .is_none_or(|val| !value_present(f, val, &corpus, substring_fields))
+        })
+        .collect();
+    if undiscoverable.len() == scanned.len() && absent.len() == undiscoverable.len() {
+        problems.push(
+            "unverifiable: the declared identity is WHOLLY undiscoverable and \
+             absent from the target \u{2014} refusing to pass on historical prose"
+                .to_owned(),
+        );
+    } else {
+        for field in absent {
+            let val = declared.get(field).map_or("", String::as_str);
+            problems.push(format!(
+                "{field}: declared {} is neither discoverable nor present \
+                 anywhere in the target (undiscoverable and absent)",
+                py_repr(val)
+            ));
+        }
+    }
+    Ok((problems, honored))
+}
+
+fn equal_pair(source: &Identity) -> Option<(String, String)> {
+    let items = source.as_prompted_fields();
+    for i in 0..items.len() {
+        for j in (i + 1)..items.len() {
+            if items[i].1 == items[j].1 {
+                return Some((items[i].0.to_owned(), items[j].0.to_owned()));
+            }
+        }
+    }
+    None
+}
+
+fn splitlines_py(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            out.push(text[start..i].to_owned());
+            i += 1;
+            start = i;
+        } else if bytes[i] == b'\r' {
+            out.push(text[start..i].to_owned());
+            i += 1;
+            if i < bytes.len() && bytes[i] == b'\n' {
+                i += 1;
+            }
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if start < bytes.len() {
+        out.push(text[start..].to_owned());
+    }
+    out
+}
+
+fn restage_sandbox(sandbox: &Path) -> Result<()> {
+    let extra = BTreeMap::from([
+        ("GIT_AUTHOR_NAME".to_owned(), "press-verify".to_owned()),
+        ("GIT_AUTHOR_EMAIL".to_owned(), "verify@localhost".to_owned()),
+        ("GIT_COMMITTER_NAME".to_owned(), "press-verify".to_owned()),
+        (
+            "GIT_COMMITTER_EMAIL".to_owned(),
+            "verify@localhost".to_owned(),
+        ),
+    ]);
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(sandbox)
+        .args(git_hardening_args())
+        .args(["add", "-A", "-f"])
+        .env_clear()
+        .envs(scrubbed_git_env(Some(&extra), None))
+        .output()?;
+    if !output.status.success() {
+        bail!(
+            "git add -A -f failed in sandbox: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct ExemptEntry<'a> {
+    file: &'a str,
+    reason: &'a str,
+}
+
+#[derive(Serialize)]
+struct VerifyUndeclaredJson<'a> {
+    verified: bool,
+    surviving: &'a [Finding],
+    stale_ignores: &'a [Ignore],
+    unavailable_submodules: &'a [String],
+    equal_fields_collision: Option<[&'a str; 2]>,
+    exempt: &'a [ExemptEntry<'a>],
+    undeclared_names: &'a [UndeclaredName],
+}
+
+#[derive(Serialize)]
+struct VerifyJson<'a> {
+    verified: bool,
+    surviving: &'a [Finding],
+    stale_ignores: &'a [Ignore],
+    unavailable_submodules: &'a [String],
+    equal_fields_collision: Option<[&'a str; 2]>,
+    exempt: Vec<ExemptEntry<'a>>,
+}
+
+fn char_span_to_byte_span(text: &str, col: usize, val_char_len: usize) -> Option<(usize, usize)> {
+    let byte_start = text.char_indices().nth(col).map(|(idx, _)| idx)?;
+    let byte_end = text
+        .char_indices()
+        .nth(col + val_char_len)
+        .map_or(text.len(), |(idx, _)| idx);
+    (byte_start <= byte_end && text.is_char_boundary(byte_start) && text.is_char_boundary(byte_end))
+        .then_some((byte_start, byte_end))
+}
+
+fn write_report(
+    surviving: &[Finding],
+    stale: &[Ignore],
+    unavailable: &[String],
+    equal_collision: Option<&(String, String)>,
+    source: &Identity,
+    stderr: &mut dyn Write,
+) {
+    let _ = writeln!(
+        stderr,
+        "verify FAILED \u{2014} source identity survived the hermetic self-press:"
+    );
+    let mut by_file: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+    for finding in surviving {
+        by_file
+            .entry(finding.path.as_str())
+            .or_default()
+            .push(finding);
+    }
+    for (path, group) in by_file {
+        let _ = writeln!(stderr, "  {path}");
+        for finding in group {
+            let where_desc = match (finding.line, finding.col) {
+                (Some(line), Some(col)) => format!("{} L{line}:C{col}", finding.where_kind),
+                (Some(line), None) => format!("{} L{line}:CNone", finding.where_kind),
+                (None, _) => finding.where_kind.clone(),
+            };
+            let _ = writeln!(
+                stderr,
+                "    [{where_desc}] {}={}",
+                finding.field,
+                py_repr(&finding.value)
+            );
+            if finding.where_kind == "content"
+                && let Some(col) = finding.col
+                && let Some(span) =
+                    char_span_to_byte_span(&finding.context, col, finding.value.chars().count())
+                && let Some(guidance) = sibling_guidance(&finding.context, span, Some(source))
+            {
+                let _ = writeln!(stderr, "      if independent: {guidance}");
+            }
+            if let Some(ref note) = finding.note {
+                let _ = writeln!(stderr, "      note: {note}");
+            }
+        }
+    }
+    for ignore in stale {
+        let _ = writeln!(
+            stderr,
+            "  stale ignore (suppressed nothing): file={} anchor={}",
+            py_repr(&ignore.file),
+            py_repr(&ignore.anchor)
+        );
+    }
+    for sub in unavailable {
+        let _ = writeln!(stderr, "  unavailable submodule (could not verify): {sub}");
+    }
+    if let Some((left, right)) = equal_collision {
+        let _ = writeln!(
+            stderr,
+            "  equal_fields=error: {left} and {right} share a value"
+        );
+    }
+}
+
+/// Execute `tpress verify [--target <PATH>] [--json]` with default durable `FsyncPolicy::Sync`.
+#[cfg(unix)]
+pub(crate) fn run_verify(
+    cwd: &Path,
+    target_arg: &Path,
+    as_json: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Exit {
+    run_verify_with_sync(cwd, target_arg, as_json, FsyncPolicy::Sync, stdout, stderr)
+}
+
+/// Execute `tpress verify` with an explicit [`FsyncPolicy`] for the throwaway sandbox.
+#[cfg(unix)]
+pub fn run_verify_with_sync(
+    cwd: &Path,
+    target_arg: &Path,
+    as_json: bool,
+    fsync: FsyncPolicy,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Exit {
+    let target = resolve_target(cwd, target_arg);
+
+    let source = match load_source_config(&target, None) {
+        Ok(Some(id)) => id,
+        Ok(None) => {
+            return fail(
+                stderr,
+                &format!(
+                    "no source-config at {SOURCE_CONFIG_REL}; verify needs the \
+                     target's committed FROM identity"
+                ),
+            );
+        }
+        Err(err) => return fail(stderr, &format!("cannot load source-config: {err}")),
+    };
+
+    let preflight_out = (|| -> Result<_> {
+        let selected = load_selected_rules(&target, None)?;
+        let rules = selected.rules;
+        let remove_files: Vec<&str> = rules.remove.iter().map(|r| r.file.as_str()).collect();
+        let languages = check_target_languages(&target, rules.languages.as_deref(), &remove_files)?;
+        let cfg = load_verify_config(&target)?;
+
+        let mut scan_fields = cfg.fields.clone();
+        if source.display_name.is_some() && !scan_fields.iter().any(|f| f == "display_name") {
+            scan_fields.push("display_name".to_owned());
+        }
+        if source.npm_name.is_some() && !scan_fields.iter().any(|f| f == "npm_name") {
+            scan_fields.push("npm_name".to_owned());
+        }
+        if source.cli_name.is_some() && !scan_fields.iter().any(|f| f == "cli_name") {
+            scan_fields.push("cli_name".to_owned());
+        }
+        scan_fields = effective_scan_fields(&scan_fields, &rules.substring_rewrite_fields);
+        let scan_substring: BTreeSet<String> = cfg
+            .substring_fields
+            .union(&rules.substring_rewrite_fields)
+            .cloned()
+            .collect();
+
+        let receipt_text = removal_receipt_text(&target, &rules)?;
+        let recorded = accepted_origin_from_receipt(receipt_text.as_deref());
+        let unbound = receipt_binding_problem(receipt_text.as_deref(), &source);
+        let removal_plan = plan_removals(
+            &target,
+            &rules,
+            &source,
+            receipt_text.as_deref(),
+            RemoveMode::Verify,
+            None,
+        )?;
+        let effective_rules = removal_rules_view(&rules, &removal_plan);
+        let accepted_origin = if unbound.is_some() {
+            BTreeMap::new()
+        } else {
+            recorded.clone()
+        };
+        let recorded_but_unbound = unbound.is_some() && !recorded.is_empty();
+        let (problems, honored_origin) = preflight(
+            &target,
+            &source,
+            &rules,
+            &scan_fields,
+            &scan_substring,
+            &accepted_origin,
+            &languages,
+            stderr,
+        )?;
+        Ok((
+            rules,
+            effective_rules,
+            languages,
+            cfg,
+            scan_fields,
+            scan_substring,
+            removal_plan,
+            unbound,
+            recorded_but_unbound,
+            problems,
+            honored_origin,
+        ))
+    })();
+
+    let (
+        rules,
+        effective_rules,
+        languages,
+        cfg,
+        scan_fields,
+        scan_substring,
+        removal_plan,
+        unbound,
+        recorded_but_unbound,
+        problems,
+        honored_origin,
+    ) = match preflight_out {
+        Ok(tuple) => tuple,
+        Err(err) => return fail(stderr, &format!("preflight failed: {err}")),
+    };
+
+    if !problems.is_empty() {
+        if recorded_but_unbound && let Some(ref reason) = unbound {
+            let _ = writeln!(stderr, "error: press receipt not honored: {reason}");
+        }
+        for problem in problems {
+            let _ = writeln!(stderr, "error: {problem}");
+        }
+        return Exit::Usage;
+    }
+
+    for line in render_ignored_languages(&languages) {
+        let _ = writeln!(stderr, "{line}");
+    }
+    if !as_json {
+        for (field_name, value) in &honored_origin {
+            let _ = writeln!(
+                stdout,
+                "note: {field_name}: origin {} accepted by the press receipt \
+                 (--accept-origin-mismatch)",
+                py_repr(value)
+            );
+        }
+    }
+
+    let eq_pair = equal_pair(&source);
+    if let Some((ref left, ref right)) = eq_pair {
+        let _ = writeln!(
+            stderr,
+            "warning: source fields {left} and {right} are equal \u{2014} \
+             the press preserves the equality (not itself a failure)"
+        );
+    }
+    let equal_collision = if cfg.equal_fields == EqualFieldsPolicy::Error {
+        eq_pair
+    } else {
+        None
+    };
+
+    let setup_res = (|| -> Result<_> {
+        let synth = synthesize_dest(&source)?;
+        validate_keep_names(&rules.keep_names, &source, &synth, DestOrigin::Synthetic)?;
+        let removed_set: BTreeSet<String> = removal_plan
+            .members()
+            .into_iter()
+            .map(|m| m.current_file.clone())
+            .collect();
+        let keep_check = check_target_keep_names(
+            &target,
+            &source,
+            &synth,
+            &rules,
+            &removed_set,
+            &languages.checked,
+        )?;
+        Ok((synth, keep_check))
+    })();
+    let (synth, keep_check) = match setup_res {
+        Ok(pair) => pair,
+        Err(err) => return fail(stderr, &format!("sandbox verify failed: {err}")),
+    };
+    if !keep_check.undeclared.is_empty() {
+        if as_json {
+            let payload = VerifyUndeclaredJson {
+                verified: false,
+                surviving: &[],
+                stale_ignores: &[],
+                unavailable_submodules: &[],
+                equal_fields_collision: None,
+                exempt: &[],
+                undeclared_names: &keep_check.undeclared,
+            };
+            if let Ok(rendered) = serde_json::to_string(&payload) {
+                let _ = writeln!(stdout, "{rendered}");
+            }
+        }
+        let _ = writeln!(
+            stderr,
+            "{}",
+            render_undeclared(&keep_check.undeclared, &source)
+        );
+        return Exit::Runtime;
+    }
+    for line in render_stale(&keep_check.stale) {
+        let _ = writeln!(stderr, "{line}");
+    }
+
+    let sandbox_res = (|| -> Result<_> {
+        let owned = OwnedSandbox::new(Some(&target))?;
+        let sandbox = make_sandbox_with_sync(&target, owned.path(), fsync)?;
+        Ok((owned, sandbox))
+    })();
+    let (_owned, sandbox) = match sandbox_res {
+        Ok(pair) => pair,
+        Err(err) => return fail(stderr, &format!("sandbox verify failed: {err}")),
+    };
+
+    let press_result = (|| -> Result<_> {
+        let mut reset_stubs = Vec::with_capacity(rules.reset.len());
+        for rule in &rules.reset {
+            let stub = load_stub_content(&sandbox.path, rule)?;
+            reset_stubs.push((rule, stub));
+        }
+        let source_snapshot = capture_surface_snapshot(&sandbox.path)?;
+        let sandbox_plan = build_plan(&sandbox.path, &source, &synth, &effective_rules)?;
+        validate_removal_conflicts(&rules, &removal_plan, &sandbox_plan.renames)?;
+        let report = apply_with_options(
+            &sandbox.path,
+            &source,
+            &synth,
+            &rules,
+            ApplyOptions {
+                allow_unsafe_rename: false,
+                rename_preflight: None,
+                table: sandbox_plan.table.as_ref(),
+                fsync,
+            },
+        )?;
+        let renamed_map: BTreeMap<String, String> = report.renamed.iter().cloned().collect();
+        for (reset_rule, stub) in reset_stubs {
+            let rel = translate_path(&reset_rule.file, &renamed_map)?;
+            let safe_rel = SafeRelPath::new(&rel)?;
+            let _ = safe_write_with_sync(
+                &sandbox.path,
+                &safe_rel,
+                stub.as_bytes(),
+                HardlinkPolicy::AllowHardlinks,
+                fsync,
+            )?;
+        }
+        for member in &removal_plan.files {
+            let current = translate_path(&member.current_file, &renamed_map)?;
+            if !member.missing_ok && fs::symlink_metadata(sandbox.path.join(&current)).is_err() {
+                bail!(
+                    "STALE_REMOVAL:[[remove]] target {} does not exist and no receipt records its \
+                     removal \u{2014} a stale declaration is config drift; delete it or restore the file",
+                    member.file
+                );
+            }
+        }
+        let _ = apply_removal_plan(&sandbox.path, &removal_plan, &renamed_map)?;
+        restage_sandbox(&sandbox.path)?;
+        Ok((source_snapshot, report, renamed_map))
+    })();
+
+    let (source_snapshot, report, renamed_map) = match press_result {
+        Ok(tuple) => tuple,
+        Err(err) => {
+            let msg = err.to_string();
+            if let Some(clean) = msg.strip_prefix("STALE_REMOVAL:") {
+                return fail(stderr, clean);
+            }
+            return fail(
+                stderr,
+                &format!("press failed in the sandbox (env/tool error, not a leak): {msg}"),
+            );
+        }
+    };
+
+    let scan_result = (|| -> Result<_> {
+        let findings = scan(
+            &sandbox.path,
+            &source,
+            &synth,
+            &ScanOptions {
+                fields: &scan_fields,
+                substring_fields: &scan_substring,
+                rules: &rules,
+                renamed: &report.renamed,
+                source_snapshot: Some(&source_snapshot),
+            },
+        )?;
+        let raw_exempt = exempt_regenerated_paths(&rules, &renamed_map)?;
+        let forward_map = build_forward_map(&report.renamed);
+        let mut exempt = Vec::with_capacity(raw_exempt.len());
+        for (file, reason) in raw_exempt {
+            let src_file = forward_map(&file)?;
+            exempt.push((src_file, reason));
+        }
+
+        let mut line_cache: BTreeMap<String, Option<Vec<String>>> = BTreeMap::new();
+        let source_line = |src_path: &str, line: usize| -> Option<String> {
+            let cached = line_cache.entry(src_path.to_owned()).or_insert_with(|| {
+                let path = target.join(src_path);
+                if !is_regular_lstat(&path) {
+                    return None;
+                }
+                let bytes = fs::read(&path).ok()?;
+                let text = String::from_utf8(bytes).ok()?;
+                Some(splitlines_py(&text))
+            });
+            let lines = cached.as_ref()?;
+            if line < 1 || line > lines.len() {
+                return None;
+            }
+            Some(lines[line - 1].clone())
+        };
+
+        let (mut surviving, stale) =
+            apply_ignores(&findings, &cfg.ignores, &forward_map, source_line)?;
+        for finding in &mut surviving {
+            finding.path = forward_map(&finding.path)?;
+        }
+        if !surviving.is_empty()
+            && let Ok(real_snapshot) = capture_surface_snapshot(&target)
+        {
+            let real_untracked: BTreeSet<String> = real_snapshot
+                .entries
+                .iter()
+                .filter(|e| !e.tracked)
+                .map(|e| e.rel_posix())
+                .collect();
+            let real_excludes = core_excludes_from_snapshot(&real_snapshot);
+            surviving = attach_ignore_hints(&target, surviving, &real_untracked, real_excludes);
+        }
+        Ok((surviving, stale, exempt))
+    })();
+
+    let (surviving, stale, exempt) = match scan_result {
+        Ok(tuple) => tuple,
+        Err(err) => return fail(stderr, &format!("sandbox verify failed: {err}")),
+    };
+
+    let unavailable = sandbox.unavailable_submodules;
+    let failed = !surviving.is_empty()
+        || !stale.is_empty()
+        || !unavailable.is_empty()
+        || equal_collision.is_some();
+
+    if as_json {
+        let payload = VerifyJson {
+            verified: !failed,
+            surviving: &surviving,
+            stale_ignores: &stale,
+            unavailable_submodules: &unavailable,
+            equal_fields_collision: equal_collision
+                .as_ref()
+                .map(|(l, r)| [l.as_str(), r.as_str()]),
+            exempt: exempt
+                .iter()
+                .map(|(file, reason)| ExemptEntry { file, reason })
+                .collect(),
+        };
+        if let Ok(rendered) = serde_json::to_string(&payload) {
+            let _ = writeln!(stdout, "{rendered}");
+        }
+    } else {
+        for (file, reason) in &exempt {
+            let _ = writeln!(stdout, "not verified (exempt): {file} \u{2014} {reason}");
+        }
+    }
+
+    if failed {
+        if !as_json {
+            write_report(
+                &surviving,
+                &stale,
+                &unavailable,
+                equal_collision.as_ref(),
+                &source,
+                stderr,
+            );
+        }
+        return Exit::Runtime;
+    }
+
+    if !as_json {
+        let suffix = if exempt.is_empty() {
+            ")."
+        } else {
+            ", exemptions listed above)."
+        };
+        let _ = writeln!(
+            stdout,
+            "verified: no identity leftovers survived the hermetic self-press (clean over the \
+             scanned set{suffix}"
+        );
+    }
+    Exit::Success
+}

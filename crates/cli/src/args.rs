@@ -285,6 +285,81 @@ pub enum Command {
         #[arg(value_enum)]
         shell: Shell,
     },
+
+    /// Press a new identity onto a target repository.
+    Rebrand {
+        /// Path to the target Git repository.
+        #[arg(long, value_name = "PATH")]
+        target: PathBuf,
+
+        /// Explicit source-identity TOML overriding `press/press-source.toml`.
+        #[arg(long = "source-config", value_name = "PATH")]
+        source_config: Option<PathBuf>,
+
+        /// Write and accept the discovered source-config when none is committed.
+        #[arg(long = "accept-discovery")]
+        accept_discovery: bool,
+
+        /// Proceed when Git `origin` matches neither source nor destination identity.
+        #[arg(long = "accept-origin-mismatch")]
+        accept_origin_mismatch: bool,
+
+        /// Render the full plan without mutating the target repository.
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+
+        /// Override safety guards such as an existing press receipt or non-atomic rename.
+        #[arg(long)]
+        force: bool,
+
+        /// Permit pressing a repository with uncommitted working-tree changes.
+        #[arg(long = "allow-dirty")]
+        allow_dirty: bool,
+
+        /// Emit a structured JSON diagnostic on rename-closure refusal instead of prose.
+        #[arg(long = "diagnostics-json")]
+        diagnostics_json: bool,
+    },
+
+    /// Verify that a template repository self-presses cleanly in an isolated sandbox.
+    Verify {
+        /// Path to the target Git repository.
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        target: PathBuf,
+    },
+
+    /// Remove ignored entries under declared `[[clean]]` paths.
+    Clean {
+        /// Path to the target Git repository.
+        #[arg(long, value_name = "PATH")]
+        target: PathBuf,
+
+        /// Preview exact files and directory cleanup commands without removing anything.
+        #[arg(long)]
+        show: bool,
+    },
+
+    /// Report whether commands declared in `press/press-rules.toml` resolve on PATH.
+    #[command(name = "check-tools")]
+    CheckTools {
+        /// Path to the target Git repository.
+        #[arg(long, value_name = "PATH")]
+        target: PathBuf,
+    },
+
+    /// Configure a target repository's features (reserved for the Provision phase).
+    Provision {
+        /// Reserved arguments forwarded to the future Provision command.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        args: Vec<String>,
+    },
+
+    /// Report a target repository's provisioned state (reserved for the Provision phase).
+    Status {
+        /// Reserved arguments forwarded to the future Status command.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        args: Vec<String>,
+    },
 }
 
 /// `tpress project` subcommand group.

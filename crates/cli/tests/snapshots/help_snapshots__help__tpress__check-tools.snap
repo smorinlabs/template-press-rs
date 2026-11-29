@@ -1,0 +1,14 @@
+---
+source: crates/cli/tests/help_snapshots.rs
+expression: help
+---
+Report whether commands declared in `press/press-rules.toml` resolve on PATH
+
+Usage: tpress check-tools --target <PATH>
+
+Options:
+      --target <PATH>
+          Path to the target Git repository
+
+  -h, --help
+          Print help

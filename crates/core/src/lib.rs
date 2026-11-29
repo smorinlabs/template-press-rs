@@ -105,7 +105,9 @@ pub use rebrand::cargo_manifest::{
 #[cfg(feature = "config")]
 pub use rebrand::check_tools::{CheckToolsReport, check_tools_report};
 #[cfg(feature = "config")]
-pub use rebrand::clean::{CleanOutput, clean_argv, execute_clean, render_clean_paths, shell_join};
+pub use rebrand::clean::{
+    CleanOutput, clean_argv, execute_clean, py_repr, render_clean_paths, shell_join,
+};
 #[cfg(feature = "config")]
 pub use rebrand::discovery::{
     Discovered, cargo_proposal, cargo_role_table, cargo_table_hint, manifest_warnings, mismatches,
@@ -149,7 +151,9 @@ pub use rebrand::inventory::{
     select_rename_entries, select_symlink_entries, select_verifier_entries, tracked_path_strings,
 };
 #[cfg(unix)]
-pub use rebrand::inventory::{capture_surface_snapshot, parse_ls_files, rewrite_surface_texts};
+pub use rebrand::inventory::{
+    capture_surface_snapshot, ignored_directories, parse_ls_files, rewrite_surface_texts,
+};
 pub use rebrand::keep_names::{
     DestOrigin, KeepCheck, RewrittenForms, RowTokenMatcher, Span, UndeclaredName,
     check_keep_surfaces, component_kept_spans, disjoint_from_kept, disjoint_matches,
@@ -274,7 +278,8 @@ pub use rebrand::verifier::{Finding, ScanOptions};
 pub use rebrand::verifier::{attach_ignore_hints, ignore_near_miss, scan};
 #[cfg(feature = "config")]
 pub use rebrand::verify_config::{
-    DEFAULT_FIELDS, EqualFieldsPolicy, KNOWN_FIELDS, VerifyConfig, parse_verify_config,
+    DEFAULT_FIELDS, EqualFieldsPolicy, KNOWN_FIELDS, VerifyConfig, load_verify_config,
+    parse_verify_config,
 };
 #[cfg(feature = "config")]
 pub use secrets::FileCredentialStore;

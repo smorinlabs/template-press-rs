@@ -26,6 +26,9 @@
 
 mod app;
 mod args;
+mod check_tools_cmd;
+#[cfg(unix)]
+mod clean_cmd;
 mod clipboard;
 mod color;
 mod crash_sink;
@@ -33,9 +36,13 @@ mod exit;
 mod output;
 mod pager;
 mod prompter;
+#[cfg(unix)]
+mod rebrand_cmd;
 mod rich;
 mod spinner;
 mod telemetry;
+#[cfg(unix)]
+mod verify_cmd;
 
 pub use app::{
     CliError, CliRuntime, PortFactory, ResolvedTelemetryConfig, TelemetryHook, TerminalState,
@@ -76,3 +83,5 @@ pub use telemetry::{
     level_to_env_filter, level_to_filter, resolve_console_level, resolve_log_file,
     resolve_log_format,
 };
+#[cfg(unix)]
+pub use verify_cmd::run_verify_with_sync;

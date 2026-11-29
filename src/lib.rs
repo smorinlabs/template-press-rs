@@ -101,11 +101,11 @@ pub use template_press_rs_core::{
     frozen_remove_command_conflicts, get_config_value, has_uncommitted_changes, hunt_occurs,
     identity_row_rewriter, inferred_target_paths, invalidate_receipt, load_answers, load_config,
     load_identity_toml, load_rules, load_selected_rules, load_source_config, load_stub_content,
-    manifest_warnings, matching_hunts, merge_tables_recursive, mismatches, named_target_files,
-    node_proposal, parse_verify_config, plan_edits, plan_regenerate_commands, prefix_only_warnings,
-    preflight_receipt, read_cargo_facts, read_config_file_key, read_node_manifest,
-    read_reset_target_text, receipt_binding_problem, receipt_present, regenerate_suggestion,
-    removal_coverage_warnings, removal_receipt_metadata, removal_rules_view,
+    load_verify_config, manifest_warnings, matching_hunts, merge_tables_recursive, mismatches,
+    named_target_files, node_proposal, parse_verify_config, plan_edits, plan_regenerate_commands,
+    prefix_only_warnings, preflight_receipt, py_repr, read_cargo_facts, read_config_file_key,
+    read_node_manifest, read_reset_target_text, receipt_binding_problem, receipt_present,
+    regenerate_suggestion, removal_coverage_warnings, removal_receipt_metadata, removal_rules_view,
     remove_command_conflicts, removed_files_from_receipt, render_clean_paths, render_edit_plan,
     render_frozen_remove_plan, render_ignored_languages, render_leak_report,
     render_regenerate_plan, render_remove_plan, render_replace_pattern, render_reset_plan,
@@ -172,8 +172,8 @@ pub use template_press_rs_core::{
 };
 #[cfg(unix)]
 pub use template_press_rs_core::{
-    capture_surface_snapshot, chmod_nofollow, parse_ls_files, read_regular_nofollow,
-    readlink_nofollow, rewrite_surface_texts,
+    capture_surface_snapshot, chmod_nofollow, ignored_directories, parse_ls_files,
+    read_regular_nofollow, readlink_nofollow, rewrite_surface_texts,
 };
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
 pub use template_press_rs_core::{rename_noreplace, require_rename_noreplace_support};

@@ -8,6 +8,8 @@ README.md
 build.rs
 src/app.rs
 src/args.rs
+src/check_tools_cmd.rs
+src/clean_cmd.rs
 src/clipboard.rs
 src/color.rs
 src/crash_sink.rs
@@ -17,6 +19,8 @@ src/main.rs
 src/output.rs
 src/pager.rs
 src/prompter.rs
+src/rebrand_cmd.rs
 src/rich.rs
 src/spinner.rs
 src/telemetry.rs
+src/verify_cmd.rs

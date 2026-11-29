@@ -5,10 +5,13 @@
 //! and source-anchored `[[verify.ignore]]` rules without performing file I/O.
 
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
 
 use super::clean::py_repr;
 use super::identity::{REQUIRED_FIELDS, ValidationError};
 use super::ignores::Ignore;
+use super::rules::RULES_REL;
 
 /// Every identity field `press verify` may scan for.
 pub const KNOWN_FIELDS: &[&str] = &[
@@ -279,6 +282,20 @@ pub fn parse_verify_config(raw: Option<&toml::Value>) -> Result<VerifyConfig, Va
     })
 }
 
+/// Load and parse the `[verify]` table from `<target>/press/press-rules.toml`, defaulting when
+/// the file or `[verify]` table is absent.
+pub fn load_verify_config(target: &Path) -> Result<VerifyConfig, ValidationError> {
+    let path = target.join(RULES_REL);
+    if !path.is_file() {
+        return parse_verify_config(None);
+    }
+    let raw = fs::read_to_string(&path)
+        .map_err(|err| ValidationError::new(format!("cannot read {}: {err}", path.display())))?;
+    let parsed: toml::Table = toml::from_str(&raw)
+        .map_err(|err| ValidationError::new(format!("invalid {}: {err}", path.display())))?;
+    parse_verify_config(parsed.get("verify"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DEFAULT_FIELDS, EqualFieldsPolicy, VerifyConfig, parse_verify_config};
@@ -341,5 +358,26 @@ reason = "historical note"
                 "expected error for:\n{raw}"
             );
         }
+
+        // load_verify_config: absent file defaults; valid file loads; malformed TOML errors.
+        let td = tempfile::TempDir::new().expect("tempdir");
+        assert_eq!(
+            super::load_verify_config(td.path()).expect("default"),
+            VerifyConfig::default()
+        );
+        std::fs::create_dir_all(td.path().join("press")).expect("mk");
+        std::fs::write(
+            td.path().join("press/press-rules.toml"),
+            "[verify]\nequal_fields = \"error\"\n",
+        )
+        .expect("w");
+        assert_eq!(
+            super::load_verify_config(td.path())
+                .expect("loaded")
+                .equal_fields,
+            EqualFieldsPolicy::Error
+        );
+        std::fs::write(td.path().join("press/press-rules.toml"), "not = [toml").expect("bad");
+        assert!(super::load_verify_config(td.path()).is_err());
     }
 }

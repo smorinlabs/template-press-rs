@@ -1,0 +1,16 @@
+---
+source: crates/cli/tests/help_snapshots.rs
+expression: help
+---
+Verify that a template repository self-presses cleanly in an isolated sandbox
+
+Usage: tpress verify [OPTIONS]
+
+Options:
+      --target <PATH>
+          Path to the target Git repository
+          
+          [default: .]
+
+  -h, --help
+          Print help

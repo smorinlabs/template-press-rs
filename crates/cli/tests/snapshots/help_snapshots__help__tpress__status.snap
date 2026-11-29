@@ -1,0 +1,11 @@
+---
+source: crates/cli/tests/help_snapshots.rs
+expression: help
+---
+Report a target repository's provisioned state (reserved for the Provision phase)
+
+Usage: tpress status
+
+Options:
+  -h, --help
+          Print help

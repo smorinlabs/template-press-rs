@@ -4,7 +4,17 @@
 //! (replacing Python's lookaround/inline-flag regex with `regex` + explicit UTF-8/ASCII
 //! boundary and lower->UPPER camelCase transition checks).
 
-use regex::RegexBuilder;
+use std::collections::HashMap;
+use std::sync::{LazyLock, RwLock};
+
+use regex::{Regex, RegexBuilder};
+
+const REGEX_CACHE_LIMIT: usize = 512;
+
+type MatcherRegexCache = HashMap<(String, bool), Option<Regex>>;
+
+static REGEX_CACHE: LazyLock<RwLock<MatcherRegexCache>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
 
 /// Matching posture for [`find_occurrences`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,9 +73,15 @@ fn find_boundary_match_from(
     None
 }
 
-fn build_matcher_regex(value: &str, mode: MatchMode) -> Option<regex::Regex> {
+pub(crate) fn build_matcher_regex(value: &str, mode: MatchMode) -> Option<Regex> {
     if value.is_empty() {
         return None;
+    }
+    let is_substring = mode == MatchMode::Substring;
+    if let Ok(cache) = REGEX_CACHE.read()
+        && let Some(cached) = cache.get(&(value.to_owned(), is_substring))
+    {
+        return cached.clone();
     }
     let pattern = match mode {
         MatchMode::Substring => regex::escape(value),
@@ -77,10 +93,17 @@ fn build_matcher_regex(value: &str, mode: MatchMode) -> Option<regex::Regex> {
             core
         }
     };
-    RegexBuilder::new(&pattern)
+    let compiled = RegexBuilder::new(&pattern)
         .case_insensitive(true)
         .build()
-        .ok()
+        .ok();
+    if let Ok(mut cache) = REGEX_CACHE.write() {
+        if cache.len() >= REGEX_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert((value.to_owned(), is_substring), compiled.clone());
+    }
+    compiled
 }
 
 /// Find the first occurrence of `value` in `text` at or after byte offset `from_byte`.

@@ -1,0 +1,11 @@
+---
+source: crates/cli/tests/help_snapshots.rs
+expression: help
+---
+Configure a target repository's features (reserved for the Provision phase)
+
+Usage: tpress provision
+
+Options:
+  -h, --help
+          Print help

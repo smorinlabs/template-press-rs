@@ -34,7 +34,7 @@ pub(crate) fn is_printable_char(ch: char) -> bool {
 
 /// Python-compatible single-quoted `repr()` for strings (escapes control chars and backslashes).
 #[must_use]
-pub(crate) fn py_repr(value: &str) -> String {
+pub fn py_repr(value: &str) -> String {
     let use_double = value.contains('\'') && !value.contains('"');
     let quote = if use_double { '"' } else { '\'' };
     let mut out = String::with_capacity(value.len() + 2);
