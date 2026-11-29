@@ -6,12 +6,14 @@
 //!
 //! Overriding invariant: nothing is written, renamed, or deleted outside the intended root.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+#[cfg(unix)]
+use std::sync::{Arc, RwLock};
 
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -666,6 +668,341 @@ pub fn readlink_nofollow(path: &Path) -> Result<String, SafetyError> {
     Ok(link)
 }
 
+#[cfg(unix)]
+const DIR_FD_CACHE_LIMIT: usize = 96;
+
+/// Bounded worker count for zero-dependency `std::thread::scope` read/copy fan-out.
+#[cfg(unix)]
+pub(crate) fn parallel_worker_count(len: usize) -> usize {
+    if len < 64 {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(1)
+        .min(8)
+        .min(len / 32)
+        .max(1)
+}
+
+/// Thread-safe, bounded, root-pinned directory-fd cache for fast `O_NOFOLLOW` traversal (M7 Track B).
+///
+/// Opens the canonicalized root directory once via `/` component-by-component `O_NOFOLLOW | O_DIRECTORY`,
+/// caches up to 96 relative subdirectory `OwnedFd`s (well below macOS's default 256 `RLIMIT_NOFILE`),
+/// and performs every relative read/stat/create pinned to its parent directory fd without walking from `/`.
+#[cfg(unix)]
+pub(crate) struct DirFdCache {
+    root_abs: PathBuf,
+    root_fd: Arc<rustix::fd::OwnedFd>,
+    dirs: RwLock<HashMap<PathBuf, Arc<rustix::fd::OwnedFd>>>,
+}
+
+#[cfg(unix)]
+impl DirFdCache {
+    /// Open and pin `root` with component-by-component `O_NOFOLLOW | O_DIRECTORY`.
+    pub(crate) fn open(root: &Path) -> Result<Self, SafetyError> {
+        let root_abs = resolve_path_non_strict(root)?;
+        let dir_flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::DIRECTORY;
+        let mut cur = rustix::fs::openat(CWD, "/", dir_flags, Mode::empty())
+            .errno_ctx("open root directory", Path::new("/"))?;
+        for comp in root_abs.components() {
+            match comp {
+                Component::RootDir => {}
+                Component::Normal(part) => {
+                    cur = match rustix::fs::openat(&cur, part, dir_flags, Mode::empty()) {
+                        Ok(next) => next,
+                        Err(Errno::NOENT) => {
+                            return Err(SafetyError::NotFound {
+                                path: root_abs.clone(),
+                            });
+                        }
+                        Err(Errno::LOOP | Errno::NOTDIR) => {
+                            return Err(SafetyError::Containment {
+                                detail: format!(
+                                    "non-real directory in root path: {}",
+                                    root_abs.display()
+                                ),
+                            });
+                        }
+                        Err(err) => return Err(err).errno_ctx("openat root component", &root_abs),
+                    };
+                }
+                other => {
+                    return Err(SafetyError::Containment {
+                        detail: format!(
+                            "non-normal component {other:?} in root path {}",
+                            root_abs.display()
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(Self {
+            root_abs,
+            root_fd: Arc::new(cur),
+            dirs: RwLock::new(HashMap::new()),
+        })
+    }
+
+    fn split_rel<'a>(
+        &self,
+        rel: &'a Path,
+    ) -> Result<(Vec<&'a std::ffi::OsStr>, &'a std::ffi::OsStr), SafetyError> {
+        let mut parts = Vec::new();
+        for comp in rel.components() {
+            match comp {
+                Component::Normal(part) => parts.push(part),
+                Component::CurDir => {}
+                other => {
+                    return Err(SafetyError::Containment {
+                        detail: format!(
+                            "non-normal path component {other:?} under {}",
+                            self.root_abs.display()
+                        ),
+                    });
+                }
+            }
+        }
+        let Some((&leaf, ancestors)) = parts.split_last() else {
+            return Err(SafetyError::Violation {
+                detail: format!(
+                    "relative leaf path is empty under {}",
+                    self.root_abs.display()
+                ),
+            });
+        };
+        Ok((ancestors.to_vec(), leaf))
+    }
+
+    fn open_rel_dir(
+        &self,
+        ancestors: &[&std::ffi::OsStr],
+        create: bool,
+    ) -> Result<Arc<rustix::fd::OwnedFd>, SafetyError> {
+        if ancestors.is_empty() {
+            return Ok(Arc::clone(&self.root_fd));
+        }
+        let mut full_rel = PathBuf::new();
+        for part in ancestors {
+            full_rel.push(part);
+        }
+        if let Ok(cache) = self.dirs.read()
+            && let Some(fd) = cache.get(&full_rel)
+        {
+            return Ok(Arc::clone(fd));
+        }
+
+        let dir_flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::DIRECTORY;
+        // Start from the deepest cached ancestor if present.
+        let mut cur_fd = Arc::clone(&self.root_fd);
+        let mut start_idx = 0usize;
+        if let Ok(cache) = self.dirs.read() {
+            let mut prefix = full_rel.clone();
+            for idx in (1..ancestors.len()).rev() {
+                prefix.pop();
+                if let Some(fd) = cache.get(&prefix) {
+                    cur_fd = Arc::clone(fd);
+                    start_idx = idx;
+                    break;
+                }
+            }
+        }
+
+        let mut cur_rel = PathBuf::new();
+        for part in &ancestors[..start_idx] {
+            cur_rel.push(part);
+        }
+        for part in &ancestors[start_idx..] {
+            cur_rel.push(part);
+            let next_res = rustix::fs::openat(&*cur_fd, *part, dir_flags, Mode::empty());
+            let next_fd = match next_res {
+                Ok(fd) => fd,
+                Err(Errno::NOENT) if create => {
+                    match rustix::fs::mkdirat(&*cur_fd, *part, Mode::from_raw_mode(0o700)) {
+                        Ok(()) | Err(Errno::EXIST) => {}
+                        Err(err) => {
+                            return Err(err).errno_ctx("mkdirat", &self.root_abs.join(&cur_rel));
+                        }
+                    }
+                    match rustix::fs::openat(&*cur_fd, *part, dir_flags, Mode::empty()) {
+                        Ok(fd) => fd,
+                        Err(Errno::LOOP | Errno::NOTDIR) => {
+                            return Err(SafetyError::Containment {
+                                detail: format!(
+                                    "non-real ancestor directory: {}",
+                                    self.root_abs.join(&cur_rel).display()
+                                ),
+                            });
+                        }
+                        Err(err) => {
+                            return Err(err)
+                                .errno_ctx("openat created dir", &self.root_abs.join(&cur_rel));
+                        }
+                    }
+                }
+                Err(Errno::NOENT) => {
+                    return Err(SafetyError::NotFound {
+                        path: self.root_abs.join(&cur_rel),
+                    });
+                }
+                Err(Errno::LOOP | Errno::NOTDIR) => {
+                    return Err(SafetyError::Containment {
+                        detail: format!(
+                            "non-real ancestor in read source: {}",
+                            self.root_abs.join(&cur_rel).display()
+                        ),
+                    });
+                }
+                Err(err) => {
+                    return Err(err).errno_ctx("openat ancestor", &self.root_abs.join(&cur_rel));
+                }
+            };
+            let arc = Arc::new(next_fd);
+            if let Ok(mut cache) = self.dirs.write() {
+                if cache.len() >= DIR_FD_CACHE_LIMIT {
+                    cache.clear();
+                }
+                cache.insert(cur_rel.clone(), Arc::clone(&arc));
+            }
+            cur_fd = arc;
+        }
+        Ok(cur_fd)
+    }
+
+    /// Ensure relative directory `rel_dir` exists beneath root without following symlinks.
+    #[cfg(any(feature = "config", test))]
+    pub(crate) fn ensure_dir(
+        &self,
+        rel_dir: &Path,
+    ) -> Result<Arc<rustix::fd::OwnedFd>, SafetyError> {
+        let mut parts = Vec::new();
+        for comp in rel_dir.components() {
+            match comp {
+                Component::Normal(part) => parts.push(part),
+                Component::CurDir => {}
+                other => {
+                    return Err(SafetyError::Containment {
+                        detail: format!(
+                            "non-normal dir component {other:?} under {}",
+                            self.root_abs.display()
+                        ),
+                    });
+                }
+            }
+        }
+        self.open_rel_dir(&parts, true)
+    }
+
+    /// Read a regular file relative to root with `O_NOFOLLOW | O_NONBLOCK` + post-read `(dev, ino)` check.
+    pub(crate) fn read_regular_nofollow(&self, rel: &Path) -> Result<Vec<u8>, SafetyError> {
+        let (ancestors, leaf) = self.split_rel(rel)?;
+        let parent_fd = self.open_rel_dir(&ancestors, false)?;
+        let full = self.root_abs.join(rel);
+        let leaf_flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+        let fd = match rustix::fs::openat(&*parent_fd, leaf, leaf_flags, Mode::empty()) {
+            Ok(fd) => fd,
+            Err(Errno::NOENT) => return Err(SafetyError::NotFound { path: full }),
+            Err(Errno::LOOP) => return Err(SafetyError::NonRegularFile { path: full }),
+            Err(err) => return Err(err).errno_ctx("openat leaf", &full),
+        };
+        let opened = rustix::fs::fstat(&fd).errno_ctx("fstat", &full)?;
+        if FileType::from_raw_mode(opened.st_mode) != FileType::RegularFile {
+            return Err(SafetyError::NonRegularFile { path: full });
+        }
+
+        let cap = usize::try_from(opened.st_size).unwrap_or(0);
+        let mut file = File::from(fd);
+        let mut data = Vec::with_capacity(cap);
+        file.read_to_end(&mut data).io_ctx("read", &full)?;
+
+        let current = rustix::fs::statat(&*parent_fd, leaf, AtFlags::SYMLINK_NOFOLLOW).ok();
+        let unchanged = current.is_some_and(|st| {
+            FileType::from_raw_mode(st.st_mode) == FileType::RegularFile
+                && st.st_dev == opened.st_dev
+                && st.st_ino == opened.st_ino
+        });
+        if !unchanged {
+            return Err(SafetyError::Violation {
+                detail: format!("read source changed while reading: {}", full.display()),
+            });
+        }
+        Ok(data)
+    }
+
+    /// Read a symlink target relative to root without following any ancestor or leaf symlink.
+    pub(crate) fn readlink_nofollow(&self, rel: &Path) -> Result<String, SafetyError> {
+        let (ancestors, leaf) = self.split_rel(rel)?;
+        let parent_fd = self.open_rel_dir(&ancestors, false)?;
+        let full = self.root_abs.join(rel);
+        let before = match rustix::fs::statat(&*parent_fd, leaf, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            Err(Errno::NOENT) => return Err(SafetyError::NotFound { path: full }),
+            Err(other) => return Err(other).errno_ctx("statat", &full),
+        };
+        if FileType::from_raw_mode(before.st_mode) != FileType::Symlink {
+            return Err(SafetyError::Violation {
+                detail: format!(
+                    "no-follow readlink source is not a symlink: {}",
+                    full.display()
+                ),
+            });
+        }
+        let link_cstr =
+            rustix::fs::readlinkat(&*parent_fd, leaf, Vec::new()).errno_ctx("readlinkat", &full)?;
+        let Ok(link) = link_cstr.into_string() else {
+            return Err(SafetyError::Violation {
+                detail: format!("symlink target is not valid UTF-8: {}", full.display()),
+            });
+        };
+        let current = rustix::fs::statat(&*parent_fd, leaf, AtFlags::SYMLINK_NOFOLLOW).ok();
+        let unchanged = current.is_some_and(|st| {
+            FileType::from_raw_mode(st.st_mode) == FileType::Symlink
+                && st.st_dev == before.st_dev
+                && st.st_ino == before.st_ino
+        });
+        if !unchanged {
+            return Err(SafetyError::Violation {
+                detail: format!("readlink source changed while reading: {}", full.display()),
+            });
+        }
+        Ok(link)
+    }
+
+    /// Create a brand-new regular file exclusively (`O_CREAT | O_EXCL | O_NOFOLLOW`) inside a
+    /// fresh owned sandbox directory, pinned to its parent directory fd.
+    #[cfg(any(feature = "config", test))]
+    pub(crate) fn create_exclusive_file(
+        &self,
+        rel: &Path,
+        data: &[u8],
+        sync: FsyncPolicy,
+    ) -> Result<(), SafetyError> {
+        let (ancestors, leaf) = self.split_rel(rel)?;
+        let parent_fd = self.open_rel_dir(&ancestors, true)?;
+        let full = self.root_abs.join(rel);
+        let flags =
+            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let fd = rustix::fs::openat(&*parent_fd, leaf, flags, Mode::from_raw_mode(0o644))
+            .errno_ctx("openat exclusive create", &full)?;
+        let mut file = File::from(fd);
+        file.write_all(data).io_ctx("write sandbox file", &full)?;
+        if sync == FsyncPolicy::Sync {
+            rustix::fs::fsync(&file).errno_ctx("fsync sandbox file", &full)?;
+        }
+        Ok(())
+    }
+
+    /// Create a symlink at `rel` pinned to its verified parent directory fd.
+    #[cfg(any(feature = "config", test))]
+    pub(crate) fn create_symlink(&self, rel: &Path, link_target: &str) -> Result<(), SafetyError> {
+        let (ancestors, leaf) = self.split_rel(rel)?;
+        let parent_fd = self.open_rel_dir(&ancestors, true)?;
+        let full = self.root_abs.join(rel);
+        rustix::fs::symlinkat(link_target, &*parent_fd, leaf)
+            .errno_ctx("create sandbox symlink", &full)
+    }
+}
+
 fn atomic_write_bytes(path: &Path, data: &[u8], sync: FsyncPolicy) -> Result<(), SafetyError> {
     let Some(parent) = path.parent() else {
         return Err(SafetyError::Containment {
@@ -682,6 +1019,9 @@ fn atomic_write_bytes(path: &Path, data: &[u8], sync: FsyncPolicy) -> Result<(),
     tmp.write_all(data).io_ctx("write temp file for", path)?;
     tmp.flush().io_ctx("flush temp file for", path)?;
     if sync == FsyncPolicy::Sync {
+        #[cfg(unix)]
+        rustix::fs::fsync(tmp.as_file()).errno_ctx("fsync temp file for", path)?;
+        #[cfg(not(unix))]
         tmp.as_file()
             .sync_all()
             .io_ctx("fsync temp file for", path)?;
@@ -1880,5 +2220,109 @@ mod tests {
         assert!(super::read_bytes_io(&missing, "read").is_err());
         assert!(super::remove_file_io(&missing, "unlink").is_err());
         assert!(super::read_dir_entries_io(&missing).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dir_fd_cache_enforces_nofollow_containment_and_eviction() {
+        let td = TempDir::new().expect("tempdir");
+        let root = fs::canonicalize(td.path()).expect("canon");
+        let cache = super::DirFdCache::open(&root).expect("open cache");
+
+        assert_eq!(super::parallel_worker_count(10), 1);
+        assert!(super::parallel_worker_count(128) >= 1);
+
+        // Create nested dirs and files exclusively with Sync and SkipSync, plus a symlink.
+        cache
+            .create_exclusive_file(Path::new("a/b/one.txt"), b"hello", FsyncPolicy::Sync)
+            .expect("create sync");
+        cache
+            .create_exclusive_file(Path::new("a/b/two.txt"), b"world", FsyncPolicy::SkipSync)
+            .expect("create skip");
+        cache
+            .create_symlink(Path::new("a/b/link.txt"), "one.txt")
+            .expect("create sym");
+        assert_eq!(
+            cache
+                .read_regular_nofollow(Path::new("a/b/one.txt"))
+                .expect("read one"),
+            b"hello"
+        );
+        assert_eq!(
+            cache
+                .readlink_nofollow(Path::new("a/b/link.txt"))
+                .expect("readlink"),
+            "one.txt"
+        );
+
+        // Non-regular leaf (symlink or dir), missing file, non-symlink readlink, and `..` refused.
+        assert!(
+            cache
+                .read_regular_nofollow(Path::new("a/b/link.txt"))
+                .is_err()
+        );
+        assert!(cache.read_regular_nofollow(Path::new("a/b")).is_err());
+        assert!(
+            cache
+                .read_regular_nofollow(Path::new("a/b/nope.txt"))
+                .is_err()
+        );
+        assert!(cache.readlink_nofollow(Path::new("a/b/one.txt")).is_err());
+        assert!(cache.readlink_nofollow(Path::new("a/b/nope.txt")).is_err());
+        assert!(cache.read_regular_nofollow(Path::new("../escape")).is_err());
+        assert!(cache.read_regular_nofollow(Path::new("")).is_err());
+        assert!(cache.ensure_dir(Path::new("../bad")).is_err());
+
+        // Symlink ancestor refused on both read and ensure_dir.
+        symlink(root.join("a"), root.join("sym_dir")).expect("sym_dir");
+        assert!(
+            cache
+                .read_regular_nofollow(Path::new("sym_dir/b/one.txt"))
+                .is_err()
+        );
+        assert!(cache.ensure_dir(Path::new("sym_dir/sub")).is_err());
+
+        // Non-directory root is refused by DirFdCache::open (`O_DIRECTORY`).
+        assert!(super::DirFdCache::open(&root.join("a/b/one.txt")).is_err());
+
+        // CurDir normalization, missing ancestor, non-dir ancestor on create, and EEXIST leaf.
+        assert_eq!(
+            cache
+                .read_regular_nofollow(Path::new("./a/b/one.txt"))
+                .expect("read via curdir"),
+            b"hello"
+        );
+        assert!(cache.ensure_dir(Path::new("./a/sub_cur")).is_ok());
+        assert!(
+            cache
+                .read_regular_nofollow(Path::new("no_such_dir/file.txt"))
+                .is_err()
+        );
+        assert!(cache.ensure_dir(Path::new("a/b/one.txt/child")).is_err());
+        assert!(
+            cache
+                .create_exclusive_file(Path::new("a/b/one.txt/child"), b"x", FsyncPolicy::SkipSync)
+                .is_err()
+        );
+        assert!(
+            cache
+                .create_exclusive_file(Path::new("a/b/one.txt"), b"dup", FsyncPolicy::SkipSync)
+                .is_err()
+        );
+
+        // Missing root fails open.
+        assert!(super::DirFdCache::open(&root.join("missing_root")).is_err());
+
+        // Exceed DIR_FD_CACHE_LIMIT to exercise cache clear/eviction cleanly.
+        for i in 0..(super::DIR_FD_CACHE_LIMIT + 4) {
+            let rel = PathBuf::from(format!("many/d{i:03}"));
+            let _ = cache.ensure_dir(&rel).expect("ensure many");
+        }
+        assert_eq!(
+            cache
+                .read_regular_nofollow(Path::new("a/b/two.txt"))
+                .expect("read after evict"),
+            b"world"
+        );
     }
 }

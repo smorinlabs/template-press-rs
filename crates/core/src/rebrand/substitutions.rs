@@ -28,7 +28,7 @@ use super::inventory::{
     select_content_rewrite_entries, select_rename_entries, select_symlink_entries,
 };
 #[cfg(unix)]
-use super::inventory::{capture_surface_snapshot, rewrite_surface_texts};
+use super::inventory::{capture_surface_snapshot, rewrite_surface_texts_with_snapshot};
 use super::keep_names::{
     KeepCheck, RewrittenForms, RowTokenMatcher, Span, check_keep_surfaces, component_kept_spans,
     disjoint_from_kept, disjoint_matches, find_outside_kept, kept_spans, loses_kept_name,
@@ -496,6 +496,68 @@ fn rewrite_outside_kept(
 }
 
 /// Apply `rows` in order to `text`, preserving `keep_names`; returns updated text and rows that changed it.
+fn validate_rewrite_row(row: &RenderedSubstitution) -> Result<(), ValidationError> {
+    if row.provenance[0].kind == ProvenanceKind::ManifestName
+        || row.package_value.is_some()
+        || row.matcher.algorithm == MatcherKind::Literal
+        || row.matcher.substring
+    {
+        return Ok(());
+    }
+    if row.matcher.algorithm != MatcherKind::Conservative {
+        return Err(ValidationError::new(format!(
+            "rewrite row {} uses non-rewrite matcher {:?}",
+            row.row_id,
+            row.matcher.algorithm.as_str()
+        )));
+    }
+    if row.matcher.identity_field.is_none() {
+        return Err(ValidationError::new(format!(
+            "rewrite row {} has no identity field",
+            row.row_id
+        )));
+    }
+    Ok(())
+}
+
+/// Apply compiled content rows to `text` without cloning when untouched (`Cow::Borrowed`).
+pub(crate) fn rewrite_file_cow<'a, 't, I>(
+    rows: I,
+    text: &'t str,
+    keep_names: &[String],
+) -> Result<(std::borrow::Cow<'t, str>, Vec<&'a RenderedSubstitution>), ValidationError>
+where
+    I: IntoIterator<Item = &'a RenderedSubstitution>,
+{
+    let mut kept: Option<Vec<Span>> = if keep_names.is_empty() {
+        Some(Vec::new())
+    } else {
+        None
+    };
+    let mut current = std::borrow::Cow::Borrowed(text);
+    let mut changed = Vec::new();
+    for row in rows {
+        validate_rewrite_row(row)?;
+        if !row.from_value.is_empty() && !current.contains(&row.from_value) {
+            continue;
+        }
+        let active_kept = kept.get_or_insert_with(|| kept_spans(&current, keep_names));
+        let updated = if active_kept.is_empty() {
+            rewrite_with_row(row, &current)?
+        } else {
+            let (u, next_kept) = rewrite_outside_kept(row, &current, active_kept)?;
+            *active_kept = next_kept;
+            u
+        };
+        if updated != current.as_ref() {
+            changed.push(row);
+            current = std::borrow::Cow::Owned(updated);
+        }
+    }
+    Ok((current, changed))
+}
+
+/// Apply compiled content rows in order to `text`, respecting `keep_names`.
 pub fn rewrite_file<'a, I>(
     rows: I,
     text: &str,
@@ -504,27 +566,8 @@ pub fn rewrite_file<'a, I>(
 where
     I: IntoIterator<Item = &'a RenderedSubstitution>,
 {
-    let mut kept = if keep_names.is_empty() {
-        Vec::new()
-    } else {
-        kept_spans(text, keep_names)
-    };
-    let mut current = text.to_owned();
-    let mut changed = Vec::new();
-    for row in rows {
-        let updated = if kept.is_empty() {
-            rewrite_with_row(row, &current)?
-        } else {
-            let (u, next_kept) = rewrite_outside_kept(row, &current, &kept)?;
-            kept = next_kept;
-            u
-        };
-        if updated != current {
-            changed.push(row);
-            current = updated;
-        }
-    }
-    Ok((current, changed))
+    let (out, changed) = rewrite_file_cow(rows, text, keep_names)?;
+    Ok((out.into_owned(), changed))
 }
 
 /// Apply one row's rewrite matcher directly to `text`.
@@ -3675,18 +3718,41 @@ pub fn check_target_keep_names(
     removed: &BTreeSet<String>,
     languages: &[Language],
 ) -> Result<KeepCheck, SubstitutionError> {
+    check_target_keep_names_with_snapshot(
+        target,
+        source,
+        destination,
+        rules,
+        removed,
+        languages,
+        None,
+    )
+}
+
+/// Snapshot-reusing variant of [`check_target_keep_names`].
+#[cfg(unix)]
+pub fn check_target_keep_names_with_snapshot(
+    target: &Path,
+    source: &Identity,
+    destination: &Identity,
+    rules: &Rules,
+    removed: &BTreeSet<String>,
+    languages: &[Language],
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<KeepCheck, SubstitutionError> {
     let mut rows = declared_rows(source, destination, rules)?;
     rows.extend(identity_rows(source, destination, rules, Some(target))?);
     rows.extend(hyphen_rows(source, destination, Some(target), rules));
     let compiled = compiled_rows(source, destination, Some(target), rules)?;
 
     let rc = root_control_set();
-    let surfaces = rewrite_surface_texts(
+    let surfaces = rewrite_surface_texts_with_snapshot(
         target,
         &rules.exclude_files,
         &rules.exclude_dirs,
         &rc,
         removed,
+        snapshot,
     )?;
     let dep_names = checked_dependency_names(target, rules, removed);
     let cargo_dep_names = checked_cargo_dependency_names(target, source, removed, languages)?;
@@ -5016,5 +5082,48 @@ mod tests {
             "src/lib.rs:1",
         );
         assert!(line_diff[0].contains("changes its line count"));
+    }
+
+    #[test]
+    fn check_target_keep_names_with_snapshot_handles_symlinks() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = fs::canonicalize(tmp.path()).expect("canon");
+        let repo = base.join("repo");
+        fs::create_dir_all(repo.join("src")).expect("src");
+        fs::write(repo.join("src/app.py"), "x = 'demo_widget'\n").expect("app");
+        std::os::unix::fs::symlink("../demo_widget_outside", repo.join("src/escaping_link"))
+            .expect("escaping link");
+        std::os::unix::fs::symlink("/abs/demo_widget_out", repo.join("src/abs_link"))
+            .expect("abs link");
+        std::os::unix::fs::symlink("demo_widget_local.py", repo.join("src/local_link"))
+            .expect("local link");
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["config", "user.email", "t@example.com"]);
+        git(&repo, &["config", "user.name", "Test"]);
+        git(
+            &repo,
+            &[
+                "add",
+                "src/app.py",
+                "src/escaping_link",
+                "src/abs_link",
+                "src/local_link",
+            ],
+        );
+        git(&repo, &["commit", "-q", "-m", "init"]);
+
+        let snap = capture_surface_snapshot(&repo).expect("snap");
+        let res = super::check_target_keep_names_with_snapshot(
+            &repo,
+            &src_id(),
+            &dst_id(),
+            &Rules::default(),
+            &BTreeSet::new(),
+            &[],
+            Some(&snap),
+        )
+        .expect("keep check with snapshot");
+        assert!(res.undeclared.is_empty());
+        assert!(res.stale.is_empty());
     }
 }

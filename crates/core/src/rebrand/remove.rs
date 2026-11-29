@@ -315,6 +315,7 @@ fn freeze_directory(
     declaration: &RemoveDirRule,
     current_dir: &str,
     prior: Option<&DirectoryRemoval>,
+    snapshot: &SurfaceSnapshot,
 ) -> Result<DirectoryRemoval, SubstitutionError> {
     let root = target.join(current_dir);
     assert_under_root(&root, target)?;
@@ -451,9 +452,9 @@ fn freeze_directory(
         }
     }
 
-    let snapshot = capture_surface_snapshot(target)?;
     let prefix = format!("{current_dir}/");
     let root_part_count = current_dir.split('/').filter(|p| !p.is_empty()).count();
+    let mut checked_prefixes: BTreeSet<String> = BTreeSet::new();
     for entry in &snapshot.entries {
         let rel = entry.rel_posix();
         let entry_parts: Vec<&str> = rel.split('/').collect();
@@ -464,7 +465,11 @@ fn freeze_directory(
         {
             continue;
         }
-        let indexed_root = target.join(entry_parts[..root_part_count].join("/"));
+        let candidate_prefix = entry_parts[..root_part_count].join("/");
+        if !checked_prefixes.insert(candidate_prefix.clone()) {
+            continue;
+        }
+        let indexed_root = target.join(&candidate_prefix);
         if same_existing_directory(&indexed_root, &root) {
             return Err(SafetyError::Violation {
                 detail: format!(
@@ -523,7 +528,7 @@ fn freeze_directory(
         .into());
     }
     let all_members_set: BTreeSet<String> = present.union(&prior_missing).cloned().collect();
-    guard_directory_inputs(target, current_dir, &all_members_set, &snapshot)?;
+    guard_directory_inputs(target, current_dir, &all_members_set, snapshot)?;
 
     let problems = directory_status_problems(target, current_dir, &prior_missing, &present)?;
     if !problems.is_empty() {
@@ -687,79 +692,111 @@ pub fn plan_removals(
     mode: RemoveMode,
     legacy_removed: Option<&BTreeMap<String, String>>,
 ) -> Result<RemovalPlan, SubstitutionError> {
+    plan_removals_with_snapshot(
+        target,
+        rules,
+        source,
+        receipt_text,
+        mode,
+        legacy_removed,
+        None,
+    )
+}
+
+/// Snapshot-reusing variant of [`plan_removals`].
+#[cfg(unix)]
+pub fn plan_removals_with_snapshot(
+    target: &Path,
+    rules: &Rules,
+    source: &Identity,
+    receipt_text: Option<&str>,
+    mode: RemoveMode,
+    legacy_removed: Option<&BTreeMap<String, String>>,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<RemovalPlan, SubstitutionError> {
     let history = selected_directory_history(receipt_text, source, !rules.remove_dirs.is_empty())?;
     let history_by_dir: BTreeMap<&str, &DirectoryRemoval> =
         history.iter().map(|row| (row.dir.as_str(), row)).collect();
     let mut directories = Vec::new();
-    for declaration in &rules.remove_dirs {
-        for row in &history {
-            if declaration.dir != row.dir
-                && (paths_overlap(&declaration.dir, &row.dir)
-                    || paths_overlap(&declaration.dir, &row.current_dir))
-            {
-                return Err(SafetyError::Violation {
-                    detail: "directory declaration conflicts with recorded history aliases"
-                        .to_owned(),
-                }
-                .into());
+    if !rules.remove_dirs.is_empty() {
+        let owned_snapshot;
+        let shared_dir_snapshot = match snapshot {
+            Some(existing) => existing,
+            None => {
+                owned_snapshot = capture_surface_snapshot(target)?;
+                &owned_snapshot
             }
-        }
-        let prior = history_by_dir
-            .get(declaration.dir.as_str())
-            .map(|row| DirectoryRemoval {
-                dir: row.dir.clone(),
-                current_dir: row.current_dir.clone(),
-                reason: declaration.reason.clone(),
-                members: row
+        };
+        for declaration in &rules.remove_dirs {
+            for row in &history {
+                if declaration.dir != row.dir
+                    && (paths_overlap(&declaration.dir, &row.dir)
+                        || paths_overlap(&declaration.dir, &row.current_dir))
+                {
+                    return Err(SafetyError::Violation {
+                        detail: "directory declaration conflicts with recorded history aliases"
+                            .to_owned(),
+                    }
+                    .into());
+                }
+            }
+            let prior = history_by_dir
+                .get(declaration.dir.as_str())
+                .map(|row| DirectoryRemoval {
+                    dir: row.dir.clone(),
+                    current_dir: row.current_dir.clone(),
+                    reason: declaration.reason.clone(),
+                    members: row
+                        .members
+                        .iter()
+                        .map(|m| RemovalMember {
+                            reason: declaration.reason.clone(),
+                            ..m.clone()
+                        })
+                        .collect(),
+                });
+            if let Some(ref prev) = prior {
+                guard_directory_history(target, prev)?;
+            }
+            if mode == RemoveMode::Verify
+                && let Some(prev) = prior
+            {
+                let members: BTreeSet<String> = prev
                     .members
                     .iter()
-                    .map(|m| RemovalMember {
-                        reason: declaration.reason.clone(),
-                        ..m.clone()
-                    })
-                    .collect(),
-            });
-        if let Some(ref prev) = prior {
-            guard_directory_history(target, prev)?;
-        }
-        if mode == RemoveMode::Verify
-            && let Some(prev) = prior
-        {
-            let members: BTreeSet<String> = prev
-                .members
-                .iter()
-                .map(|m| m.current_file.clone())
-                .collect();
-            let snap = capture_surface_snapshot(target)?;
-            guard_directory_inputs(target, &prev.current_dir, &members, &snap)?;
-            directories.push(prev);
-            continue;
-        }
-        let mut current_dir = declaration.dir.clone();
-        if let Some(ref prev) = prior
-            && prev.current_dir != declaration.dir
-        {
-            let declared_path = target.join(&declaration.dir);
-            guard_frozen_remove_path(&declared_path, target)?;
-            if fs::symlink_metadata(&declared_path).is_ok() {
-                return Err(SafetyError::Violation {
-                    detail: format!(
-                        "remove directory {} conflicts with recorded current root {}; \
-                         restore a coherent root",
-                        py_repr(&declaration.dir),
-                        py_repr(&prev.current_dir)
-                    ),
-                }
-                .into());
+                    .map(|m| m.current_file.clone())
+                    .collect();
+                guard_directory_inputs(target, &prev.current_dir, &members, shared_dir_snapshot)?;
+                directories.push(prev);
+                continue;
             }
-            current_dir = prev.current_dir.clone();
+            let mut current_dir = declaration.dir.clone();
+            if let Some(ref prev) = prior
+                && prev.current_dir != declaration.dir
+            {
+                let declared_path = target.join(&declaration.dir);
+                guard_frozen_remove_path(&declared_path, target)?;
+                if fs::symlink_metadata(&declared_path).is_ok() {
+                    return Err(SafetyError::Violation {
+                        detail: format!(
+                            "remove directory {} conflicts with recorded current root {}; \
+                             restore a coherent root",
+                            py_repr(&declaration.dir),
+                            py_repr(&prev.current_dir)
+                        ),
+                    }
+                    .into());
+                }
+                current_dir = prev.current_dir.clone();
+            }
+            directories.push(freeze_directory(
+                target,
+                declaration,
+                &current_dir,
+                prior.as_ref(),
+                shared_dir_snapshot,
+            )?);
         }
-        directories.push(freeze_directory(
-            target,
-            declaration,
-            &current_dir,
-            prior.as_ref(),
-        )?);
     }
 
     let owned_legacy;
