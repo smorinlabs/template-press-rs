@@ -425,13 +425,17 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${GIT_TAG#v}"
+          tag_args=()
+          if [[ "${VERSION}" == *-* ]]; then
+            tag_args=(--tag next)
+          fi
           for plat in linux-x64 darwin-x64 darwin-arm64 win32-x64; do
             pkg="@smorinlabs/template-press-${plat}"
             if npm view "${pkg}@${VERSION}" version >/dev/null 2>&1; then
               echo "${pkg}@${VERSION} already published — skipping"
               continue
             fi
-            (cd "npm/platform/${plat}" && npm publish --access public)
+            (cd "npm/platform/${plat}" && npm publish --access public ${tag_args[@]+"${tag_args[@]}"})
           done
       - name: Publish unscoped template-press wrapper package
         shell: bash
@@ -440,8 +444,12 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${GIT_TAG#v}"
+          tag_args=()
+          if [[ "${VERSION}" == *-* ]]; then
+            tag_args=(--tag next)
+          fi
           if npm view "template-press@${VERSION}" version >/dev/null 2>&1; then
             echo "template-press@${VERSION} already published — skipping"
           else
-            (cd npm/template-press && npm publish)
+            (cd npm/template-press && npm publish ${tag_args[@]+"${tag_args[@]}"})
           fi

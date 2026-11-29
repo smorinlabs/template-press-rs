@@ -21,4 +21,18 @@ Checked-in `version` fields stay at `"0.0.0"`. At release time,
 extracts each platform's compiled `press` binary from the `build-wheels`
 artifacts, verifies `npm pack --dry-run` includes the expected executable,
 and publishes the platform packages before `template-press` via npm Trusted
-Publishing (OIDC).
+Publishing (OIDC). Prerelease versions (`vX.Y.Z-*`) publish under `--tag next`;
+stable versions use npm's default `latest` tag.
+
+## First-Time npm Bootstrap
+
+npm requires each package to exist on the registry before a Trusted Publisher
+can be attached. Before the first automated OIDC release:
+
+1. Publish a one-time `0.0.0` placeholder for each absent platform package
+   (`linux-x64`, `darwin-x64`, `darwin-arm64`, `win32-x64`) using the checked-in
+   manifests: `(cd npm/platform/<plat> && npm publish --access public)`.
+2. Register a GitHub Actions Trusted Publisher on npmjs.com for `template-press`
+   and all four `@smorinlabs/template-press-*` packages (owner `smorinlabs`,
+   repo `template-press-rs`, workflow `publish.yml`, environment `npm`) and
+   select **Allow npm publish** on each Trusted Publisher.
