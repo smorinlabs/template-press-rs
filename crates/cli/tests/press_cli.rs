@@ -600,11 +600,15 @@ command = {gen2_cmd}
         "# Changelog\n"
     );
     assert_eq!(
-        fs::read_to_string(repo.join("version.txt")).expect("ver"),
+        fs::read_to_string(repo.join("version.txt"))
+            .expect("ver")
+            .replace("\r\n", "\n"),
         "1.0.0\n"
     );
     assert_eq!(
-        fs::read_to_string(repo.join("gen.lock")).expect("lock"),
+        fs::read_to_string(repo.join("gen.lock"))
+            .expect("lock")
+            .replace("\r\n", "\n"),
         "locked acmelabs\n"
     );
     assert!(repo.join("press/press-receipt.toml").is_file());

@@ -581,10 +581,16 @@ fn secret_policy_precedence_redaction_and_0600_permissions() {
         .save(&Token::new(secret_stored))
         .expect("save stored credential");
 
-    // Created at 0600 (R56 AC3).
+    // Created at 0600 (R56 AC3) on Unix; Unchecked on Windows.
+    #[cfg(unix)]
     assert_eq!(
         inspect_file_permissions(&cred_path).expect("inspect"),
         PermissionCheck::Secure
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        inspect_file_permissions(&cred_path).expect("inspect"),
+        PermissionCheck::Unchecked
     );
     #[cfg(unix)]
     {

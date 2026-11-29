@@ -341,11 +341,15 @@ display_name = "Acme Tool"
         "# Changelog\n\n## Unreleased\n"
     );
     assert_eq!(
-        fs::read_to_string(repo.join("version.txt")).expect("ver"),
+        fs::read_to_string(repo.join("version.txt"))
+            .expect("ver")
+            .replace("\r\n", "\n"),
         "0.1.0\n"
     );
     assert_eq!(
-        fs::read_to_string(repo.join("uv.lock")).expect("lock"),
+        fs::read_to_string(repo.join("uv.lock"))
+            .expect("lock")
+            .replace("\r\n", "\n"),
         "name = \"acme-tool\"\n"
     );
     let readme = fs::read_to_string(repo.join("README.md")).expect("readme");
@@ -585,7 +589,7 @@ cli_name = "dp"
         r#"[[remove]]
 dir = "docs/internal"
 reason = "template internals"
-platforms = ["linux", "darwin"]
+platforms = ["linux", "darwin", "win32"]
 
 [[clean]]
 paths = [".cache_out"]

@@ -226,7 +226,7 @@ fn guard_directory_inputs(
         protected_inputs.push(("declared Git config include", path.as_path()));
     }
 
-    let resolved_root = fs::canonicalize(&root)
+    let resolved_root = crate::rebrand::safety::canonicalize_clean(&root)
         .unwrap_or_else(|_| std::path::absolute(&root).unwrap_or_else(|_| root.clone()));
     let root_stat = file_identity_follow(&root).ok();
 
@@ -234,9 +234,10 @@ fn guard_directory_inputs(
         if fs::symlink_metadata(input_path).is_err() {
             continue;
         }
-        let resolved_input = fs::canonicalize(input_path).unwrap_or_else(|_| {
-            std::path::absolute(input_path).unwrap_or_else(|_| input_path.to_path_buf())
-        });
+        let resolved_input =
+            crate::rebrand::safety::canonicalize_clean(input_path).unwrap_or_else(|_| {
+                std::path::absolute(input_path).unwrap_or_else(|_| input_path.to_path_buf())
+            });
         let mut under_root = resolved_input.starts_with(&resolved_root);
         if !under_root
             && let Some(rstat) = root_stat

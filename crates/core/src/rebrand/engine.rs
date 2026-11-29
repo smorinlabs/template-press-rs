@@ -1531,7 +1531,8 @@ fn retarget_planned_symlinks(
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
-    let target_root = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let target_root =
+        crate::rebrand::safety::canonicalize_clean(target).unwrap_or_else(|_| target.to_path_buf());
 
     for entry in &plan.source_entries {
         if entry.worktree_kind != WorktreeKind::Symlink {

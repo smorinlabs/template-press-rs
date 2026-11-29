@@ -813,7 +813,7 @@ pub fn cargo_manifest_files(target: &Path) -> Result<Vec<String>, ValidationErro
             }
             seen.insert(key);
             if through_symlink(&root, &dependency) {
-                let Ok(real) = fs::canonicalize(&dependency) else {
+                let Ok(real) = crate::rebrand::safety::canonicalize_clean(&dependency) else {
                     continue;
                 };
                 let real_key = rel_posix(&real, &root);

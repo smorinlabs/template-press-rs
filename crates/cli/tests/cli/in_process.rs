@@ -2036,7 +2036,12 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     });
 
     // Future singular relative_time buckets + format_file_link with spaces.
-    assert!(format_file_link(std::path::Path::new("/tmp/a b/c.toml"), true).contains("%20"));
+    let link_path = if cfg!(windows) {
+        std::path::Path::new(r"C:\tmp\a b\c.toml")
+    } else {
+        std::path::Path::new("/tmp/a b/c.toml")
+    };
+    assert!(format_file_link(link_path, true).contains("%20"));
     let now = 1_700_000_000_i64;
     assert_eq!(relative_time(now + 60, now), "in 1 minute");
     assert_eq!(relative_time(now + 3_600, now), "in 1 hour");

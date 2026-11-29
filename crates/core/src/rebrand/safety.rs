@@ -740,6 +740,13 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     path
 }
 
+/// Canonicalize `path` and strip Windows `\\?\` verbatim prefixes so it stays comparable with
+/// paths returned by [`resolve_path_non_strict`] and [`resolve_target_path`].
+#[cfg(feature = "config")]
+pub(crate) fn canonicalize_clean(path: &Path) -> io::Result<PathBuf> {
+    fs::canonicalize(path).map(strip_verbatim_prefix)
+}
+
 /// Resolve a CLI target path relative to `cwd` and strip Windows `\\?\` verbatim prefixes.
 #[must_use]
 pub fn resolve_target_path(cwd: &Path, raw: &Path) -> PathBuf {
@@ -1134,6 +1141,14 @@ fn read_regular_nofollow_windows_bounded(
 ) -> Result<Vec<u8>, SafetyError> {
     let absolute =
         strip_verbatim_prefix(std::path::absolute(path).io_ctx("resolve absolute path", path)?);
+    if absolute.file_name().is_none() {
+        return Err(SafetyError::Violation {
+            detail: format!(
+                "no-follow read requires a leaf path: {}",
+                absolute.display()
+            ),
+        });
+    }
     assert_absolute_ancestors_real_windows(&absolute)?;
     let before = match fs::symlink_metadata(&absolute) {
         Ok(m) => m,
@@ -1205,6 +1220,14 @@ pub fn read_regular_nofollow(path: &Path) -> Result<Vec<u8>, SafetyError> {
 pub fn readlink_nofollow(path: &Path) -> Result<String, SafetyError> {
     let absolute =
         strip_verbatim_prefix(std::path::absolute(path).io_ctx("resolve absolute path", path)?);
+    if absolute.file_name().is_none() {
+        return Err(SafetyError::Violation {
+            detail: format!(
+                "no-follow read requires a leaf path: {}",
+                absolute.display()
+            ),
+        });
+    }
     assert_absolute_ancestors_real_windows(&absolute)?;
     let before_meta = match fs::symlink_metadata(&absolute) {
         Ok(m) => m,
@@ -2429,12 +2452,18 @@ mod tests {
                 "from_os_path must still reject dotgit variant {raw:?}"
             );
         }
+        #[cfg(unix)]
         assert_eq!(
             SafeRelPath::from_os_path(Path::new("src/a:b.txt"))
                 .expect("literal posix colon allowed on unix")
                 .as_posix(),
             "src/a:b.txt"
         );
+        #[cfg(windows)]
+        assert!(matches!(
+            SafeRelPath::from_os_path(Path::new("src/a:b.txt")),
+            Err(SafetyError::UnsafePath { .. })
+        ));
     }
 
     // G3 — containment, safe_write, safe_mkdir, safe_rename, chmod_nofollow
