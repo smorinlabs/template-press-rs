@@ -310,12 +310,30 @@ fn format_capped_problems(problems: &[String]) -> String {
 }
 
 #[cfg(unix)]
+fn ensure_surface_snapshot<'a>(
+    target: &Path,
+    provided: Option<&'a SurfaceSnapshot>,
+    lazy: &'a mut Option<SurfaceSnapshot>,
+) -> Result<&'a SurfaceSnapshot, SafetyError> {
+    if let Some(existing) = provided {
+        return Ok(existing);
+    }
+    if lazy.is_none() {
+        *lazy = Some(capture_surface_snapshot(target)?);
+    }
+    lazy.as_ref().ok_or_else(|| SafetyError::Violation {
+        detail: "surface snapshot unavailable".to_owned(),
+    })
+}
+
+#[cfg(unix)]
 fn freeze_directory(
     target: &Path,
     declaration: &RemoveDirRule,
     current_dir: &str,
     prior: Option<&DirectoryRemoval>,
-    snapshot: &SurfaceSnapshot,
+    provided_snapshot: Option<&SurfaceSnapshot>,
+    lazy_snapshot: &mut Option<SurfaceSnapshot>,
 ) -> Result<DirectoryRemoval, SubstitutionError> {
     let root = target.join(current_dir);
     assert_under_root(&root, target)?;
@@ -452,6 +470,7 @@ fn freeze_directory(
         }
     }
 
+    let snapshot = ensure_surface_snapshot(target, provided_snapshot, lazy_snapshot)?;
     let prefix = format!("{current_dir}/");
     let root_part_count = current_dir.split('/').filter(|p| !p.is_empty()).count();
     let mut checked_prefixes: BTreeSet<String> = BTreeSet::new();
@@ -719,14 +738,7 @@ pub fn plan_removals_with_snapshot(
         history.iter().map(|row| (row.dir.as_str(), row)).collect();
     let mut directories = Vec::new();
     if !rules.remove_dirs.is_empty() {
-        let owned_snapshot;
-        let shared_dir_snapshot = match snapshot {
-            Some(existing) => existing,
-            None => {
-                owned_snapshot = capture_surface_snapshot(target)?;
-                &owned_snapshot
-            }
-        };
+        let mut lazy_snapshot: Option<SurfaceSnapshot> = None;
         for declaration in &rules.remove_dirs {
             for row in &history {
                 if declaration.dir != row.dir
@@ -766,6 +778,8 @@ pub fn plan_removals_with_snapshot(
                     .iter()
                     .map(|m| m.current_file.clone())
                     .collect();
+                let shared_dir_snapshot =
+                    ensure_surface_snapshot(target, snapshot, &mut lazy_snapshot)?;
                 guard_directory_inputs(target, &prev.current_dir, &members, shared_dir_snapshot)?;
                 directories.push(prev);
                 continue;
@@ -794,7 +808,8 @@ pub fn plan_removals_with_snapshot(
                 declaration,
                 &current_dir,
                 prior.as_ref(),
-                shared_dir_snapshot,
+                snapshot,
+                &mut lazy_snapshot,
             )?);
         }
     }

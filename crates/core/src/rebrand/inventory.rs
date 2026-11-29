@@ -652,18 +652,17 @@ fn active_gitignore_paths(
             for entry_res in rd {
                 let child =
                     entry_res.viol_ctx("cannot inventory Git ignore directory", &directory)?;
+                let child_path = child.path();
                 // DirEntry::file_type uses dirent d_type without following symlinks, avoiding
                 // per-file lstat syscalls on regular files in large repositories.
-                let Ok(ft) = child.file_type() else {
-                    continue;
-                };
+                let ft = child
+                    .file_type()
+                    .viol_ctx("cannot inventory Git ignore directory", &child_path)?;
                 if !ft.is_dir() {
                     continue;
                 }
-                let child_path = child.path();
-                let Ok(meta) = fs::symlink_metadata(&child_path) else {
-                    continue;
-                };
+                let meta = fs::symlink_metadata(&child_path)
+                    .viol_ctx("cannot inventory Git ignore directory", &child_path)?;
                 if !meta.file_type().is_dir() {
                     continue;
                 }

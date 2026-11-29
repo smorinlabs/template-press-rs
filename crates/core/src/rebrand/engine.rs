@@ -1288,50 +1288,94 @@ fn apply_replacements(
         Modified {
             rel_path: PathBuf,
             rel_posix: String,
+            original_text: String,
             new_text: String,
         },
     }
-    let eval_chunk = |chunk: &[SurfaceEntry]| -> Result<Vec<RewriteOutcome>, SubstitutionError> {
-        let mut out = Vec::with_capacity(chunk.len());
-        for entry in chunk {
-            let rel = entry.rel_posix();
-            let Some(text) =
-                read_text_cached(&cache, target, &entry.rel, Some(entry.worktree_kind))?
-            else {
-                let path = target.join(&entry.rel);
-                let kind = if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink())
-                {
-                    "symlink"
-                } else {
-                    "binary"
-                };
-                out.push(RewriteOutcome::Skipped(format!("replace {rel} ({kind})")));
-                continue;
-            };
-            let (new_text, _) = rewrite_file_cow(
-                table.rows.iter().filter(|row| {
-                    row.rewrite_surfaces.contains(&Surface::Content) && row_matches_scope(row, &rel)
-                }),
-                &text,
-                &table.keep_names,
-            )?;
-            if new_text.as_ref() != text {
-                out.push(RewriteOutcome::Modified {
-                    rel_path: entry.rel.clone(),
-                    rel_posix: rel,
-                    new_text: new_text.into_owned(),
-                });
+    let eval_entry = |entry: &SurfaceEntry| -> Result<RewriteOutcome, SubstitutionError> {
+        let rel = entry.rel_posix();
+        let Some(text) = read_text_cached(&cache, target, &entry.rel, Some(entry.worktree_kind))?
+        else {
+            let path = target.join(&entry.rel);
+            let kind = if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+                "symlink"
             } else {
-                out.push(RewriteOutcome::Unchanged);
+                "binary"
+            };
+            return Ok(RewriteOutcome::Skipped(format!("replace {rel} ({kind})")));
+        };
+        let (new_text, _) = rewrite_file_cow(
+            table.rows.iter().filter(|row| {
+                row.rewrite_surfaces.contains(&Surface::Content) && row_matches_scope(row, &rel)
+            }),
+            &text,
+            &table.keep_names,
+        )?;
+        if new_text.as_ref() != text {
+            let new_text = new_text.into_owned();
+            Ok(RewriteOutcome::Modified {
+                rel_path: entry.rel.clone(),
+                rel_posix: rel,
+                original_text: text,
+                new_text,
+            })
+        } else {
+            Ok(RewriteOutcome::Unchanged)
+        }
+    };
+    let write_outcome = |outcome: RewriteOutcome,
+                         verify_unchanged: bool,
+                         report: &mut ApplyReport|
+     -> Result<(), SubstitutionError> {
+        match outcome {
+            RewriteOutcome::Unchanged => {}
+            RewriteOutcome::Skipped(msg) => report.skipped.push(msg),
+            RewriteOutcome::Modified {
+                rel_path,
+                rel_posix,
+                original_text,
+                new_text,
+            } => {
+                if verify_unchanged
+                    && cache.read_regular_nofollow(&rel_path)?.as_slice()
+                        != original_text.as_bytes()
+                {
+                    return Err(SafetyError::Violation {
+                        detail: format!("replace source changed during apply: {rel_posix}"),
+                    }
+                    .into());
+                }
+                let path = target.join(&rel_path);
+                let mode = lstat_io(&path, "lstat before write")?.permissions().mode() & 0o7777;
+                let safe_rel = SafeRelPath::from_os_path(&rel_path)?;
+                safe_write_with_sync(
+                    target,
+                    &safe_rel,
+                    new_text.as_bytes(),
+                    HardlinkPolicy::AllowHardlinks,
+                    fsync,
+                )?;
+                chmod_nofollow(&path, mode)?;
+                report.replaced.push(rel_posix);
             }
         }
-        Ok(out)
+        Ok(())
     };
 
     let workers = super::safety::parallel_worker_count(entries.len());
-    let outcomes: Vec<RewriteOutcome> = if workers <= 1 {
-        eval_chunk(&entries)?
+    if workers <= 1 {
+        for entry in &entries {
+            write_outcome(eval_entry(entry)?, false, report)?;
+        }
     } else {
+        let eval_chunk =
+            |chunk: &[SurfaceEntry]| -> Result<Vec<RewriteOutcome>, SubstitutionError> {
+                let mut out = Vec::with_capacity(chunk.len());
+                for entry in chunk {
+                    out.push(eval_entry(entry)?);
+                }
+                Ok(out)
+            };
         let chunk_size = entries.len().div_ceil(workers);
         let chunk_results: Vec<Result<Vec<RewriteOutcome>, SubstitutionError>> =
             std::thread::scope(|scope| {
@@ -1351,34 +1395,9 @@ fn apply_replacements(
                     })
                     .collect()
             });
-        let mut merged = Vec::with_capacity(entries.len());
         for res in chunk_results {
-            merged.extend(res?);
-        }
-        merged
-    };
-
-    for outcome in outcomes {
-        match outcome {
-            RewriteOutcome::Unchanged => {}
-            RewriteOutcome::Skipped(msg) => report.skipped.push(msg),
-            RewriteOutcome::Modified {
-                rel_path,
-                rel_posix,
-                new_text,
-            } => {
-                let path = target.join(&rel_path);
-                let mode = lstat_io(&path, "lstat before write")?.permissions().mode() & 0o7777;
-                let safe_rel = SafeRelPath::from_os_path(&rel_path)?;
-                safe_write_with_sync(
-                    target,
-                    &safe_rel,
-                    new_text.as_bytes(),
-                    HardlinkPolicy::AllowHardlinks,
-                    fsync,
-                )?;
-                chmod_nofollow(&path, mode)?;
-                report.replaced.push(rel_posix);
+            for outcome in res? {
+                write_outcome(outcome, true, report)?;
             }
         }
     }

@@ -1692,7 +1692,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    use template_press_rs::{Identity, OriginDecision, Rules, SafetyError};
+    use template_press_rs::{
+        Identity, OriginDecision, Rules, SafetyError, git_hardening_args, scrubbed_git_env,
+    };
 
     use super::{
         RebrandOptions, display_name_problem, extract_closure_refusal, print_closure_refusal_prose,
@@ -1839,6 +1841,9 @@ mod tests {
             vec!["commit", "-q", "-m", "init"],
         ] {
             let st = std::process::Command::new("git")
+                .env_clear()
+                .envs(scrubbed_git_env(None, None))
+                .args(git_hardening_args())
                 .args(&args)
                 .current_dir(&repo)
                 .status()
