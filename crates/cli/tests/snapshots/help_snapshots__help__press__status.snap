@@ -4,7 +4,7 @@ expression: help
 ---
 Report a target repository's provisioned state (reserved for the Provision phase)
 
-Usage: tpress status
+Usage: press status
 
 Options:
   -h, --help

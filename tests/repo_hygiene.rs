@@ -612,5 +612,5 @@ fn devcontainer_and_vscode_configs_match_r44_and_r28() {
     let launch =
         fs::read_to_string(root.join(".vscode/launch.json")).expect("read .vscode/launch.json");
     assert!(launch.contains("\"type\": \"lldb\""));
-    assert!(launch.contains("\"tpress\""));
+    assert!(launch.contains("\"press\""));
 }

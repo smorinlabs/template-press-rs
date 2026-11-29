@@ -10,7 +10,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Static package identity returned by the standalone library facade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkspaceInfo {
-    /// Library package name (`template-press-rs`).
+    /// Library package name (`template-press`).
     pub package: &'static str,
     /// Package version from `Cargo.toml` (`R22`).
     pub version: &'static str,
@@ -37,10 +37,10 @@ mod tests {
 
     #[test]
     fn workspace_info_preserves_fields() {
-        let info = WorkspaceInfo::new("template-press-rs", "0.1.0");
-        assert_eq!(info.package, "template-press-rs");
+        let info = WorkspaceInfo::new("template-press", "0.1.0");
+        assert_eq!(info.package, "template-press");
         assert_eq!(info.version, "0.1.0");
-        assert_eq!(CORE_NAME, "template-press-rs-core");
+        assert_eq!(CORE_NAME, "template-press-core");
         assert_eq!(INTERNAL_TAG, "core-internal");
     }
 }

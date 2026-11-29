@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use template_press_rs::{DomainError, ErrorCode, OutputFormat, VERSION};
+use template_press::{DomainError, ErrorCode, OutputFormat, VERSION};
 
 use crate::app::{CliError, emit_cli_error};
 use crate::exit::{Exit, cli_hint_for_domain_error};
@@ -23,7 +23,7 @@ use crate::output::render_error;
 pub struct CrashRecord {
     /// UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
     pub timestamp: String,
-    /// Package SemVer version (`template_press_rs::VERSION`).
+    /// Package SemVer version (`template_press::VERSION`).
     pub version: String,
     /// Process identifier.
     pub pid: u32,
@@ -61,7 +61,7 @@ impl CrashSink for NoopCrashSink {
     fn record(&self, _record: &CrashRecord) {}
 }
 
-/// Appending `0600` NDJSON [`CrashSink`] writing to `<state_dir>/tpress_crash.jsonl` (`R57`, `R67`).
+/// Appending `0600` NDJSON [`CrashSink`] writing to `<state_dir>/press_crash.jsonl` (`R57`, `R67`).
 #[derive(Debug, Clone)]
 pub struct FileCrashSink {
     path: PathBuf,

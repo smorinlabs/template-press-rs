@@ -1,11 +1,11 @@
-# template-press-rs Level 2 task runner (R42, R27–R35, R37–R41, R50, R02, py P11, Blaze §3.3).
+# template-press Level 2 task runner (R42, R27–R35, R37–R41, R50, R02, py P11, Blaze §3.3).
 # Level 1 base-toolchain bootstrap (`rustup` + `just`) lives in `Makefile`.
 # Every tool invocation follows R42: `cargo <sub>` for `cargo-<sub>` executables
 # (including rustup components `rustfmt` and `clippy`), bare `<tool>` on PATH
 # otherwise, with no provisioner prefix and no Cargo aliases.
 
-package_name := "template-press-rs"
-app_name := "tpress"
+package_name := "template-press"
+app_name := "press"
 
 # Single authoritative declared dev-tool table (R42).
 # Format: <executable>:<install-tool spec>
@@ -296,8 +296,8 @@ check-lockfile:
 [group('dev')]
 lint:
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo clippy -p template-press-rs-core --no-default-features --locked -- -D warnings
-    cargo clippy -p template-press-rs --no-default-features --locked -- -D warnings
+    cargo clippy -p template-press-core --no-default-features --locked -- -D warnings
+    cargo clippy -p template-press --no-default-features --locked -- -D warnings
     cargo clippy --workspace --all-targets --locked --all-features -- -D warnings
 
 alias l := lint
@@ -311,8 +311,8 @@ lint-fix:
 [group('dev')]
 typecheck:
     CARGO_BUILD_WARNINGS=deny cargo check --workspace --all-targets --locked --keep-going
-    CARGO_BUILD_WARNINGS=deny cargo check -p template-press-rs-core --no-default-features --locked --keep-going
-    CARGO_BUILD_WARNINGS=deny cargo check -p template-press-rs --no-default-features --locked --keep-going
+    CARGO_BUILD_WARNINGS=deny cargo check -p template-press-core --no-default-features --locked --keep-going
+    CARGO_BUILD_WARNINGS=deny cargo check -p template-press --no-default-features --locked --keep-going
     CARGO_BUILD_WARNINGS=deny cargo check --workspace --all-targets --all-features --locked --keep-going
 
 alias tc := typecheck
@@ -322,8 +322,8 @@ alias tc := typecheck
 test *options:
     cargo nextest run --locked --workspace {{options}}
     cargo nextest run --locked --workspace --all-features {{options}}
-    cargo test --doc --locked -p template-press-rs-core --no-default-features
-    cargo test --doc --locked -p template-press-rs --no-default-features
+    cargo test --doc --locked -p template-press-core --no-default-features
+    cargo test --doc --locked -p template-press --no-default-features
     cargo test --doc --locked --workspace
     cargo test --doc --locked --workspace --all-features
 
@@ -361,13 +361,13 @@ lib-check:
     #!/usr/bin/env bash
     set -euo pipefail
     meta=$(cargo metadata --no-deps --format-version 1)
-    ver=$(python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"]=="template-press-rs"))' <<<"$meta")
+    ver=$(python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"]=="template-press"))' <<<"$meta")
     target_dir=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<<"$meta")
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
 
-    cargo package -p template-press-rs-core -p template-press-rs --locked --allow-dirty --no-verify
-    for pkg in template-press-rs-core template-press-rs; do
+    cargo package -p template-press-core -p template-press --locked --allow-dirty --no-verify
+    for pkg in template-press-core template-press; do
         archive="${target_dir}/package/${pkg}-${ver}.crate"
         test -f "$archive"
         tar -xzf "$archive" -C "$scratch"
@@ -382,21 +382,21 @@ lib-check:
     edition = "2024"
 
     [dependencies]
-    template-press-rs = "${ver}"
+    template-press = "${ver}"
 
     [patch.crates-io]
-    template-press-rs-core = { path = "${scratch}/template-press-rs-core-${ver}" }
-    template-press-rs = { path = "${scratch}/template-press-rs-${ver}" }
+    template-press-core = { path = "${scratch}/template-press-core-${ver}" }
+    template-press = { path = "${scratch}/template-press-${ver}" }
     EOF
     cat > "${scratch}/consumer-default/src/main.rs" <<'EOF'
-    use template_press_rs::{
+    use template_press::{
         CreateProjectInput, HttpProjectsPort, Paths, ProjectQuery, Token, in_memory_service,
         workspace_info,
     };
 
     fn main() {
         let info = workspace_info();
-        assert_eq!(info.version, template_press_rs::VERSION);
+        assert_eq!(info.version, template_press::VERSION);
         let svc = in_memory_service([]);
         let created = svc
             .create_project(&CreateProjectInput {
@@ -426,14 +426,14 @@ lib-check:
     edition = "2024"
 
     [dependencies]
-    template-press-rs = { version = "${ver}", default-features = false }
+    template-press = { version = "${ver}", default-features = false }
 
     [patch.crates-io]
-    template-press-rs-core = { path = "${scratch}/template-press-rs-core-${ver}" }
-    template-press-rs = { path = "${scratch}/template-press-rs-${ver}" }
+    template-press-core = { path = "${scratch}/template-press-core-${ver}" }
+    template-press = { path = "${scratch}/template-press-${ver}" }
     EOF
     cat > "${scratch}/consumer-minimal/src/main.rs" <<'EOF'
-    use template_press_rs::{CreateProjectInput, ErrorCode, ProjectQuery, in_memory_service};
+    use template_press::{CreateProjectInput, ErrorCode, ProjectQuery, in_memory_service};
 
     fn main() {
         let svc = in_memory_service([]);
@@ -462,13 +462,13 @@ lib-check:
 
     # 3. Private module visibility boundary check (must fail to compile)
     cat > "${scratch}/consumer-minimal/src/main.rs" <<'EOF'
-    use template_press_rs::internal::InternalMarker;
+    use template_press::internal::InternalMarker;
     fn main() {
         let _ = InternalMarker;
     }
     EOF
     if cargo check --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --target-dir "${target_dir}/lib-check" >/dev/null 2>&1; then
-        echo "lib-check: private module template_press_rs::internal unexpectedly compiled" >&2
+        echo "lib-check: private module template_press::internal unexpectedly compiled" >&2
         exit 1
     fi
     echo "lib-check passed: default + minimal consumers and private-module boundary verified (v${ver})"
@@ -479,13 +479,13 @@ install-check:
     #!/usr/bin/env bash
     set -euo pipefail
     meta=$(cargo metadata --no-deps --format-version 1)
-    ver=$(python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"]=="template-press-rs"))' <<<"$meta")
+    ver=$(python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"]=="template-press"))' <<<"$meta")
     target_dir=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<<"$meta")
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
 
-    cargo package -p template-press-rs-core -p template-press-rs -p template-press-rs-cli --locked --no-verify
-    for pkg in template-press-rs-core template-press-rs template-press-rs-cli; do
+    cargo package -p template-press-core -p template-press -p template-press-cli --locked --no-verify
+    for pkg in template-press-core template-press template-press-cli; do
         archive="${target_dir}/package/${pkg}-${ver}.crate"
         test -f "$archive"
         tar -xzf "$archive" -C "$scratch"
@@ -493,12 +493,12 @@ install-check:
 
     cat > "${scratch}/patch.toml" <<EOF
     [patch.crates-io]
-    template-press-rs-core = { path = "${scratch}/template-press-rs-core-${ver}" }
-    template-press-rs = { path = "${scratch}/template-press-rs-${ver}" }
+    template-press-core = { path = "${scratch}/template-press-core-${ver}" }
+    template-press = { path = "${scratch}/template-press-${ver}" }
     EOF
 
     cargo install \
-        --path "${scratch}/template-press-rs-cli-${ver}" \
+        --path "${scratch}/template-press-cli-${ver}" \
         --root "${scratch}/root" \
         --locked \
         --debug \
@@ -621,7 +621,7 @@ blaze-test *args:
     fi
     exec cargo test --workspace --locked
 
-# Fast local run of the tpress CLI binary via Blaze, falling back cleanly to Cargo
+# Fast local run of the press CLI binary via Blaze, falling back cleanly to Cargo
 [group('blaze')]
 [positional-arguments]
 blaze-run *args:
@@ -674,14 +674,14 @@ blaze-status:
     }
     echo "Live compatibility probes:"
     probe_blaze "default workspace" check
-    probe_blaze "core crate" check -p template-press-rs-core
-    probe_blaze "root library crate" check -p template-press-rs
+    probe_blaze "core crate" check -p template-press-core
+    probe_blaze "root library crate" check -p template-press
     echo ""
     echo "Upstream issue & feature policy (re-probed in P09 on blaze 0.20261127.0):"
     echo "  #598 (utoipa-gen 6.0.1)   : RESOLVED in isolated probe; web crate check still blocked by utoipa-axum 0.3.0 routes! macro"
     echo "  #1826 (metrics-util/prom) : RESOLVED in isolated probe (metrics 0.24.6 + metrics-exporter-prometheus 0.18.3 pass)"
     echo "  otel (0.33 / t-otel 0.34) : PASS in isolated probe; CLI lacks --features so Cargo remains authoritative"
-    echo "  core/library loop         : \`blaze test -p template-press-rs-core\` and \`blaze build -p template-press-rs-cli --bin tpress\` pass"
+    echo "  core/library loop         : \`blaze test -p template-press-core\` and \`blaze build -p template-press-cli --bin press\` pass"
     echo "  http_adapter_boundary     : Cargo-authoritative while blaze hits async-lock easy_wrapper! macro resolution"
     echo "  cli binary/insta/proptest : Cargo-authoritative while blaze skips ring C objs and virtualizes CARGO_MANIFEST_DIR"
 
@@ -767,7 +767,7 @@ update-contributors:
         repo="${owner_repo#*/}"
         if [ -z "$owner" ] || [ -z "$repo" ] || [ "$owner" = "$repo" ]; then
             owner="smorinlabs"
-            repo="{{package_name}}"
+            repo="template-press-rs"
         fi
         server_args=()
         if [ -n "${GITHUB_SERVER_URL:-}" ]; then

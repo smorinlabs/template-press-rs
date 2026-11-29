@@ -1,4 +1,4 @@
-//! CLI command dispatch, dependency-injected runtime seam, and full `tpress` command handlers
+//! CLI command dispatch, dependency-injected runtime seam, and full `press` command handlers
 //! (`R60`–`R67`, `R85`).
 
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anstream::{AutoStream, ColorChoice};
 
-use template_press_rs::{
+use template_press::{
     AuthError, ColorPreference, ConfigDiscoveryInputs, CreateProjectInput, CredentialStore,
     DiagnosticsContext, DomainError, ErasedProjectsService, ErrorCode, FileCredentialStore,
     FileLogFormat, LoadedConfig, LogLevel, OutputFormat, Paths, PortError, Project, ProjectQuery,
@@ -39,7 +39,7 @@ use crate::prompter::{PromptError, Prompter, is_interactive};
 use crate::rich::TermCaps;
 use crate::spinner::{SpinnerGuard, should_show_spinner};
 
-/// Keys walked by `tpress config init` in prompt order (`R61` F279).
+/// Keys walked by `press config init` in prompt order (`R61` F279).
 const INIT_KEYS: &[(&str, &[&str])] = &[
     ("output.format", &["table", "json", "markdown", "name"]),
     ("output.color", &["auto", "always", "never"]),
@@ -82,13 +82,13 @@ pub struct ResolvedTelemetryConfig {
     pub quiet: bool,
     /// `-v` verbosity count.
     pub verbose: u8,
-    /// `TPRESS_LOG_LEVEL` env value.
+    /// `PRESS_LOG_LEVEL` env value.
     pub env_log_level: Option<LogLevel>,
     /// Merged `[logging].level` from config files.
     pub config_log_level: LogLevel,
     /// Explicit `--log-file` flag (`Some(None)` = bare flag -> default path).
     pub log_file_flag: Option<Option<PathBuf>>,
-    /// Raw `TPRESS_LOG_FILE` env value.
+    /// Raw `PRESS_LOG_FILE` env value.
     pub env_log_file: Option<OsString>,
     /// Merged `[logging].file` from config files.
     pub config_log_file: Option<PathBuf>,
@@ -218,7 +218,7 @@ impl std::error::Error for CliError {
     }
 }
 
-/// Execute `tpress` against `argv` (including `argv[0]`) using `rt`.
+/// Execute `press` against `argv` (including `argv[0]`) using `rt`.
 ///
 /// Never calls `std::process::exit`, never installs signal handlers, and never uses `println!`.
 pub fn execute_cli(rt: &mut CliRuntime<'_>, argv: &[OsString]) -> Result<Exit, CliError> {
@@ -415,7 +415,7 @@ pub fn execute_cli(rt: &mut CliRuntime<'_>, argv: &[OsString]) -> Result<Exit, C
         return Err(CliError::Domain {
             error: DomainError::Usage {
                 message: "a subcommand is required".to_owned(),
-                hint: Some("run `tpress --help` to see available commands".to_owned()),
+                hint: Some("run `press --help` to see available commands".to_owned()),
             },
             format,
             stderr_color,
@@ -448,7 +448,7 @@ pub fn execute_cli(rt: &mut CliRuntime<'_>, argv: &[OsString]) -> Result<Exit, C
         .config_flag_explicit
         .then_some(global.config.as_deref())
         .flatten();
-    let explicit_env_cfg = rt.env.var_os("TPRESS_CONFIG");
+    let explicit_env_cfg = rt.env.var_os("PRESS_CONFIG");
     let xdg_config_dirs = rt.env.var_os("XDG_CONFIG_DIRS");
     let loaded = match load_config(&ConfigDiscoveryInputs {
         explicit_flag: explicit_flag_cfg,
@@ -514,7 +514,7 @@ pub fn execute_cli(rt: &mut CliRuntime<'_>, argv: &[OsString]) -> Result<Exit, C
         });
         let env_log_level = rt
             .env
-            .var_string("TPRESS_LOG_LEVEL")
+            .var_string("PRESS_LOG_LEVEL")
             .and_then(|s| LogLevel::from_str(&s).ok());
         let log_level_flag = parsed
             .log_level_flag_explicit
@@ -528,7 +528,7 @@ pub fn execute_cli(rt: &mut CliRuntime<'_>, argv: &[OsString]) -> Result<Exit, C
             env_log_level,
             config_log_level: cfg.logging.level,
             log_file_flag,
-            env_log_file: rt.env.var_os("TPRESS_LOG_FILE"),
+            env_log_file: rt.env.var_os("PRESS_LOG_FILE"),
             config_log_file: cfg.logging.file.clone(),
             file_format: cfg.logging.file_format,
             file_level: cfg.logging.file_level,
@@ -1044,7 +1044,7 @@ fn handle_diagnostics(
 
     let exit = if bundle {
         let mut redacted_env = BTreeMap::new();
-        for (k, v) in rt.env.iter_prefixed("TPRESS_") {
+        for (k, v) in rt.env.iter_prefixed("PRESS_") {
             let upper = k.to_ascii_uppercase();
             let is_secret = SENSITIVE_ENV_MARKERS
                 .iter()
@@ -1096,7 +1096,7 @@ fn build_service(
     }
     let resolved = resolve_cli_token(rt, global)?.ok_or_else(|| {
         DomainError::Auth(AuthError::CredentialsAbsent {
-            detail: "no API token configured (never stored in tpress_config.toml)".to_owned(),
+            detail: "no API token configured (never stored in press_config.toml)".to_owned(),
         })
     })?;
     let factory = rt.port_factory.ok_or_else(|| {
@@ -1252,7 +1252,7 @@ fn write_result_bytes_gated(
 }
 
 fn parse_env_output_format(env: &dyn EnvLookup) -> Result<Option<OutputFormat>, DomainError> {
-    let Some(raw) = env.var_string("TPRESS_OUTPUT") else {
+    let Some(raw) = env.var_string("PRESS_OUTPUT") else {
         return Ok(None);
     };
     let trimmed = raw.trim();
@@ -1262,7 +1262,7 @@ fn parse_env_output_format(env: &dyn EnvLookup) -> Result<Option<OutputFormat>, 
     OutputFormat::from_str(trimmed)
         .map(Some)
         .map_err(|_| DomainError::Usage {
-            message: format!("invalid TPRESS_OUTPUT value '{trimmed}'"),
+            message: format!("invalid PRESS_OUTPUT value '{trimmed}'"),
             hint: Some("valid values: table, json, markdown, name".to_owned()),
         })
 }
@@ -1304,12 +1304,12 @@ fn unexpected_io(err: io::Error, format: OutputFormat, stderr_color: bool) -> Cl
     }
 }
 
-/// Convenience compatibility entrypoint running `tpress` against a default process environment
+/// Convenience compatibility entrypoint running `press` against a default process environment
 /// and an injected-or-none port (`R04`).
 pub fn run(info: WorkspaceInfo, args: &[String]) -> ExitCode {
     let _ = info;
     let mut argv = Vec::with_capacity(args.len() + 1);
-    argv.push(OsString::from("tpress"));
+    argv.push(OsString::from("press"));
     argv.extend(args.iter().map(OsString::from));
 
     let env = ProcessEnv;
@@ -1466,7 +1466,7 @@ fn parse_log_format_arg(token: &str) -> Option<crate::args::LogFormatArg> {
 mod tests {
     use std::path::PathBuf;
 
-    use template_press_rs::Paths;
+    use template_press::Paths;
 
     use super::CliRuntime;
     use crate::clipboard::RecordingClipboard;

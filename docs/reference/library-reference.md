@@ -1,8 +1,8 @@
-# Standalone Library Reference (`template-press-rs`)
+# Standalone Library Reference (`template-press`)
 
-`template-press-rs` (Rust target `template_press_rs`) is a **standalone, runtime-agnostic
-Rust library crate** (`[lib]`-only) published independently of the `tpress` CLI (`crates/cli`)
-and the optional `tpress-serve` web service (`crates/web`).
+`template-press` (Rust target `template_press`) is a **standalone, runtime-agnostic
+Rust library crate** (`[lib]`-only) published independently of the `press` CLI (`crates/cli`)
+and the optional `press-serve` web service (`crates/web`).
 
 It carries **zero** CLI frameworks, terminal UI libraries, HTTP servers, async runtimes,
 `anyhow`, OpenTelemetry crates, or global `tracing-subscriber` initialization (`OV-18`).
@@ -12,41 +12,41 @@ It carries **zero** CLI frameworks, terminal UI libraries, HTTP servers, async r
 Default features (`http` + `config`):
 
 ```bash
-cargo add template-press-rs
+cargo add template-press
 ```
 
 Minimal domain-only footprint (no HTTP client, no TOML/XDG config crates):
 
 ```bash
-cargo add template-press-rs --no-default-features
+cargo add template-press --no-default-features
 ```
 
 Select individual features explicitly:
 
 ```toml
 [dependencies]
-template-press-rs = { version = "0.1", default-features = false, features = ["http"] }
+template-press = { version = "0.1", default-features = false, features = ["http"] }
 ```
 
 ## Cargo Feature Matrix
 
 Measured unique normal dependency counts (`cargo tree -e normal --prefix none`):
 
-| Crate & Feature Configuration                   | Normal Crates | Included Capabilities                                                                                                                                                                                 |
-| ----------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `template-press-rs --no-default-features`       | **17**        | Domain models (`Project`, `ProjectQuery`), `ProjectsPort`, `ProjectsService`, `InMemoryProjectsPort`, `RecordingPort`, `ErrorCode`, `DomainError`, `Token`, `InMemoryCredentialStore`, `Diagnostics`. |
-| `template-press-rs` (default: `http`, `config`) | **56**        | Adds synchronous `HttpProjectsPort` (`ureq`, `HeaderInjector`), XDG `Paths`, layered TOML config (`load_config`, `set_config_value`), `FileCredentialStore`.                                          |
-| `template-press-rs --features mock`             | —             | Enables `mockall::automock` (`MockProjectsPort`) for unit tests (opt-in dev/test).                                                                                                                    |
-| `template-press-rs --features keychain`         | —             | Enables `KeychainCredentialStore` backed by the OS native keyring (`keyring-core`).                                                                                                                   |
-| `template-press-rs --all-features`              | **74**        | `http`, `config`, `mock`, and `keychain` (still zero CLI, web, Tokio, or OTel).                                                                                                                       |
-| `template-press-rs-core --no-default-features`  | **16**        | Pure domain models, ports, errors, and secrets directly from the core crate.                                                                                                                          |
+| Crate & Feature Configuration                | Normal Crates | Included Capabilities                                                                                                                                                                                 |
+| -------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `template-press --no-default-features`       | **17**        | Domain models (`Project`, `ProjectQuery`), `ProjectsPort`, `ProjectsService`, `InMemoryProjectsPort`, `RecordingPort`, `ErrorCode`, `DomainError`, `Token`, `InMemoryCredentialStore`, `Diagnostics`. |
+| `template-press` (default: `http`, `config`) | **56**        | Adds synchronous `HttpProjectsPort` (`ureq`, `HeaderInjector`), XDG `Paths`, layered TOML config (`load_config`, `set_config_value`), `FileCredentialStore`.                                          |
+| `template-press --features mock`             | —             | Enables `mockall::automock` (`MockProjectsPort`) for unit tests (opt-in dev/test).                                                                                                                    |
+| `template-press --features keychain`         | —             | Enables `KeychainCredentialStore` backed by the OS native keyring (`keyring-core`).                                                                                                                   |
+| `template-press --all-features`              | **74**        | `http`, `config`, `mock`, and `keychain` (still zero CLI, web, Tokio, or OTel).                                                                                                                       |
+| `template-press-core --no-default-features`  | **16**        | Pure domain models, ports, errors, and secrets directly from the core crate.                                                                                                                          |
 
 ## Quick Usage Examples
 
 ### Minimal In-Memory Domain Service (`--no-default-features`)
 
 ```rust
-use template_press_rs::{
+use template_press::{
     CreateProjectInput, ErrorCode, ProjectQuery, in_memory_service,
 };
 
@@ -73,7 +73,7 @@ library to OpenTelemetry:
 
 ```rust
 use std::sync::Arc;
-use template_press_rs::{HttpProjectsPort, ProjectsService, Token};
+use template_press::{HttpProjectsPort, ProjectsService, Token};
 
 let port = HttpProjectsPort::new("https://api.example.com", Token::new("sk_live_..."))
     .with_header_injector(Arc::new(|| {
@@ -105,7 +105,7 @@ let service = ProjectsService::new(port);
   (`DomainError`, `PortError`, `ConfigError`, `AuthError`) carrying append-only `ErrorCode`
   tokens (`RSLB000`–`RSLB903`) and never calls `std::process::exit`.
 - **Automated API & consumer verification:**
-  - `cargo-semver-checks` guards both `template-press-rs-core` and `template-press-rs` on
+  - `cargo-semver-checks` guards both `template-press-core` and `template-press` on
     pull requests (`ci.yml`) and release tags (`publish.yml`).
   - `just lib-check` (and CI `install-smoke`) packs the `.crate` archives, unpacks them outside
     the repository, and compiles/runs downstream consumers with default features,

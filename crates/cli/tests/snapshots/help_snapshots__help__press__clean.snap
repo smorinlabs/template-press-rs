@@ -4,7 +4,7 @@ expression: help
 ---
 Remove ignored entries under declared `[[clean]]` paths
 
-Usage: tpress clean [OPTIONS] --target <PATH>
+Usage: press clean [OPTIONS] --target <PATH>
 
 Options:
       --target <PATH>

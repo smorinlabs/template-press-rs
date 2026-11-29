@@ -1,4 +1,4 @@
-//! `tpress verify` — the hermetic sandbox self-press leak check.
+//! `press verify` — the hermetic sandbox self-press leak check.
 //!
 //! Ported from `template_press.rebrand.verify_cli`. Presses a faithful copy of
 //! the target inside an owned, torn-down sandbox toward a synthetic equality-preserving
@@ -13,7 +13,7 @@ use std::process::Command;
 
 use anyhow::{Result, bail};
 use serde::Serialize;
-use template_press_rs::{
+use template_press::{
     ApplyOptions, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy, HardlinkPolicy,
     Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, OwnedSandbox, RemoveMode, Rules,
     SOURCE_CONFIG_REL, SafeRelPath, ScanOptions, SurfaceSnapshot, UndeclaredName,
@@ -375,7 +375,7 @@ fn write_report(
     }
 }
 
-/// Execute `tpress verify [--target <PATH>] [--json]` using [`FsyncPolicy::SkipSync`] inside
+/// Execute `press verify [--target <PATH>] [--json]` using [`FsyncPolicy::SkipSync`] inside
 /// its ephemeral throwaway sandbox (deleted on return; real `rebrand` always uses `Sync`).
 pub(crate) fn run_verify(
     cwd: &Path,
@@ -394,7 +394,7 @@ pub(crate) fn run_verify(
     )
 }
 
-/// Execute `tpress verify` with an explicit [`FsyncPolicy`] for the throwaway sandbox.
+/// Execute `press verify` with an explicit [`FsyncPolicy`] for the throwaway sandbox.
 pub fn run_verify_with_sync(
     cwd: &Path,
     target_arg: &Path,

@@ -1,25 +1,25 @@
-//! CLI binary crate and terminal front end for `template-press-rs` (`R60`–`R67`, `R85`,
+//! CLI binary crate and terminal front end for `template-press` (`R60`–`R67`, `R85`,
 //! `OV-18`).
 //!
-//! Depends on the standalone library crate `template-press-rs` and never on `crates/web`.
+//! Depends on the standalone library crate `template-press` and never on `crates/web`.
 //! Direct `println!`/`print!` macros are lint-denied so every stdout/stderr write passes through
 //! fallible locked handles (`R67`).
 //!
 //! ```compile_fail,E0603
-//! use template_press_rs_cli::app::run;
+//! use template_press_cli::app::run;
 //! let _ = run;
 //! ```
 //!
 //! ```compile_fail,E0603
-//! use template_press_rs_cli::telemetry::JsonEvent;
+//! use template_press_cli::telemetry::JsonEvent;
 //! ```
 //!
 //! ```compile_fail,E0603
-//! use template_press_rs_cli::clipboard::ArboardClipboard;
+//! use template_press_cli::clipboard::ArboardClipboard;
 //! ```
 //!
 //! ```compile_fail,E0603
-//! use template_press_rs_cli::crash_sink::FileCrashSink;
+//! use template_press_cli::crash_sink::FileCrashSink;
 //! ```
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]

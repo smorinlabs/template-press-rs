@@ -791,23 +791,23 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
     .unwrap();
     fs::write(
         repo.join("Cargo.toml"),
-        "[package]\nname = \"template-press-rs\"\nversion = \"0.1.0\"\n[dependencies]\ntemplate-press-rs-core = { version = \"0.1.0\", path = \"crates/core\", default-features = false }\n",
+        "[package]\nname = \"template-press\"\nversion = \"0.1.0\"\n[dependencies]\ntemplate-press-core = { version = \"0.1.0\", path = \"crates/core\", default-features = false }\n",
     )
     .unwrap();
     fs::write(
         repo.join("crates/core/Cargo.toml"),
-        "[package]\nname = \"template-press-rs-core\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"template-press-core\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     fs::create_dir_all(repo.join("crates/cli/src")).unwrap();
     fs::write(
         repo.join("crates/cli/Cargo.toml"),
-        "[package]\nname = \"template-press-rs-cli\"\nversion = \"0.1.0\"\n[dependencies]\ntemplate-press-rs = { version = \"0.1.0\", path = \"../..\" }\n",
+        "[package]\nname = \"template-press-cli\"\nversion = \"0.1.0\"\n[dependencies]\ntemplate-press = { version = \"0.1.0\", path = \"../..\" }\n",
     )
     .unwrap();
     fs::write(
         repo.join("Cargo.lock"),
-        "[[package]]\nname = \"template-press-rs\"\nversion = \"0.1.0\"\n",
+        "[[package]]\nname = \"template-press\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     fs::write(repo.join("src/lib.rs"), "pub fn a() {}\n").unwrap();
@@ -998,17 +998,17 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
             fs::write(r.join("CHANGELOG.md"), "# changelog\n## 0.2.0\n").unwrap();
             fs::write(
                 r.join("Cargo.toml"),
-                "[package]\nname = \"template-press-rs\"\nversion = \"0.2.0\"\n[dependencies]\ntemplate-press-rs-core = { version = \"0.2.0\", path = \"crates/core\", default-features = false }\n",
+                "[package]\nname = \"template-press\"\nversion = \"0.2.0\"\n[dependencies]\ntemplate-press-core = { version = \"0.2.0\", path = \"crates/core\", default-features = false }\n",
             )
             .unwrap();
             fs::write(
                 r.join("crates/cli/Cargo.toml"),
-                "[package]\nname = \"template-press-rs-cli\"\nversion = \"0.2.0\"\n[dependencies]\ntemplate-press-rs = { version = \"0.2.0\", path = \"../..\" }\n",
+                "[package]\nname = \"template-press-cli\"\nversion = \"0.2.0\"\n[dependencies]\ntemplate-press = { version = \"0.2.0\", path = \"../..\" }\n",
             )
             .unwrap();
             fs::write(
                 r.join("Cargo.lock"),
-                "[[package]]\nname = \"template-press-rs\"\nversion = \"0.2.0\"\n",
+                "[[package]]\nname = \"template-press\"\nversion = \"0.2.0\"\n",
             )
             .unwrap();
         },
@@ -1020,7 +1020,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
     // Release-please from a fork MUST NOT take the fast-path.
     let rp_fork = test_pr_change(
         "release-please--branches--main",
-        "evil/template-press-rs",
+        "evil/template-press",
         &|r| {
             fs::write(
                 r.join(".release-please-manifest.json"),
@@ -1046,7 +1046,7 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
             fs::write(r.join("CHANGELOG.md"), "# changelog\n## 0.2.0\n").unwrap();
             fs::write(
                 r.join("Cargo.toml"),
-                "[workspace.package]\nversion = \"0.2.0\"\n[dependencies]\ntemplate-press-rs-core = { version = \"0.2.0\", path = \"crates/core\" }\nevil = \"1.0\"\n",
+                "[workspace.package]\nversion = \"0.2.0\"\n[dependencies]\ntemplate-press-core = { version = \"0.2.0\", path = \"crates/core\" }\nevil = \"1.0\"\n",
             )
             .unwrap();
         },

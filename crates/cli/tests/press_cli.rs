@@ -1,4 +1,4 @@
-//! End-to-end integration tests for `tpress rebrand`, `verify`, `clean`, `check-tools`,
+//! End-to-end integration tests for `press rebrand`, `verify`, `clean`, `check-tools`,
 //! `provision`, and `status`.
 
 use std::ffi::OsString;
@@ -9,8 +9,8 @@ use std::process::Command;
 use assert_cmd::cargo::cargo_bin_cmd;
 use serde_json::Value;
 use tempfile::TempDir;
-use template_press_rs::{Paths, git_hardening_args, resolve_target_path, scrubbed_git_env};
-use template_press_rs_cli::{
+use template_press::{Paths, git_hardening_args, resolve_target_path, scrubbed_git_env};
+use template_press_cli::{
     CliRuntime, Exit, MapEnv, RecordingClipboard, ScriptedPrompter, TerminalState, execute_cli,
 };
 
@@ -73,7 +73,7 @@ fn run_in_process(cwd: &Path, args: &[&str]) -> RunOut {
         on_telemetry: None,
         allow_spawn_pager: false,
     };
-    let mut argv = vec![OsString::from("tpress")];
+    let mut argv = vec![OsString::from("press")];
     argv.extend(args.iter().map(OsString::from));
     let exit = execute_cli(&mut rt, &argv).expect("execute_cli should return Exit");
     RunOut {
@@ -613,7 +613,7 @@ command = {gen2_cmd}
     );
     assert!(repo.join("press/press-receipt.toml").is_file());
 
-    // 4. Subsequent `tpress verify` honors the bound receipt's accepted origin!
+    // 4. Subsequent `press verify` honors the bound receipt's accepted origin!
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "pressed"]);
     let post_ver = run_in_process(&base, &["verify", "--target", &repo.to_string_lossy()]);
@@ -695,11 +695,8 @@ command = {gen2_cmd}
             .contains("would write press/press-source.toml")
     );
 
-    // 7. Binary smoke test via assert_cmd (`tpress provision` -> exit 2).
-    cargo_bin_cmd!("tpress")
-        .args(["provision"])
-        .assert()
-        .code(2);
+    // 7. Binary smoke test via assert_cmd (`press provision` -> exit 2).
+    cargo_bin_cmd!("press").args(["provision"]).assert().code(2);
 }
 
 #[test]

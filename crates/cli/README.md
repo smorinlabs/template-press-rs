@@ -1,36 +1,36 @@
-# template-press-rs-cli (`tpress`)
+# template-press-cli (`press`)
 
-Command-line interface (`tpress`) for `template-press-rs`, built on top of the standalone
-[`template-press-rs`](https://crates.io/crates/template-press-rs) library crate.
+Command-line interface (`press`) for `template-press`, built on top of the standalone
+[`template-press`](https://crates.io/crates/template-press) library crate.
 
 ## Installation
 
 ```sh
-cargo install template-press-rs-cli --locked
+cargo install template-press-cli --locked
 ```
 
 Disable desktop clipboard support (`arboard`) on headless systems:
 
 ```sh
-cargo install template-press-rs-cli --locked --no-default-features
+cargo install template-press-cli --locked --no-default-features
 ```
 
 ## Usage
 
 ```sh
-tpress --help
-tpress --version
-tpress diagnostics --json
-tpress config show
-tpress project list --output json
+press --help
+press --version
+press diagnostics --json
+press config show
+press project list --output json
 ```
 
 ## Feature flags
 
-| Feature     | Default | Description                                                          |
-| ----------- | ------- | -------------------------------------------------------------------- |
-| `clipboard` | yes     | Enables `--copy` OS clipboard support via `arboard`.                 |
-| `keychain`  | no      | Enables native OS keychain storage via `template-press-rs/keychain`. |
+| Feature     | Default | Description                                                       |
+| ----------- | ------- | ----------------------------------------------------------------- |
+| `clipboard` | yes     | Enables `--copy` OS clipboard support via `arboard`.              |
+| `keychain`  | no      | Enables native OS keychain storage via `template-press/keychain`. |
 
 ## License
 

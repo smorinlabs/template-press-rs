@@ -2,7 +2,7 @@
 //!
 //! Resolves the four per-user directory kinds (config, data, state, cache) once via `etcetera`
 //! (`choose_base_strategy()`, which uses XDG on both Linux and macOS) namespaced under
-//! [`TOOL_NAME`] (`tpress`).
+//! [`TOOL_NAME`] (`press`).
 //!
 //! Resolution is completely pure: it never creates directories or touches the filesystem.
 //! A `runtime_dir()` accessor is deliberately omitted until a feature needs sockets, FIFOs, or
@@ -14,24 +14,24 @@ use etcetera::HomeDirError;
 use etcetera::base_strategy::{BaseStrategy, choose_base_strategy};
 
 /// Single namespace segment under every XDG base directory (`R49`, `R57`).
-pub const TOOL_NAME: &str = "tpress";
+pub const TOOL_NAME: &str = "press";
 
 /// Canonical configuration filename across system, user, and project tiers (`R54`, CLI R5.2).
-pub const CONFIG_FILE_NAME: &str = "tpress_config.toml";
+pub const CONFIG_FILE_NAME: &str = "press_config.toml";
 
 /// Project-local configuration directory walked upward from the working directory (`R54`).
-pub const PROJECT_CONFIG_DIR: &str = ".tpress";
+pub const PROJECT_CONFIG_DIR: &str = ".press";
 
 /// Dedicated stored-credentials filename under [`Paths::state_dir`] (`R56`).
 pub const CREDENTIALS_FILE_NAME: &str = "credentials.toml";
 
 /// Default CLI file-log filename under [`Paths::state_dir`] (`R59`).
-pub const LOG_FILE_NAME: &str = "tpress.log";
+pub const LOG_FILE_NAME: &str = "press.log";
 
 /// Default CLI crash-record filename under [`Paths::state_dir`] (`R57`, `R67`).
-pub const CRASH_LOG_FILE_NAME: &str = "tpress_crash.jsonl";
+pub const CRASH_LOG_FILE_NAME: &str = "press_crash.jsonl";
 
-/// Resolved per-user directories for `tpress` (`R57`).
+/// Resolved per-user directories for `press` (`R57`).
 ///
 /// Construct once at the composition root and pass down; no other module reads raw `XDG_*`
 /// variables for per-user directories.
@@ -86,31 +86,31 @@ impl Paths {
         Ok(Self::from_strategy(&strategy))
     }
 
-    /// User configuration directory (`$XDG_CONFIG_HOME/tpress`).
+    /// User configuration directory (`$XDG_CONFIG_HOME/press`).
     #[must_use]
     pub fn config_dir(&self) -> &Path {
         &self.config
     }
 
-    /// User data directory (`$XDG_DATA_HOME/tpress`).
+    /// User data directory (`$XDG_DATA_HOME/press`).
     #[must_use]
     pub fn data_dir(&self) -> &Path {
         &self.data
     }
 
-    /// User state directory (`$XDG_STATE_HOME/tpress`).
+    /// User state directory (`$XDG_STATE_HOME/press`).
     #[must_use]
     pub fn state_dir(&self) -> &Path {
         &self.state
     }
 
-    /// User cache directory (`$XDG_CACHE_HOME/tpress`).
+    /// User cache directory (`$XDG_CACHE_HOME/press`).
     #[must_use]
     pub fn cache_dir(&self) -> &Path {
         &self.cache
     }
 
-    /// User configuration file path (`<config_dir>/tpress_config.toml`).
+    /// User configuration file path (`<config_dir>/press_config.toml`).
     #[must_use]
     pub fn config_file(&self) -> PathBuf {
         self.config.join(CONFIG_FILE_NAME)
@@ -122,13 +122,13 @@ impl Paths {
         self.state.join(CREDENTIALS_FILE_NAME)
     }
 
-    /// Default CLI rotating log file path (`<state_dir>/tpress.log`, `R59`).
+    /// Default CLI rotating log file path (`<state_dir>/press.log`, `R59`).
     #[must_use]
     pub fn log_file(&self) -> PathBuf {
         self.state.join(LOG_FILE_NAME)
     }
 
-    /// Default CLI crash-record file path (`<state_dir>/tpress_crash.jsonl`, `R67`).
+    /// Default CLI crash-record file path (`<state_dir>/press_crash.jsonl`, `R67`).
     #[must_use]
     pub fn crash_log_file(&self) -> PathBuf {
         self.state.join(CRASH_LOG_FILE_NAME)
@@ -180,7 +180,7 @@ mod tests {
         let with_state = Paths::from_strategy(&strategy_with);
         assert_eq!(
             with_state.state_dir(),
-            Path::new("/tmp/fake-home/.local/state/tpress")
+            Path::new("/tmp/fake-home/.local/state/press")
         );
 
         let without_state = Paths::from_strategy(&FakeStrategy {

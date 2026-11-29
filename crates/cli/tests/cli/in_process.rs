@@ -12,11 +12,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use tempfile::TempDir;
-use template_press_rs::{
+use template_press::{
     DomainError, ErrorCode, InMemoryProjectsPort, OutputFormat, Paths, Project, ProjectQuery,
     ProjectsPort, workspace_info,
 };
-use template_press_rs_cli::{
+use template_press_cli::{
     CliError, CliRuntime, ClipboardError, ClipboardPort, ConfigPathView, ConfigShowView,
     ConfigValueView, CrashRecord, CrashSink, DEFAULT_PAGER, DiagnosticCheck, DiagnosticsBundleView,
     DiagnosticsReportView, Exit, FailingClipboard, FileCrashSink, MapEnv, NoopCrashSink,
@@ -29,7 +29,7 @@ use template_press_rs_cli::{
 
 fn args(slice: &[&str]) -> Vec<OsString> {
     let mut out = Vec::with_capacity(slice.len() + 1);
-    out.push(OsString::from("tpress"));
+    out.push(OsString::from("press"));
     out.extend(slice.iter().map(OsString::from));
     out
 }
@@ -88,7 +88,7 @@ fn strip_osc8(input: &str) -> String {
 #[test]
 fn r61_prompts_are_never_constructed_when_gated_off() {
     let tmp = TempDir::new().expect("temp dir");
-    let cfg_path = tmp.path().join("tpress_config.toml");
+    let cfg_path = tmp.path().join("press_config.toml");
     fs::write(&cfg_path, "[output]\nformat = \"table\"\n").expect("seed config");
 
     let port = Arc::new(InMemoryProjectsPort::with_projects(sample_projects()));
@@ -271,7 +271,7 @@ fn r61_interactive_delete_confirm_decline_esc_ctrl_c_and_error_variants() {
 #[test]
 fn r61_interactive_config_set_init_and_project_select_narrowing() {
     let tmp = TempDir::new().expect("temp dir");
-    let cfg_path = tmp.path().join("tpress_config.toml");
+    let cfg_path = tmp.path().join("press_config.toml");
     let env = MapEnv::default();
     let clipboard = RecordingClipboard::new();
     let tty = TerminalState {
@@ -553,30 +553,30 @@ fn r64_pager_resolution_and_stub_pager_subprocess_contract() {
         assert_eq!(resolve_pager_argv(false, machine, true, &empty), None);
     }
 
-    // TPRESS_PAGER beats PAGER; empty string & `cat` disable; unbalanced quotes fall back.
-    let env_both = MapEnv::from_pairs([("TPRESS_PAGER", "more -s"), ("PAGER", "less -R")]);
+    // PRESS_PAGER beats PAGER; empty string & `cat` disable; unbalanced quotes fall back.
+    let env_both = MapEnv::from_pairs([("PRESS_PAGER", "more -s"), ("PAGER", "less -R")]);
     assert_eq!(
         resolve_pager_argv(false, OutputFormat::Table, true, &env_both),
         Some(vec!["more".to_owned(), "-s".to_owned()])
     );
-    let env_cat = MapEnv::from_pairs([("TPRESS_PAGER", "/bin/cat")]);
+    let env_cat = MapEnv::from_pairs([("PRESS_PAGER", "/bin/cat")]);
     assert_eq!(
         resolve_pager_argv(false, OutputFormat::Table, true, &env_cat),
         None
     );
-    let env_empty = MapEnv::from_pairs([("TPRESS_PAGER", "  ")]);
+    let env_empty = MapEnv::from_pairs([("PRESS_PAGER", "  ")]);
     assert_eq!(
         resolve_pager_argv(false, OutputFormat::Table, true, &env_empty),
         None
     );
-    let env_bad_quote = MapEnv::from_pairs([("TPRESS_PAGER", "less 'unterminated")]);
+    let env_bad_quote = MapEnv::from_pairs([("PRESS_PAGER", "less 'unterminated")]);
     assert_eq!(
         resolve_pager_argv(false, OutputFormat::Table, true, &env_bad_quote),
         None
     );
 
     // Missing binary returns None cleanly.
-    assert!(PagerWriter::try_spawn(&["nonexistent-tpress-pager-xyz".to_owned()], &empty).is_none());
+    assert!(PagerWriter::try_spawn(&["nonexistent-press-pager-xyz".to_owned()], &empty).is_none());
 
     // Stub pager script verifying stdin payload passthrough + LESS/LV injection & preservation.
     #[cfg(unix)]
@@ -684,7 +684,7 @@ fn r66_and_r85_views_adversarial_cells_osc8_width_equality_and_relative_time() {
 
     // All view types render cleanly in all 4 formats.
     let tmp = TempDir::new().expect("temp dir");
-    let abs_cfg = tmp.path().join("tpress_config.toml");
+    let abs_cfg = tmp.path().join("press_config.toml");
     let cfg_path_view = ConfigPathView {
         path: abs_cfg.clone(),
         exists: true,
@@ -703,7 +703,7 @@ fn r66_and_r85_views_adversarial_cells_osc8_width_equality_and_relative_time() {
         sources: vec![abs_cfg.display().to_string()],
     };
     let ver_view = VersionView {
-        build: template_press_rs_cli::build_info(),
+        build: template_press_cli::build_info(),
     };
     let diag_view = DiagnosticsReportView {
         checks: vec![DiagnosticCheck {
@@ -723,10 +723,10 @@ fn r66_and_r85_views_adversarial_cells_osc8_width_equality_and_relative_time() {
         token_present: false,
         token_source: None,
         env: std::collections::BTreeMap::new(),
-        log_file: tmp.path().join("tpress.log").display().to_string(),
+        log_file: tmp.path().join("press.log").display().to_string(),
     };
 
-    let views: [&dyn template_press_rs_cli::CliView; 7] = [
+    let views: [&dyn template_press_cli::CliView; 7] = [
         &cfg_path_view,
         &deleted_view,
         &val_view,
@@ -823,7 +823,7 @@ fn r66_and_r85_views_adversarial_cells_osc8_width_equality_and_relative_time() {
     let leftover: Vec<_> = fs::read_dir(tmp.path())
         .unwrap()
         .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().contains(".tpress-out-"))
+        .filter(|e| e.file_name().to_string_lossy().contains(".press-out-"))
         .collect();
     assert!(leftover.is_empty(), "temp files leaked: {leftover:?}");
 
@@ -848,7 +848,7 @@ fn r66_and_r85_views_adversarial_cells_osc8_width_equality_and_relative_time() {
 #[test]
 fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     let tmp = TempDir::new().expect("temp dir");
-    let crash_path = tmp.path().join("state").join("tpress_crash.jsonl");
+    let crash_path = tmp.path().join("state").join("press_crash.jsonl");
     let sink = FileCrashSink::new(&crash_path);
     assert_eq!(sink.path(), crash_path);
 
@@ -949,7 +949,7 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     let line = fs::read_to_string(&crash_path).unwrap();
     let rec: CrashRecord = serde_json::from_str(line.trim()).expect("valid crash NDJSON");
     assert_eq!(rec.code, "RSLB000");
-    assert_eq!(rec.version, template_press_rs::VERSION);
+    assert_eq!(rec.version, template_press::VERSION);
     assert!(!rec.causes[0].contains('\x1b'));
 
     // 6. CliError::Unexpected also records crash sink.
@@ -997,8 +997,8 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
         std::process::ExitCode::SUCCESS
     );
 
-    // Verify env-driven TPRESS_OUTPUT invalid usage error, --no-color + --color conflict, no subcommand.
-    let bad_env = MapEnv::from_pairs([("TPRESS_OUTPUT", "bogus"), ("OTHER", "1")]);
+    // Verify env-driven PRESS_OUTPUT invalid usage error, --no-color + --color conflict, no subcommand.
+    let bad_env = MapEnv::from_pairs([("PRESS_OUTPUT", "bogus"), ("OTHER", "1")]);
     let mut out_bad = Vec::new();
     let mut err_bad = Vec::new();
     let prompter = ScriptedPrompter::forbid_all();
@@ -1266,7 +1266,7 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     assert_eq!(r.unwrap(), Exit::Runtime);
 
     let bundle_env =
-        MapEnv::from_pairs([("TPRESS_TOKEN", "sk_secret_val"), ("TPRESS_OUTPUT", "json")]);
+        MapEnv::from_pairs([("PRESS_TOKEN", "sk_secret_val"), ("PRESS_OUTPUT", "json")]);
     let (r, out_b, _) = run_with(
         &bundle_env,
         &prompter,
@@ -1343,7 +1343,7 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
         let mut perms = fs::metadata(&pager_sh).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&pager_sh, perms).unwrap();
-        let pager_env = MapEnv::from_pairs([("TPRESS_PAGER", pager_sh.to_str().unwrap())]);
+        let pager_env = MapEnv::from_pairs([("PRESS_PAGER", pager_sh.to_str().unwrap())]);
         let (r, _, _) = run_with(
             &pager_env,
             &prompter,
@@ -1375,7 +1375,7 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     assert!(
         String::from_utf8(out_help)
             .unwrap()
-            .contains("Usage: tpress")
+            .contains("Usage: press")
     );
 
     let (r, out_vmd, _) = run_with(
@@ -1388,7 +1388,7 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     );
     assert_eq!(r.unwrap(), Exit::Success);
     let vmd_text = String::from_utf8(out_vmd).unwrap();
-    assert!(vmd_text.contains('|') && vmd_text.contains(template_press_rs::VERSION));
+    assert!(vmd_text.contains('|') && vmd_text.contains(template_press::VERSION));
 
     let empty_port = Arc::new(InMemoryProjectsPort::new());
     for fmt_arg in ["table", "markdown"] {
@@ -1443,7 +1443,7 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     assert!(String::from_utf8(show_buf).unwrap().contains('-'));
 
     let mut env_map = std::collections::BTreeMap::new();
-    env_map.insert("TPRESS_OUTPUT".to_owned(), "json".to_owned());
+    env_map.insert("PRESS_OUTPUT".to_owned(), "json".to_owned());
     let populated_bundle = DiagnosticsBundleView {
         version: "0.1.0".to_owned(),
         target: "t".to_owned(),
@@ -1493,7 +1493,7 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     )
     .unwrap();
 
-    // PAGER fallback when TPRESS_PAGER is absent.
+    // PAGER fallback when PRESS_PAGER is absent.
     let only_pager = MapEnv::from_pairs([("PAGER", "more")]);
     assert_eq!(
         resolve_pager_argv(false, OutputFormat::Table, true, &only_pager),
@@ -1543,22 +1543,22 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     assert_eq!(r.unwrap(), Exit::Success);
     assert!(String::from_utf8(warn_err).unwrap().contains("warning:"));
 
-    // Additional coverage: TPRESS_CONFIG env var, on_telemetry hook with TPRESS_LOG_LEVEL & --log-level,
+    // Additional coverage: PRESS_CONFIG env var, on_telemetry hook with PRESS_LOG_LEVEL & --log-level,
     // diagnostics --bundle with loaded config, color flags (--no-color, --color always, conflicts + --json),
     // version conflict, project create/delete non-dry-run, config get with loaded config,
     // interactive config init --dry-run, resolve_cli_token with stdin_token & loose 0644 credentials warning,
     // empty DiagnosticsReportView human_note, FailWriter JSON error (json_io_error),
     // write_output_file_atomic persist onto directory, and dead-pager fallback!
     let env_cfg = MapEnv::from_pairs([
-        ("TPRESS_CONFIG", warn_cfg.to_str().unwrap()),
-        ("TPRESS_LOG_LEVEL", "debug"),
-        ("TPRESS_TOKEN", "sk_diag_token_999"),
+        ("PRESS_CONFIG", warn_cfg.to_str().unwrap()),
+        ("PRESS_LOG_LEVEL", "debug"),
+        ("PRESS_TOKEN", "sk_diag_token_999"),
     ]);
     let mut telemetry_seen = false;
     {
         let mut out_t = Vec::new();
         let mut err_t = Vec::new();
-        let mut hook = |cfg: &template_press_rs_cli::ResolvedTelemetryConfig| {
+        let mut hook = |cfg: &template_press_cli::ResolvedTelemetryConfig| {
             telemetry_seen = cfg.log_level_flag.is_some() && cfg.env_log_level.is_some();
         };
         let mut rt_t = CliRuntime {
@@ -1775,7 +1775,7 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     assert!(write_output_file_atomic(&target_dir, b"x", false).is_err());
     assert!(write_output_file_atomic(&target_dir, b"x", true).is_err());
 
-    // Quiet branches, absent-token diagnostics, empty TPRESS_OUTPUT, pager broken-pipe, and tracing debug.
+    // Quiet branches, absent-token diagnostics, empty PRESS_OUTPUT, pager broken-pipe, and tracing debug.
     let _ = fs::remove_file(loose_paths.credentials_file());
     let _ = fs::remove_file(loose_paths.config_file());
     let sub = tracing_subscriber::fmt()
@@ -1815,8 +1815,8 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
         );
         assert_eq!(r.unwrap(), Exit::Success);
 
-        // Empty TPRESS_OUTPUT is treated as unset; bad flag with --output=json sniffs JSON error format.
-        let empty_out_env = MapEnv::from_pairs([("TPRESS_OUTPUT", "")]);
+        // Empty PRESS_OUTPUT is treated as unset; bad flag with --output=json sniffs JSON error format.
+        let empty_out_env = MapEnv::from_pairs([("PRESS_OUTPUT", "")]);
         let (r, _, _) = run_with(
             &empty_out_env,
             &prompter,

@@ -4,7 +4,7 @@ expression: help
 ---
 Print a shell completion script to stdout
 
-Usage: tpress completion <SHELL>
+Usage: press completion <SHELL>
 
 Arguments:
   <SHELL>

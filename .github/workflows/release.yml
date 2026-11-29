@@ -4,11 +4,11 @@
 # and the Cargo workspace without building or publishing artifacts.
 # On `v*` release tags (created by `release-please` alongside a draft GitHub Release):
 #   1. `plan` validates the tag and initializes the `dist` host plan.
-#   2. `build-local-artifacts` builds `tpress` archives and SHA-256 checksums for all four
+#   2. `build-local-artifacts` builds `press` archives and SHA-256 checksums for all four
 #      targets (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`,
 #      `x86_64-pc-windows-msvc`).
-#   3. `build-global-artifacts` generates `template-press-rs-cli-installer.sh`,
-#      `template-press-rs-cli-installer.ps1`, `source.tar.gz`, `sha256.sum`, and
+#   3. `build-global-artifacts` generates `template-press-cli-installer.sh`,
+#      `template-press-cli-installer.ps1`, `source.tar.gz`, `sha256.sum`, and
 #      `dist-manifest.json`.
 #   4. `host` verifies tag ancestry on `origin/main`, uploads all assets to the draft GitHub
 #      Release, and undrafts it (`--draft=false`). When `RELEASE_PLEASE_CLIENT_ID` +

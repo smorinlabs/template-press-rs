@@ -1,6 +1,6 @@
 # Tools
 
-This section documents the developer tooling embedded in `template-press-rs`,
+This section documents the developer tooling embedded in `template-press`,
 covering both the pinned Cargo-authoritative quality stack and the opt-in local
 edit-loop accelerators (`Blaze` and `bacon`).
 

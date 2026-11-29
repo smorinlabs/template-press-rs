@@ -9,14 +9,14 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 
-use template_press_rs::OutputFormat;
+use template_press::OutputFormat;
 
 use crate::color::EnvLookup;
 
 /// Built-in default pager command (`-F` quit-if-one-screen, `-R` raw ANSI, `-X` no init/clear).
 pub const DEFAULT_PAGER: &str = "less -FRX";
 
-/// Resolve the pager argv from `TPRESS_PAGER` > `PAGER` > [`DEFAULT_PAGER`] (`R64`).
+/// Resolve the pager argv from `PRESS_PAGER` > `PAGER` > [`DEFAULT_PAGER`] (`R64`).
 ///
 /// Returns `None` (no pager spawned) when:
 /// - `disabled` is true (`--no-pager`, `--no-input`, or `--output-file` set),
@@ -35,7 +35,7 @@ pub fn resolve_pager_argv(
         return None;
     }
 
-    let raw = if let Some(val) = env.var_string("TPRESS_PAGER") {
+    let raw = if let Some(val) = env.var_string("PRESS_PAGER") {
         val
     } else if let Some(val) = env.var_string("PAGER") {
         val

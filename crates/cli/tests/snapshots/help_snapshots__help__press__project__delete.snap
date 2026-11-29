@@ -4,7 +4,7 @@ expression: help
 ---
 Delete a project record by ID
 
-Usage: tpress project delete [OPTIONS] <ID>
+Usage: press project delete [OPTIONS] <ID>
 
 Arguments:
   <ID>

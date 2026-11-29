@@ -4,7 +4,7 @@ expression: help
 ---
 Manage project resources
 
-Usage: tpress project <COMMAND>
+Usage: press project <COMMAND>
 
 Commands:
   list    List project records, optionally filtered by workspace

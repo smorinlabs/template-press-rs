@@ -2,13 +2,15 @@
 source: crates/cli/tests/help_snapshots.rs
 expression: help
 ---
-Report whether commands declared in `press/press-rules.toml` resolve on PATH
+Verify that a template repository self-presses cleanly in an isolated sandbox
 
-Usage: tpress check-tools --target <PATH>
+Usage: press verify [OPTIONS]
 
 Options:
       --target <PATH>
           Path to the target Git repository
+          
+          [default: .]
 
   -h, --help
           Print help

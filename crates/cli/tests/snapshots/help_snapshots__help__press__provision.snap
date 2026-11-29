@@ -2,9 +2,9 @@
 source: crates/cli/tests/help_snapshots.rs
 expression: help
 ---
-Show the active configuration file path and whether it exists
+Configure a target repository's features (reserved for the Provision phase)
 
-Usage: tpress config path
+Usage: press provision
 
 Options:
   -h, --help

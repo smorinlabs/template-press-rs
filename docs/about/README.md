@@ -1,7 +1,7 @@
 # About
 
 This section explains the structural foundations and engineering rationale
-behind `template-press-rs`. Start with the workspace architecture overview to
+behind `template-press`. Start with the workspace architecture overview to
 understand how the four Cargo packages isolate domain logic from CLI and HTTP
 adapters, then consult the complete design-decisions index for the reasoning
 behind every library, workflow, and configuration choice.

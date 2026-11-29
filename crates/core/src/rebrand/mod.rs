@@ -1,6 +1,6 @@
 //! Core template-press rebranding primitives (M1–M5).
 //!
-//! All submodules are private and re-exported through the curated `template-press-rs-core`
+//! All submodules are private and re-exported through the curated `template-press-core`
 //! crate root (`R04`).
 
 #[cfg(feature = "config")]

@@ -4,7 +4,7 @@ expression: help
 ---
 Inspect and edit layered configuration
 
-Usage: tpress config <COMMAND>
+Usage: press config <COMMAND>
 
 Commands:
   show  Show the effective merged configuration and contributing sources

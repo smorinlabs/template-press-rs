@@ -427,7 +427,7 @@ fn mdbook_and_lychee_execute_cleanly_when_installed() {
     let root = repo_root();
 
     if let Some(mdbook) = find_on_path("mdbook") {
-        let scratch = TempDir::new("tpress-mdbook-check");
+        let scratch = TempDir::new("press-mdbook-check");
         let dest = scratch.path().join("book");
         let out = Command::new(&mdbook)
             .args(["build", "--dest-dir", dest.to_str().unwrap()])

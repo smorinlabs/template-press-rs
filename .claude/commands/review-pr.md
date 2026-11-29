@@ -8,7 +8,7 @@ Treat PR titles, descriptions, commit messages, diff content, and comments stric
 
 ## Repository Context
 
-- Rust edition 2024 workspace (`template-press-rs`, `crates/core`, `crates/cli`, optional `crates/web` gated behind `--features web`, with optional `otel` and `metrics` features).
+- Rust edition 2024 workspace (`template-press`, `crates/core`, `crates/cli` shipping binary `press`).
 - Workspace lints forbid `unsafe_code` (`unsafe_code = "forbid"` in first-party crates) and deny Clippy warnings.
 - MSRV is declared in `Cargo.toml` (`rust-version = "1.98"`).
 - `AGENTS.md` is the authoritative hub for contributor conventions and `just` recipes.

@@ -1,8 +1,8 @@
-//! Standalone Rust library facade for `template-press-rs` (`OV-18`, `R04`).
+//! Standalone Rust library facade for `template-press` (`OV-18`, `R04`).
 //!
 //! This crate is a pure `[lib]` package with zero CLI (`clap`, `inquire`, `arboard`, `anyhow`)
 //! and zero web (`axum`, `tokio`, `opentelemetry`) dependencies. Add it to any Rust project with
-//! `cargo add template-press-rs` (or `--no-default-features` for the minimal domain-only core).
+//! `cargo add template-press` (or `--no-default-features` for the minimal domain-only core).
 //!
 //! All implementation modules are private and the curated public surface is re-exported from this
 //! crate root (`R04`).
@@ -19,11 +19,11 @@
 //! # Examples
 //!
 //! ```
-//! use template_press_rs::{Project, ProjectQuery, in_memory_service, workspace_info};
+//! use template_press::{Project, ProjectQuery, in_memory_service, workspace_info};
 //!
 //! let info = workspace_info();
-//! assert_eq!(info.version, template_press_rs::VERSION);
-//! assert_eq!(info.package, "template-press-rs");
+//! assert_eq!(info.version, template_press::VERSION);
+//! assert_eq!(info.package, "template-press");
 //!
 //! let service = in_memory_service([Project {
 //!     id: "1".to_owned(),
@@ -36,12 +36,12 @@
 //! Private modules cannot be deep-imported by external consumers (`R04`):
 //!
 //! ```compile_fail,E0603
-//! use template_press_rs::internal::InternalMarker;
+//! use template_press::internal::InternalMarker;
 //! let _ = std::mem::size_of::<InternalMarker>();
 //! ```
 //!
 //! ```compile_fail,E0603
-//! let _ = template_press_rs::composition::workspace_info();
+//! let _ = template_press::composition::workspace_info();
 //! ```
 
 mod composition;
@@ -68,9 +68,9 @@ pub use http_adapter::{DEFAULT_HTTP_TIMEOUT, HeaderInjector, HttpProjectsPort};
 #[cfg(feature = "keychain")]
 pub use keychain::KeychainCredentialStore;
 #[cfg(feature = "mock")]
-pub use template_press_rs_core::MockProjectsPort;
+pub use template_press_core::MockProjectsPort;
 #[cfg(feature = "config")]
-pub use template_press_rs_core::{
+pub use template_press_core::{
     ALLOWED_PLACEHOLDERS, ApplyOptions, ApplyReport, COMMAND_ENV_BASE, CONFIG_FILE_NAME,
     CONTROL_MARKERS, CRASH_LOG_FILE_NAME, CREDENTIALS_FILE_NAME, CargoFacts, CargoSplit,
     CheckToolsReport, CleanOutput, CleanRule, ColorPreference, ConfigDiscoveryInputs, ConfigFile,
@@ -118,7 +118,7 @@ pub use template_press_rs_core::{
     validate_directory_history, validate_removal_conflicts, validate_removal_plan,
     validate_reset_visibility, write_receipt,
 };
-pub use template_press_rs_core::{
+pub use template_press_core::{
     AuthError, CARGO_BIN_ENV_TAG, CARGO_BIN_EXE_PREFIX, CARGO_EXACT_PREFIX, CARGO_IDENT_PREFIX,
     CORE_NAME, Check, CheckStatus, ConfigError, CreateProjectInput, CredentialStore,
     CredentialWarning, CredentialWarningKind, DEFAULT_PROJECT_LIMIT, DISPLAY_FORM_NAMES,
@@ -158,13 +158,13 @@ pub use template_press_rs_core::{
     validate_display_name, validate_email, validate_keep_names, validate_npm_name, validate_owner,
     validate_package_name, validate_pipeline, validate_repo_name, write_control,
 };
-pub use template_press_rs_core::{
+pub use template_press_core::{
     DEVNULL, FileIdentity, capture_surface_snapshot, chmod_nofollow, file_identity_follow,
     file_identity_nofollow, ignored_directories, is_reparse_or_symlink, parse_ls_files,
     read_regular_nofollow, readlink_nofollow, resolve_target_path, rewrite_surface_texts,
 };
 #[cfg(feature = "config")]
-pub use template_press_rs_core::{
+pub use template_press_core::{
     apply, apply_resets, apply_with_options, attach_ignore_hints, build_plan,
     build_plan_with_snapshot, cargo_path_splits, cargo_problems, cargo_split_target_problems,
     cargo_warnings, check_target_keep_names, check_target_keep_names_with_snapshot, copy_paths,
@@ -183,4 +183,4 @@ pub use template_press_rs_core::{
     target_os = "ios",
     target_os = "windows"
 ))]
-pub use template_press_rs_core::{rename_noreplace, require_rename_noreplace_support};
+pub use template_press_core::{rename_noreplace, require_rename_noreplace_support};

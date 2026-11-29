@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use template_press_rs_core::{
+use template_press_core::{
     CreateProjectInput, PortError, Project, ProjectQuery, ProjectsPort, Token,
 };
 use zeroize::Zeroize;
@@ -30,7 +30,7 @@ pub type HeaderInjector = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
 /// The internal module cannot be deep-imported by external consumers (`R04`):
 ///
 /// ```compile_fail,E0603
-/// use template_press_rs::http_adapter::HttpProjectsPort;
+/// use template_press::http_adapter::HttpProjectsPort;
 /// ```
 pub struct HttpProjectsPort {
     base_url: String,

@@ -9,9 +9,9 @@
         "args": [
           "build",
           "--package",
-          "template-press-rs",
+          "template-press-cli",
           "--bin",
-          "tpress"
+          "press"
         ]
       },
       "cwd": "${workspaceFolder}",
@@ -25,30 +25,12 @@
         "args": [
           "build",
           "--package",
-          "template-press-rs",
+          "template-press-cli",
           "--bin",
-          "tpress"
+          "press"
         ]
       },
       "args": ["--help"],
-      "cwd": "${workspaceFolder}",
-      "sourceLanguages": ["rust"]
-    },
-    {
-      "name": "Web: Launch (tpress-serve)",
-      "type": "lldb",
-      "request": "launch",
-      "cargo": {
-        "args": [
-          "build",
-          "--package",
-          "template-press-rs",
-          "--features",
-          "web",
-          "--bin",
-          "tpress-serve"
-        ]
-      },
       "cwd": "${workspaceFolder}",
       "sourceLanguages": ["rust"]
     }

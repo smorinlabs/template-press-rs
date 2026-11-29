@@ -1,15 +1,15 @@
-//! `tpress check-tools` and reserved Provision-phase command handlers.
+//! `press check-tools` and reserved Provision-phase command handlers.
 //!
 //! Ported from `template_press.rebrand.check_tools` and `template_press.press_cli`.
 
 use std::io::Write;
 use std::path::Path;
 
-use template_press_rs::{check_tools_report, resolve_target_path};
+use template_press::{check_tools_report, resolve_target_path};
 
 use crate::exit::Exit;
 
-/// Execute `tpress check-tools --target <PATH>`.
+/// Execute `press check-tools --target <PATH>`.
 pub(crate) fn run_check_tools(
     cwd: &Path,
     target: &Path,

@@ -11,8 +11,8 @@ use std::process::Command;
 
 use serde_json::Value;
 use tempfile::TempDir;
-use template_press_rs::{Paths, git_hardening_args, resolve_target_path, scrubbed_git_env};
-use template_press_rs_cli::{
+use template_press::{Paths, git_hardening_args, resolve_target_path, scrubbed_git_env};
+use template_press_cli::{
     CliRuntime, Exit, MapEnv, RecordingClipboard, ScriptedPrompter, TerminalState, execute_cli,
 };
 
@@ -22,7 +22,7 @@ struct RunOut {
     stderr: String,
 }
 
-fn run_tpress(cwd: &Path, args: &[&str]) -> RunOut {
+fn run_press(cwd: &Path, args: &[&str]) -> RunOut {
     let env = MapEnv::default();
     let paths = Paths::from_roots(
         cwd.join(".cfg"),
@@ -50,7 +50,7 @@ fn run_tpress(cwd: &Path, args: &[&str]) -> RunOut {
         on_telemetry: None,
         allow_spawn_pager: false,
     };
-    let mut argv = vec![OsString::from("tpress")];
+    let mut argv = vec![OsString::from("press")];
     argv.extend(args.iter().map(OsString::from));
     let exit = execute_cli(&mut rt, &argv).expect("execute_cli should return Exit");
     RunOut {
@@ -164,7 +164,7 @@ display_name = "Acme Tool"
 "#,
     );
 
-    let out = run_tpress(
+    let out = run_press(
         &base,
         &[
             "rebrand",
@@ -190,7 +190,7 @@ display_name = "Acme Tool"
 
 /// R1b: full declared pipeline (`[[reset]]`, `[[remove]]` file + dir, `[[edit]]`, `[[regenerate]]`,
 /// `[[clean]]`) presses cleanly, updates `press-source.toml`, writes `press-receipt.toml`,
-/// passes `tpress verify --json`, and previews `tpress clean --show`.
+/// passes `press verify --json`, and previews `press clean --show`.
 #[test]
 fn acceptance_r1b_full_declared_pipeline_presses_verifies_and_cleans() {
     let (_td, base) = canonical_tempdir();
@@ -284,7 +284,7 @@ paths = ["dist_cache"]
     commit_all(&repo, "init r1b");
 
     // Pre-press verify must pass on the template itself.
-    let pre_ver = run_tpress(
+    let pre_ver = run_press(
         &base,
         &["verify", "--target", &repo.to_string_lossy(), "--json"],
     );
@@ -315,7 +315,7 @@ owner = "acmelabs"
 display_name = "Acme Tool"
 "#,
     );
-    let press_out = run_tpress(
+    let press_out = run_press(
         &base,
         &[
             "rebrand",
@@ -357,9 +357,9 @@ display_name = "Acme Tool"
     assert!(readme.contains("PREFIX_at"));
     assert!(repo.join("press/press-receipt.toml").is_file());
 
-    // Post-press commit + `tpress verify --json` passes cleanly!
+    // Post-press commit + `press verify --json` passes cleanly!
     commit_all(&repo, "pressed");
-    let post_ver = run_tpress(
+    let post_ver = run_press(
         &base,
         &["verify", "--target", &repo.to_string_lossy(), "--json"],
     );
@@ -367,9 +367,9 @@ display_name = "Acme Tool"
     let post_json: Value = serde_json::from_str(post_ver.stdout.trim()).expect("post json");
     assert_eq!(post_json["verified"], Value::Bool(true));
 
-    // `tpress clean --show` previews the ignored cache dir without deleting it.
+    // `press clean --show` previews the ignored cache dir without deleting it.
     write_file(&repo.join("dist_cache/artifact.bin"), "cached");
-    let clean_show = run_tpress(
+    let clean_show = run_press(
         &base,
         &["clean", "--target", &repo.to_string_lossy(), "--show"],
     );
@@ -385,7 +385,7 @@ display_name = "Acme Tool"
 
 /// R2: Offline multi-crate Cargo workspace with `[identity.cargo_names]` and `[[cargo_split]]`
 /// (hyphen-free source crate -> hyphenated destination crate) presses cleanly, passes
-/// `tpress verify`, and passes offline `cargo test --offline`!
+/// `press verify`, and passes offline `cargo test --offline`!
 #[test]
 fn acceptance_r2_cargo_workspace_with_cargo_split_builds_tests_and_verifies_offline() {
     let (_td, base) = canonical_tempdir();
@@ -471,7 +471,7 @@ package_files = ["docs/usage.md"]
     commit_all(&repo, "init r2 cargo");
 
     // Pre-press verify passes.
-    let pre = run_tpress(&base, &["verify", "--target", &repo.to_string_lossy()]);
+    let pre = run_press(&base, &["verify", "--target", &repo.to_string_lossy()]);
     assert_eq!(pre.exit, Exit::Success, "stderr:\n{}", pre.stderr);
 
     // Rebrand hyphen-free `demowidget` -> hyphenated `acme-tool` (`acme_tool` ident).
@@ -501,7 +501,7 @@ core = "acme-tool-core"
             "https://github.com/acmelabs/acme-tool.git",
         ],
     );
-    let pressed = run_tpress(
+    let pressed = run_press(
         &base,
         &[
             "rebrand",
@@ -543,7 +543,7 @@ core = "acme-tool-core"
     // Clean out target/ (untracked) or gitignore it before post-press verify.
     write_file(&repo.join(".gitignore"), "/target\nCargo.lock\n");
     commit_all(&repo, "pressed cargo workspace");
-    let post = run_tpress(&base, &["verify", "--target", &repo.to_string_lossy()]);
+    let post = run_press(&base, &["verify", "--target", &repo.to_string_lossy()]);
     assert_eq!(post.exit, Exit::Success, "stderr:\n{}", post.stderr);
 }
 
@@ -622,7 +622,7 @@ cli_name = "bp"
             "https://github.com/betalabs/beta-press.git",
         ],
     );
-    let p1 = run_tpress(
+    let p1 = run_press(
         &base,
         &[
             "rebrand",
@@ -637,7 +637,7 @@ cli_name = "bp"
     assert!(!repo.join("docs/internal").exists());
     commit_all(&repo, "first press");
 
-    let v1 = run_tpress(&base, &["verify", "--target", &repo.to_string_lossy()]);
+    let v1 = run_press(&base, &["verify", "--target", &repo.to_string_lossy()]);
     assert_eq!(v1.exit, Exit::Success, "stderr:\n{}", v1.stderr);
 
     // 2nd press (--force): beta-press -> gamma-press (retains prior removal history cleanly!).
@@ -665,7 +665,7 @@ cli_name = "gp"
             "https://github.com/gammalabs/gamma-press.git",
         ],
     );
-    let p2 = run_tpress(
+    let p2 = run_press(
         &base,
         &[
             "rebrand",
@@ -686,7 +686,7 @@ cli_name = "gp"
     assert!(repo.join("bin/gp.js").is_file());
     commit_all(&repo, "second press");
 
-    let v2 = run_tpress(&base, &["verify", "--target", &repo.to_string_lossy()]);
+    let v2 = run_press(&base, &["verify", "--target", &repo.to_string_lossy()]);
     assert_eq!(v2.exit, Exit::Success, "stderr:\n{}", v2.stderr);
 }
 
@@ -738,7 +738,7 @@ display_name = "Demo Widget"
     commit_all(&repo, "init parallel repo");
 
     // Pre-press verify exercises parallel sandbox copy, build_plan, apply, and verifier::scan!
-    let pre = run_tpress(
+    let pre = run_press(
         &base,
         &["verify", "--target", &repo.to_string_lossy(), "--json"],
     );
@@ -769,7 +769,7 @@ display_name = "Acme Tool"
             "https://github.com/acmelabs/acme-tool.git",
         ],
     );
-    let press_out = run_tpress(
+    let press_out = run_press(
         &base,
         &[
             "rebrand",
@@ -792,7 +792,7 @@ display_name = "Acme Tool"
     assert!(m0.contains("acme_tool:0"));
 
     commit_all(&repo, "pressed parallel");
-    let post = run_tpress(
+    let post = run_press(
         &base,
         &["verify", "--target", &repo.to_string_lossy(), "--json"],
     );

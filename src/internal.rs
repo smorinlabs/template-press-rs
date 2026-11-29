@@ -1,6 +1,6 @@
 //! Private internal details excluded from the root public-API barrel (`R04`).
 
-/// Internal marker type that must never be nameable outside `template_press_rs`.
+/// Internal marker type that must never be nameable outside `template_press`.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "fixture for R04 compile_fail privacy doctest")

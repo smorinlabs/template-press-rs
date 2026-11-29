@@ -351,9 +351,9 @@ fn workspace_intra_edges_match_declared_topology() {
     assert_eq!(
         names,
         vec![
-            "template-press-rs",
-            "template-press-rs-cli",
-            "template-press-rs-core",
+            "template-press",
+            "template-press-cli",
+            "template-press-core",
         ],
         "workspace must contain exactly the three packages (core, root lib, cli)"
     );
@@ -387,14 +387,14 @@ fn workspace_intra_edges_match_declared_topology() {
 
     let expected: BTreeMap<String, Vec<String>> = BTreeMap::from([
         (
-            "template-press-rs".to_owned(),
-            vec!["template-press-rs-core".to_owned()],
+            "template-press".to_owned(),
+            vec!["template-press-core".to_owned()],
         ),
         (
-            "template-press-rs-cli".to_owned(),
-            vec!["template-press-rs".to_owned()],
+            "template-press-cli".to_owned(),
+            vec!["template-press".to_owned()],
         ),
-        ("template-press-rs-core".to_owned(), Vec::new()),
+        ("template-press-core".to_owned(), Vec::new()),
     ]);
 
     assert_eq!(
@@ -410,7 +410,7 @@ fn root_external_dependencies_within_allowlist() {
         "apple-native-keyring-store",
         "keyring-core",
         "linux-keyutils-keyring-store",
-        "template-press-rs-core",
+        "template-press-core",
         "serde",
         "serde_json",
         "tracing",
@@ -431,8 +431,8 @@ fn root_external_dependencies_within_allowlist() {
         "opentelemetry",
         "opentelemetry_sdk",
         "problem_details",
-        "template-press-rs-cli",
-        "template-press-rs-web",
+        "template-press-cli",
+        "template-press-web",
         "signal-hook",
         "tabled",
         "tokio",
@@ -450,7 +450,7 @@ fn root_external_dependencies_within_allowlist() {
         .expect("packages array");
     let root_pkg = packages
         .iter()
-        .find(|p| p.get("name").and_then(Json::as_str).ok() == Some("template-press-rs"))
+        .find(|p| p.get("name").and_then(Json::as_str).ok() == Some("template-press"))
         .expect("root package must exist");
     let deps = root_pkg
         .get("dependencies")
@@ -463,12 +463,12 @@ fn root_external_dependencies_within_allowlist() {
             || dep.get("kind").and_then(Json::as_str).ok() == Some("normal");
         assert!(
             !FORBIDDEN_CRATES.contains(&name),
-            "forbidden CLI/web/OTel dependency `{name}` found in standalone root library template-press-rs"
+            "forbidden CLI/web/OTel dependency `{name}` found in standalone root library template-press"
         );
         if is_normal {
             assert!(
                 ROOT_NORMAL_ALLOWLIST.contains(&name),
-                "unapproved normal dependency `{name}` in standalone root library template-press-rs"
+                "unapproved normal dependency `{name}` in standalone root library template-press"
             );
         }
     }
@@ -490,8 +490,8 @@ fn standalone_library_dependency_trees_contain_zero_cli_or_web_crates() {
         "metrics ",
         "opentelemetry ",
         "problem_details ",
-        "template-press-rs-cli ",
-        "template-press-rs-web ",
+        "template-press-cli ",
+        "template-press-web ",
         "signal-hook ",
         "tabled ",
         "tokio ",
@@ -508,7 +508,7 @@ fn standalone_library_dependency_trees_contain_zero_cli_or_web_crates() {
         let mut args = vec![
             "tree",
             "-p",
-            "template-press-rs",
+            "template-press",
             "--edges",
             "normal",
             "--prefix",
@@ -558,7 +558,7 @@ fn core_and_root_library_sources_contain_zero_cli_or_web_leaks() {
         "ServiceLogFormat",
         "web_enabled",
         "run_cli",
-        "tpress auth login",
+        "press auth login",
         "--token-file",
         "std::process::ExitCode",
         "std::process::exit",
@@ -622,8 +622,8 @@ fn core_external_dependencies_within_allowlist() {
         .expect("packages array");
     let core = packages
         .iter()
-        .find(|p| p.get("name").and_then(Json::as_str).ok() == Some("template-press-rs-core"))
-        .expect("template-press-rs-core package must exist");
+        .find(|p| p.get("name").and_then(Json::as_str).ok() == Some("template-press-core"))
+        .expect("template-press-core package must exist");
 
     let deps = core
         .get("dependencies")
@@ -634,11 +634,11 @@ fn core_external_dependencies_within_allowlist() {
         let name = dep.get("name").and_then(Json::as_str).unwrap();
         assert!(
             !FORBIDDEN_FRAMEWORKS.contains(&name),
-            "forbidden framework `{name}` found in template-press-rs-core dependencies"
+            "forbidden framework `{name}` found in template-press-core dependencies"
         );
         assert!(
             CORE_EXTERNAL_ALLOWLIST.contains(&name),
-            "unapproved external dependency `{name}` in template-press-rs-core; \
+            "unapproved external dependency `{name}` in template-press-core; \
              update CORE_EXTERNAL_ALLOWLIST only for R##-approved core crates"
         );
     }
@@ -672,8 +672,8 @@ fn workspace_packages_share_fixed_parameters() {
         );
         assert_eq!(
             pkg.get("version").and_then(Json::as_str).unwrap(),
-            template_press_rs::VERSION,
-            "package `{name}` version must match template_press_rs::VERSION"
+            template_press::VERSION,
+            "package `{name}` version must match template_press::VERSION"
         );
     }
 }
@@ -694,7 +694,7 @@ fn workspace_package_targets_and_publish_settings_match_ov18() {
     };
 
     // 1. Root package: standalone [lib] ONLY (zero [[bin]], no default_run, no web/cli features).
-    let root_pkg = find_pkg("template-press-rs");
+    let root_pkg = find_pkg("template-press");
     assert_eq!(
         root_pkg.get("default_run").ok(),
         Some(&Json::Null),
@@ -726,7 +726,7 @@ fn workspace_package_targets_and_publish_settings_match_ov18() {
     }
 
     assert_eq!(lib_targets.len(), 1, "expected exactly one [lib] target");
-    assert_eq!(lib_targets[0].0, "template_press_rs");
+    assert_eq!(lib_targets[0].0, "template_press");
     assert!(
         lib_targets[0].1.replace('\\', "/").ends_with("/src/lib.rs"),
         "lib target path must end with /src/lib.rs, got {}",
@@ -754,12 +754,12 @@ fn workspace_package_targets_and_publish_settings_match_ov18() {
         );
     }
 
-    // 2. CLI crate owns `tpress` binary and `default-run = "tpress"`.
-    let cli_pkg = find_pkg("template-press-rs-cli");
+    // 2. CLI crate owns `press` binary and `default-run = "press"`.
+    let cli_pkg = find_pkg("template-press-cli");
     assert_eq!(
         cli_pkg.get("default_run").and_then(Json::as_str).unwrap(),
-        "tpress",
-        "CLI crate must set default-run = \"tpress\""
+        "press",
+        "CLI crate must set default-run = \"press\""
     );
     let cli_bins: Vec<&str> = cli_pkg
         .get("targets")
@@ -775,12 +775,12 @@ fn workspace_package_targets_and_publish_settings_match_ov18() {
         })
         .map(|t| t.get("name").and_then(Json::as_str).unwrap())
         .collect();
-    assert_eq!(cli_bins, vec!["tpress"]);
+    assert_eq!(cli_bins, vec!["press"]);
 }
 
 #[test]
 fn version_constant_matches_cargo_pkg_version() {
-    let version = template_press_rs::VERSION;
+    let version = template_press::VERSION;
     assert_eq!(version, env!("CARGO_PKG_VERSION"));
     assert!(!version.starts_with('v'), "VERSION must not start with 'v'");
     let core = version.split(['-', '+']).next().unwrap();
@@ -929,7 +929,7 @@ fn unsafe_code_forbid_rejects_unsafe_and_allow_override_in_member() {
         .expect("clock")
         .as_nanos();
     let probe_dir = std::env::temp_dir().join(format!(
-        "tpress-unsafe-forbid-{}-{nanos}",
+        "press-unsafe-forbid-{}-{nanos}",
         std::process::id()
     ));
     let member_src = probe_dir.join("crates/demo/src");

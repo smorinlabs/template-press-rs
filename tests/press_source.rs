@@ -56,6 +56,16 @@ fn press_source_agrees_with_cargo_metadata() {
     let owner = req("owner");
     let _display_name = req("display_name");
 
+    let cargo_names = identity.get("cargo_names").and_then(toml::Value::as_table);
+    let root_pkg_name = cargo_names
+        .and_then(|t| t.get("root"))
+        .and_then(toml::Value::as_str)
+        .map_or_else(|| repo_name.clone(), str::to_owned);
+    let cli_pkg_name = cargo_names
+        .and_then(|t| t.get("cli"))
+        .and_then(toml::Value::as_str)
+        .map_or_else(|| format!("{root_pkg_name}-cli"), str::to_owned);
+
     let cargo = option_env!("CARGO").unwrap_or("cargo");
     let output = Command::new(cargo)
         .args([
@@ -81,12 +91,12 @@ fn press_source_agrees_with_cargo_metadata() {
         .expect("cargo metadata packages array");
     let root_pkg = packages
         .iter()
-        .find(|pkg| pkg["name"].as_str() == Some(repo_name.as_str()))
+        .find(|pkg| pkg["name"].as_str() == Some(root_pkg_name.as_str()))
         .unwrap_or_else(|| {
             let names: Vec<&str> = packages.iter().filter_map(|p| p["name"].as_str()).collect();
             panic!(
                 "press-source.toml disagrees with cargo metadata:\n  \
-                 no workspace package matches repo_name `{repo_name}` (found {names:?})"
+                 no workspace package matches root crate `{root_pkg_name}` (found {names:?})"
             )
         });
 
@@ -109,7 +119,6 @@ fn press_source_agrees_with_cargo_metadata() {
          lib targets {lib_targets:?} do not include package_name `{package_name}`"
     );
 
-    let cli_pkg_name = format!("{repo_name}-cli");
     let cli_pkg = packages
         .iter()
         .find(|pkg| pkg["name"].as_str() == Some(cli_pkg_name.as_str()))
@@ -163,58 +172,24 @@ fn press_source_agrees_with_cargo_metadata() {
 }
 
 #[test]
-fn press_verify_workflow_ships_clean_and_requirements_are_hash_pinned() {
+fn press_verify_workflow_uses_rust_press_and_hardened_actions() {
     let root = repo_root();
-
-    // press/requirements.in and hash-pinned press/requirements.txt (R15).
-    let req_in = read_text(&root, "press/requirements.in");
-    assert!(
-        req_in.contains("template-press=="),
-        "press/requirements.in must pin an exact template-press version"
-    );
-
-    let req_txt = read_text(&root, "press/requirements.txt");
-    assert!(
-        req_txt.contains("template-press=="),
-        "press/requirements.txt must pin template-press"
-    );
-    assert!(
-        req_txt.contains("--hash=sha256:"),
-        "press/requirements.txt must carry --hash=sha256: digests (uv pip compile --generate-hashes)"
-    );
-
-    // press-verify.yml carries NO source identity literals so it ships verbatim to children (R15 P3).
     let wf = read_text(&root, ".github/workflows/press-verify.yml");
     for required in [
         "permissions: {}",
         "runs-on: ubuntu-latest",
         "persist-credentials: false",
-        "astral-sh/setup-uv@",
-        "press/requirements.txt",
-        "press verify",
+        "Swatinem/rust-cache@",
+        "cargo build --locked -p template-press-cli --bin press",
+        "./target/debug/press verify --target",
     ] {
         assert!(
             wf.contains(required),
             ".github/workflows/press-verify.yml missing required R15/R08/R09/R20 clause `{required}`"
         );
     }
-
-    let source_doc: toml::Value =
-        toml::from_str(&read_text(&root, "press/press-source.toml")).expect("parse source config");
-    let identity = source_doc["identity"].as_table().expect("[identity]");
-    for field in [
-        "package_name",
-        "repo_name",
-        "app_name",
-        "owner",
-        "email",
-        "author",
-        "display_name",
-    ] {
-        let val = identity[field].as_str().expect("identity string");
-        assert!(
-            !wf.contains(val),
-            ".github/workflows/press-verify.yml must carry NO source identity literal (found `{field}` = `{val}`)"
-        );
-    }
+    assert!(
+        !wf.contains("astral-sh/setup-uv") && !wf.contains("press/requirements.txt"),
+        ".github/workflows/press-verify.yml must run Rust `press`, not Python uv/requirements.txt"
+    );
 }

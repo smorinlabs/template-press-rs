@@ -221,7 +221,7 @@ fn makefile_provides_level1_bootstrap_contract() {
 #[test]
 fn blaze_recipes_use_blaze_when_present_and_fallback_when_absent() {
     let just_bin = find_executable_on_path("just").expect("just must be installed");
-    let tmp = TempDir::new("tpress-blaze-contract").expect("create temp dir");
+    let tmp = TempDir::new("press-blaze-contract").expect("create temp dir");
     let log_file = tmp.path().join("invocations.log");
 
     // Helper script template that logs every invocation to $TEST_LOG.
@@ -242,7 +242,7 @@ fn blaze_recipes_use_blaze_when_present_and_fallback_when_absent() {
         (
             "blaze-run",
             &["--version"][..],
-            "BLAZE:run --bin tpress -- --version",
+            "BLAZE:run --bin press -- --version",
         ),
     ] {
         let _ = fs::remove_file(&log_file);
@@ -302,7 +302,7 @@ fn blaze_recipes_use_blaze_when_present_and_fallback_when_absent() {
         (
             "blaze-run",
             &["--version"][..],
-            "CARGO:run --bin tpress -- --version",
+            "CARGO:run --bin press -- --version",
         ),
     ] {
         let _ = fs::remove_file(&log_file);

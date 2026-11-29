@@ -4,15 +4,15 @@
 use std::sync::Arc;
 
 #[cfg(feature = "keychain")]
-use template_press_rs_core::AuthError;
+use template_press_core::AuthError;
 #[cfg(feature = "http")]
-use template_press_rs_core::Token;
-use template_press_rs_core::{
+use template_press_core::Token;
+use template_press_core::{
     ErasedProjectsService, InMemoryProjectsPort, Project, ProjectsPort, ProjectsService,
     WorkspaceInfo,
 };
 #[cfg(feature = "config")]
-use template_press_rs_core::{FileCredentialStore, Paths};
+use template_press_core::{FileCredentialStore, Paths};
 
 #[cfg(feature = "http")]
 use crate::http_adapter::HttpProjectsPort;

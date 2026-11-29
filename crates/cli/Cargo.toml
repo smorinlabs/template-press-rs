@@ -1,10 +1,10 @@
 [package]
-name = "template-press-rs-cli"
+name = "template-press-cli"
 version = "0.1.0"
 authors.workspace = true
 autobins = false
 categories = ["command-line-utilities"]
-default-run = "tpress"
+default-run = "press"
 edition.workspace = true
 homepage.workspace = true
 include = [
@@ -19,23 +19,23 @@ license.workspace = true
 readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "CLI binary (`tpress`) and terminal front end for template-press-rs."
+description = "CLI binary (`press`) and terminal front end for Template Press."
 
 [package.metadata.docs.rs]
 all-features = true
 
 [lib]
-name = "template_press_rs_cli"
+name = "template_press_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "tpress"
+name = "press"
 path = "src/main.rs"
 
 [features]
 default = ["clipboard"]
 clipboard = ["dep:arboard"]
-keychain = ["template-press-rs/keychain"]
+keychain = ["template-press/keychain"]
 
 [dependencies]
 anstream = "1.0.0"
@@ -59,7 +59,7 @@ shlex = "2.0.1"
 supports-hyperlinks = "3.2.0"
 tabled = { version = "=0.22.0", default-features = false, features = ["ansi"] }
 tempfile = "3.27.0"
-template-press-rs = { version = "0.1.0", path = "../.." }
+template-press = { version = "0.1.0", path = "../.." }
 thiserror = "2.0.20"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

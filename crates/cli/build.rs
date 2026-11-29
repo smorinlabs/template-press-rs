@@ -8,7 +8,7 @@ fn main() {
     println!("cargo::rerun-if-env-changed=RUSTC");
 
     let target = env::var("TARGET").unwrap_or_else(|_| "unknown".to_owned());
-    println!("cargo::rustc-env=TPRESS_BUILD_TARGET={target}");
+    println!("cargo::rustc-env=PRESS_BUILD_TARGET={target}");
 
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let rustc_version = Command::new(rustc)
@@ -26,5 +26,5 @@ fn main() {
         })
         .unwrap_or_else(|| "unknown".to_owned());
 
-    println!("cargo::rustc-env=TPRESS_BUILD_RUSTC={rustc_version}");
+    println!("cargo::rustc-env=PRESS_BUILD_RUSTC={rustc_version}");
 }

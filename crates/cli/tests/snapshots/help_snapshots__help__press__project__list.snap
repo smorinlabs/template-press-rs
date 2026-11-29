@@ -4,7 +4,7 @@ expression: help
 ---
 List project records, optionally filtered by workspace
 
-Usage: tpress project list [OPTIONS]
+Usage: press project list [OPTIONS]
 
 Options:
       --workspace <WORKSPACE>

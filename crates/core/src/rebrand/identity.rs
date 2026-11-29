@@ -310,7 +310,7 @@ pub struct Identity {
     pub email: String,
     /// GitHub owner / organization.
     pub owner: String,
-    /// Optional humanized display name (e.g. `"Template Press RS"`).
+    /// Optional humanized display name (e.g. `"Template Press"`).
     pub display_name: Option<String>,
     /// Optional root `package.json` `"name"` (may be scoped, e.g. `"@org/pkg"`).
     pub npm_name: Option<String>,

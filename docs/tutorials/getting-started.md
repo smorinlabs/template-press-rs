@@ -1,7 +1,7 @@
 # Getting Started
 
-This tutorial walks through a fresh clone of `template-press-rs`, verifying
-the full quality gate suite, running both `tpress` and `tpress-serve`, and
+This tutorial walks through a fresh clone of `template-press`, verifying
+the full quality gate suite, running both `press` and `press-serve`, and
 optionally stamping a new downstream repository.
 
 ## 1. Prerequisites
@@ -52,11 +52,11 @@ just docs-check
 just docs-api
 ```
 
-## 4. Verify the Standalone Rust Library (`template-press-rs`)
+## 4. Verify the Standalone Rust Library (`template-press`)
 
 The root crate is a standalone `[lib]`-only Rust library with zero CLI or web dependencies.
-Run the downstream consumer smoke check to pack `template-press-rs-core` and
-`template-press-rs`, extract them outside the workspace, and verify both default
+Run the downstream consumer smoke check to pack `template-press-core` and
+`template-press`, extract them outside the workspace, and verify both default
 (`http`, `config`) and minimal (`--no-default-features`) consumption:
 
 ```bash
@@ -66,19 +66,19 @@ just lib-check
 See [Library Reference](../reference/library-reference.md) for feature flags, dependency
 footprints, and API examples.
 
-## 5. Exercise the CLI (`tpress`)
+## 5. Exercise the CLI (`press`)
 
 ```bash
-cargo run --bin tpress -- --version
-cargo run --bin tpress -- diagnostics --json
-cargo run --bin tpress -- config init --dry-run --yes
-cargo run --bin tpress -- project list --json
+cargo run --bin press -- --version
+cargo run --bin press -- diagnostics --json
+cargo run --bin press -- config init --dry-run --yes
+cargo run --bin press -- project list --json
 ```
 
 See [CLI Reference](../reference/cli-reference.md) for every flag, output
 format, config rung, and `RSLB###` error code.
 
-## 6. Run the Optional Web Service (`tpress-serve`)
+## 6. Run the Optional Web Service (`press-serve`)
 
 ```bash
 just serve-once
@@ -104,6 +104,6 @@ To stamp a new Rust repository with your own crate, binary, owner, and package
 identity:
 
 1. Follow the [Bootstrap Skill Guide](../skills/new-rust-project.md) (or ask
-   Claude Code / Codex to _"create a new Rust project from template-press-rs"_).
+   Claude Code / Codex to _"create a new Rust project from template-press"_).
 2. Review the generated `press/press-receipt.toml` and complete the one-time
    repository settings in [Project Setup Checklist](../PROJECT_SETUP.md).
