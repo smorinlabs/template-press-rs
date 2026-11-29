@@ -239,9 +239,9 @@ display_name = "Demo Widget"
         r#"["sh", "-c", "printf '0.1.0\\n' > version.txt"]"#
     };
     let regen_cmd = if cfg!(windows) {
-        r#"["cmd", "/C", "echo name = \"acme-tool\">uv.lock"]"#
+        r#"["cmd", "/C", "echo name = acme-tool>uv.lock"]"#
     } else {
-        r#"["sh", "-c", "printf 'name = \"acme-tool\"\\n' > uv.lock"]"#
+        r#"["sh", "-c", "printf 'name = acme-tool\\n' > uv.lock"]"#
     };
     write_file(
         &repo.join("press/press-rules.toml"),
@@ -350,7 +350,7 @@ display_name = "Acme Tool"
         fs::read_to_string(repo.join("uv.lock"))
             .expect("lock")
             .replace("\r\n", "\n"),
-        "name = \"acme-tool\"\n"
+        "name = acme-tool\n"
     );
     let readme = fs::read_to_string(repo.join("README.md")).expect("readme");
     assert!(readme.contains("# Acme Tool"));
