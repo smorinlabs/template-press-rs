@@ -138,7 +138,6 @@ fn read_python_project(target: &Path) -> Result<Option<toml::Table>, ValidationE
 }
 
 /// Read identity facts from the manifests of `languages` (skipping any language in `ignored`).
-#[cfg(unix)]
 pub fn discover(
     target: &Path,
     languages: Option<&[Language]>,
@@ -441,7 +440,6 @@ fn changing_values(source: &Identity, dest: Option<&Identity>) -> BTreeMap<Strin
         .collect()
 }
 
-#[cfg(unix)]
 fn identifier_on_surface(
     target: &Path,
     ident: &str,
@@ -472,7 +470,6 @@ fn identifier_on_surface(
     Ok(false)
 }
 
-#[cfg(unix)]
 fn unmapped_name_is_broken(
     name: &str,
     target: &Path,
@@ -503,7 +500,6 @@ fn unmapped_name_is_broken(
     identifier_on_surface(target, &ident, rules)
 }
 
-#[cfg(unix)]
 fn declared_path_problems(
     target: &Path,
     source: &Identity,
@@ -516,7 +512,6 @@ fn declared_path_problems(
         .collect())
 }
 
-#[cfg(unix)]
 fn undeclared_lock_problem(
     target: &Path,
     rules: &Rules,
@@ -537,7 +532,6 @@ fn undeclared_lock_problem(
 }
 
 /// Fatal Cargo manifest and `cargo_names` consistency checks.
-#[cfg(unix)]
 pub fn cargo_problems(
     target: &Path,
     source: &Identity,
@@ -701,7 +695,6 @@ pub fn cargo_problems(
 }
 
 /// Non-fatal warnings for Cargo names left unchanged by a table-less press.
-#[cfg(unix)]
 pub fn cargo_warnings(
     target: &Path,
     source: &Identity,
@@ -899,11 +892,11 @@ mod tests {
     use crate::rebrand::languages::Language;
     use crate::rebrand::node_manifest::NodeManifest;
     use crate::rebrand::rules::Rules;
-    use crate::rebrand::safety::{git_hardening_args, scrubbed_git_env};
+    use crate::rebrand::safety::{git_hardening_args, resolve_target_path, scrubbed_git_env};
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("tempdir");
-        let p = fs::canonicalize(td.path()).expect("canon");
+        let p = resolve_target_path(Path::new("."), td.path());
         (td, p)
     }
 
@@ -941,7 +934,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn discover_mismatches_manifest_warnings_and_proposals() {
         let (_td, base) = canonical_tempdir();
@@ -1019,7 +1011,6 @@ dw = "demo_widget.cli:main"
         assert_eq!(prop["npm_name"].as_deref(), Some("@acme/my-tool"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn cargo_discovery_role_table_hint_problems_and_warnings() {
         let facts = CargoFacts {
@@ -1126,7 +1117,6 @@ serde = "1"
         assert!(probs.iter().any(|p| p.contains("with a hyphen")));
     }
 
-    #[cfg(unix)]
     #[test]
     fn discovery_covers_flat_layout_invalid_toml_node_proposals_and_cargo_edge_cases() {
         let (_td, base) = canonical_tempdir();

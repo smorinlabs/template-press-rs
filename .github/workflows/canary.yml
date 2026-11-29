@@ -34,6 +34,10 @@ jobs:
             os: macos-latest
             toolchain: stable
             lane: latest-deps
+          - name: latest-deps-windows
+            os: windows-latest
+            toolchain: stable
+            lane: latest-deps
           - name: next-toolchain-linux
             os: ubuntu-latest
             toolchain: beta
@@ -56,6 +60,7 @@ jobs:
           set -euo pipefail
           os=$(uname -s)
           arch=$(uname -m)
+          bin_name="lefthook"
           case "${os}.${arch}" in
             Linux.x86_64)
               asset="lefthook_2.1.14_Linux_x86_64.gz"
@@ -66,6 +71,10 @@ jobs:
             Darwin.x86_64)
               asset="lefthook_2.1.14_MacOS_x86_64.gz"
               sha="9e304cad12b3785bf45ba6085fa6a91ed45f6ff6e7dabd50cb6834959caef06a" ;;
+            MINGW*.x86_64|MSYS*.x86_64|CYGWIN*.x86_64)
+              asset="lefthook_2.1.14_Windows_x86_64.gz"
+              sha="61a0f47c75c741fa2788aff55f85dfa0a34307257b176cb6b20fd821ae030454"
+              bin_name="lefthook.exe" ;;
             *) echo "unsupported runner: ${os}.${arch}" >&2; exit 1 ;;
           esac
           tmpdir=$(mktemp -d)
@@ -76,10 +85,14 @@ jobs:
           else
             printf '%s  %s\n' "$sha" "${tmpdir}/${asset}" | shasum -a 256 -c -
           fi
-          gunzip -c "${tmpdir}/${asset}" > "${tmpdir}/lefthook"
+          gunzip -c "${tmpdir}/${asset}" > "${tmpdir}/${bin_name}"
           mkdir -p "${HOME}/.local/bin"
-          install -m 755 "${tmpdir}/lefthook" "${HOME}/.local/bin/lefthook"
-          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          install -m 755 "${tmpdir}/${bin_name}" "${HOME}/.local/bin/${bin_name}"
+          if command -v cygpath >/dev/null 2>&1; then
+            cygpath -w "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          else
+            echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          fi
       - name: Re-resolve dependency graph to latest compatible versions
         if: matrix.lane == 'latest-deps'
         env:
@@ -90,18 +103,18 @@ jobs:
         if: matrix.lane == 'latest-deps'
         env:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
-        run: |
+        run: >-
           rustc --version
-          cargo nextest run --profile ci --workspace --all-features
-          cargo test --doc --workspace --all-features
+          && cargo nextest run --profile ci --workspace --all-features
+          && cargo test --doc --workspace --all-features
       - name: Run full workspace test suite against locked graph (next-toolchain)
         if: matrix.lane == 'next-toolchain'
         env:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
-        run: |
+        run: >-
           rustc --version
-          cargo nextest run --locked --profile ci --workspace --all-features
-          cargo test --doc --locked --workspace --all-features
+          && cargo nextest run --locked --profile ci --workspace --all-features
+          && cargo test --doc --locked --workspace --all-features
 
   report:
     name: report scheduled failure

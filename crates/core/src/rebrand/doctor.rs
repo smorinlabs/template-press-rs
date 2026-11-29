@@ -20,7 +20,10 @@ use super::inventory::{
 use super::keep_names::{component_kept_spans, kept_spans, literal_occurs, matches_outside_kept};
 use super::pathing::{ROOT_CONTROL, is_root_press, symlink_target_posix};
 use super::rules::{ReplaceRule, Rules, rule_matches_path};
-use super::safety::{SafetyError, assert_ancestors_real, read_regular_nofollow, readlink_nofollow};
+use super::safety::{
+    SafetyError, assert_ancestors_real, is_reparse_or_symlink, read_regular_nofollow,
+    readlink_nofollow,
+};
 use super::substitutions::{
     HuntConsumer, HuntPolicy, ProvenanceKind, RenderedSubstitution, SubstitutionError,
     SubstitutionTable, Surface, hunt_occurs, row_matches_scope,
@@ -63,7 +66,6 @@ fn root_control_set() -> BTreeSet<String> {
     ROOT_CONTROL.iter().map(|s| (*s).to_owned()).collect()
 }
 
-#[cfg(unix)]
 fn attach_leak_hints(
     target: &Path,
     leaks: Vec<Leak>,
@@ -90,7 +92,6 @@ fn attach_leak_hints(
     out
 }
 
-#[cfg(unix)]
 fn read_for_scan(path: &Path) -> Result<Option<String>, SafetyError> {
     let bytes = read_regular_nofollow(path)?;
     Ok(String::from_utf8(bytes).ok())
@@ -221,7 +222,6 @@ fn unverifiable_leak(posix: &str) -> Leak {
     }
 }
 
-#[cfg(unix)]
 fn find_table_leaks(
     target: &Path,
     rules: &Rules,
@@ -376,7 +376,6 @@ fn find_table_leaks(
 }
 
 /// Scan `target` for surviving source-identity tokens after a press.
-#[cfg(unix)]
 pub fn find_leaks(
     target: &Path,
     source: &Identity,
@@ -577,7 +576,7 @@ pub fn find_leaks(
             continue;
         }
         if entry.worktree_kind != WorktreeKind::File
-            || std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink())
+            || std::fs::symlink_metadata(&path).is_ok_and(|m| is_reparse_or_symlink(&m))
         {
             leaks.push(unverifiable_leak(&posix));
             continue;
@@ -662,8 +661,6 @@ pub fn render_leak_report(leaks: &[Leak], limit: usize) -> String {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -674,12 +671,14 @@ mod tests {
     use crate::rebrand::identity::Identity;
     use crate::rebrand::inventory::capture_surface_snapshot;
     use crate::rebrand::rules::{ReplaceRule, Rules};
-    use crate::rebrand::safety::{git_hardening_args, scrubbed_git_env};
+    use crate::rebrand::safety::{
+        create_symlink_auto, git_hardening_args, resolve_target_path, scrubbed_git_env,
+    };
     use crate::rebrand::substitutions::compile_substitution_table;
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("tempdir");
-        let p = fs::canonicalize(td.path()).expect("canon");
+        let p = resolve_target_path(Path::new("."), td.path());
         (td, p)
     }
 
@@ -732,7 +731,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn find_leaks_works_in_compiled_table_and_legacy_modes_and_renders_report() {
         let (_td, base) = canonical_tempdir();
@@ -745,11 +743,12 @@ mod tests {
         )
         .expect("write txt");
         fs::write(repo.join("bin.dat"), b"\xff\xfe").expect("bin");
-        symlink("src/demo_widget/LIT_dw", repo.join("link_leak")).expect("sym");
+        create_symlink_auto("src/demo_widget/LIT_dw", &repo.join("link_leak"), false).expect("sym");
         fs::write(repo.join(".gitignore"), "untracked_hint/\n").expect("gi");
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
-        symlink("src/demo_widget/a", repo.join("untracked_hint")).expect("hint sym");
+        create_symlink_auto("src/demo_widget/a", &repo.join("untracked_hint"), false)
+            .expect("hint sym");
 
         let src = src_id();
         let dst = dst_id();
@@ -838,7 +837,6 @@ mod tests {
         assert!(render_leak_report(&noted, 20).contains("note: hint text"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn find_leaks_handles_gitlinks_missing_files_renamed_rules_substring_and_press_dir() {
         let (_td, base) = canonical_tempdir();
@@ -866,7 +864,7 @@ mod tests {
         fs::write(repo.join("press/sub/note.txt"), "clean\n").expect("press note");
         fs::write(repo.join("deleted_later.txt"), "clean\n").expect("del");
         fs::write(repo.join("sub_hit.txt"), "prefix_dw_suffix keep_dw\n").expect("sub_hit");
-        symlink("old_dir/LIT_dw", repo.join("link_to_old")).expect("sym old");
+        create_symlink_auto("old_dir/LIT_dw", &repo.join("link_to_old"), false).expect("sym old");
         git(&repo, &["add", "-A"]);
         git(
             &repo,
@@ -969,5 +967,34 @@ mod tests {
             "old_dir"
         );
         assert_eq!(super::unverifiable_leak("x").where_kind, "unverifiable");
+
+        // Exercise table_symlink_scope_hits rename-step fallback (both hit and miss).
+        let replace_row = table
+            .rows
+            .iter()
+            .find(|r| {
+                r.provenance[0].kind == crate::rebrand::substitutions::ProvenanceKind::ReplaceRule
+            })
+            .expect("replace row");
+        let step_ids: BTreeSet<String> = table
+            .rename_plan
+            .steps
+            .iter()
+            .map(|s| s.step_id.clone())
+            .collect();
+        if let Some(step) = table.rename_plan.steps.first() {
+            assert!(super::table_symlink_scope_hits(
+                replace_row,
+                &step.new_prefix,
+                &table,
+                &step_ids,
+            ));
+            assert!(!super::table_symlink_scope_hits(
+                replace_row,
+                "unrelated/target.txt",
+                &table,
+                &step_ids,
+            ));
+        }
     }
 }

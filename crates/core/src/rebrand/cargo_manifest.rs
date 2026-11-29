@@ -813,7 +813,7 @@ pub fn cargo_manifest_files(target: &Path) -> Result<Vec<String>, ValidationErro
             }
             seen.insert(key);
             if through_symlink(&root, &dependency) {
-                let Ok(real) = fs::canonicalize(&dependency) else {
+                let Ok(real) = crate::rebrand::safety::canonicalize_clean(&dependency) else {
                     continue;
                 };
                 let real_key = rel_posix(&real, &root);
@@ -916,8 +916,6 @@ pub fn read_cargo_facts(target: &Path) -> Result<CargoFacts, ValidationError> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
 
     use tempfile::TempDir;
@@ -926,10 +924,11 @@ mod tests {
         DeclaredPathKind, auto_discovered_bins, cargo_manifest_files, declared_cargo_paths,
         inferred_target_paths, named_target_files, read_cargo_facts,
     };
+    use crate::rebrand::safety::{create_symlink_auto, resolve_target_path};
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("create tempdir");
-        let path = fs::canonicalize(td.path()).expect("canonicalize tempdir");
+        let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
     }
 
@@ -1136,11 +1135,15 @@ mod tests {
             "glob dir without manifest refused"
         );
 
-        #[cfg(unix)]
         {
             let bad4 = base.join("bad4");
             fs::create_dir_all(&bad4).expect("mkdir bad4");
-            symlink(base.join("outside/Cargo.toml"), bad4.join("Cargo.toml")).expect("symlink");
+            create_symlink_auto(
+                base.join("outside/Cargo.toml"),
+                &bad4.join("Cargo.toml"),
+                false,
+            )
+            .expect("symlink");
             assert!(
                 read_cargo_facts(&bad4).is_err(),
                 "symlinked root manifest refused"
@@ -1209,7 +1212,6 @@ mod tests {
         assert!(!facts.packages.contains(&"acme-skip".to_owned()));
 
         // `cargo_manifest_files` follows an in-root symlinked path dep and skips invalid ones.
-        #[cfg(unix)]
         {
             let link_root = base.join("linkws");
             write(
@@ -1226,12 +1228,18 @@ mod tests {
                 &link_root.join("crates/real/Cargo.toml"),
                 &pkg("real-dep", ""),
             );
-            symlink(
+            create_symlink_auto(
                 link_root.join("crates/real"),
-                link_root.join("crates/alias"),
+                &link_root.join("crates/alias"),
+                true,
             )
             .expect("symlink");
-            symlink(base.join("nonexistent"), link_root.join("crates/dangling")).expect("symlink");
+            create_symlink_auto(
+                base.join("nonexistent"),
+                &link_root.join("crates/dangling"),
+                true,
+            )
+            .expect("symlink");
             let files = cargo_manifest_files(&link_root).expect("manifest files with symlink");
             assert!(files.contains(&"crates/real/Cargo.toml".to_owned()));
         }

@@ -158,7 +158,12 @@ pub use template_press_rs_core::{
     validate_display_name, validate_email, validate_keep_names, validate_npm_name, validate_owner,
     validate_package_name, validate_pipeline, validate_repo_name, write_control,
 };
-#[cfg(all(feature = "config", unix))]
+pub use template_press_rs_core::{
+    DEVNULL, FileIdentity, capture_surface_snapshot, chmod_nofollow, file_identity_follow,
+    file_identity_nofollow, ignored_directories, is_reparse_or_symlink, parse_ls_files,
+    read_regular_nofollow, readlink_nofollow, resolve_target_path, rewrite_surface_texts,
+};
+#[cfg(feature = "config")]
 pub use template_press_rs_core::{
     apply, apply_resets, apply_with_options, attach_ignore_hints, build_plan,
     build_plan_with_snapshot, cargo_path_splits, cargo_problems, cargo_split_target_problems,
@@ -172,10 +177,10 @@ pub use template_press_rs_core::{
     revalidate_substitution_table, revalidate_visibility_inputs, rewrite_paths, scan, scan_paths,
     snapshot_visibility_state, stray_press_dirs, tracked_paths, validate_visibility_state,
 };
-#[cfg(unix)]
-pub use template_press_rs_core::{
-    capture_surface_snapshot, chmod_nofollow, ignored_directories, parse_ls_files,
-    read_regular_nofollow, readlink_nofollow, rewrite_surface_texts,
-};
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows"
+))]
 pub use template_press_rs_core::{rename_noreplace, require_rename_noreplace_support};

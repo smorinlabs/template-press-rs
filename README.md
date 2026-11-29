@@ -19,7 +19,8 @@ A zero-`unsafe` Rust port of [`smorinlabs/template-press`](https://github.com/sm
 - **`tpress check-tools`** — Verifies executables declared in `press/press-rules.toml` are
   present on `PATH`.
 - **Standalone library crate (`template-press-rs`)** — Exposes the full zero-`unsafe` rebranding,
-  verification, safety, and Git surface inventory engine for embedding in Rust tooling.
+  verification, safety, and Git surface inventory engine for embedding in Rust tooling across
+  Linux, macOS, and Windows.
 
 ## Benchmarks
 
@@ -52,7 +53,7 @@ cargo build --release --locked --bin tpress
 ## Workspace layout
 
 - `Cargo.toml` / `src/` — standalone `[lib]`-only Rust library crate (`template-press-rs`)
-- `crates/core/` — zero-`unsafe` rebrand, verification, safety (`rustix`), and Git inventory engine
+- `crates/core/` — zero-`unsafe` rebrand, verification, safety (`rustix` on Unix, `winapi-util` + `winsafe` on Windows), and Git inventory engine
 - `crates/cli/` — `tpress` CLI binary and integration/acceptance suites
 - `PORTING.md` — Python-to-Rust API/test traceability ledger and verification log
 - `docs/benchmarks/` — baseline metrics and Python-vs-Rust benchmark report

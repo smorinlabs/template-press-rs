@@ -2,15 +2,21 @@
 
 use std::env;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::Command;
+#[cfg(unix)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
 struct TempDir {
     path: PathBuf,
 }
 
+#[cfg(unix)]
 impl TempDir {
     fn new(prefix: &str) -> Result<Self, String> {
         let nanos = SystemTime::now()
@@ -28,6 +34,7 @@ impl TempDir {
     }
 }
 
+#[cfg(unix)]
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
@@ -50,6 +57,7 @@ fn repo_root() -> PathBuf {
     env::current_dir().expect("resolve workspace root from cwd")
 }
 
+#[cfg(unix)]
 fn find_executable_on_path(name: &str) -> Result<PathBuf, String> {
     let path_var = env::var_os("PATH").ok_or_else(|| "PATH is not set".to_owned())?;
     for dir in env::split_paths(&path_var) {
@@ -61,6 +69,7 @@ fn find_executable_on_path(name: &str) -> Result<PathBuf, String> {
     Err(format!("executable `{name}` not found on PATH"))
 }
 
+#[cfg(unix)]
 fn write_executable(path: &Path, body: &str) -> Result<(), String> {
     fs::write(path, body).map_err(|err| format!("write {}: {err}", path.display()))?;
     let mut perms = fs::metadata(path)
@@ -208,6 +217,7 @@ fn makefile_provides_level1_bootstrap_contract() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn blaze_recipes_use_blaze_when_present_and_fallback_when_absent() {
     let just_bin = find_executable_on_path("just").expect("just must be installed");

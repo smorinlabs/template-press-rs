@@ -51,5 +51,9 @@ zeroize = { version = "1.9.0", default-features = false, features = ["alloc"] }
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", features = ["fs"] }
 
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+winsafe = { version = "0.0.29", features = ["kernel"] }
+
 [lints]
 workspace = true

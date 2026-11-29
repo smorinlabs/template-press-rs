@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -450,12 +451,15 @@ fn rotating_file_rotates_by_size_keeps_five_backups_and_returns_errors_without_p
     let mut writer = RotatingFile::open(&log_path, 4096, 5).expect("open rotating file");
 
     // Parent dir created at mode 0700 on Unix (R59).
-    let dir_mode = fs::metadata(&log_dir)
-        .expect("stat dir")
-        .permissions()
-        .mode()
-        & 0o7777;
-    assert_eq!(dir_mode, 0o700);
+    #[cfg(unix)]
+    {
+        let dir_mode = fs::metadata(&log_dir)
+            .expect("stat dir")
+            .permissions()
+            .mode()
+            & 0o7777;
+        assert_eq!(dir_mode, 0o700);
+    }
 
     // Write 400 fixed-length 73-byte records -> triggers multiple rotations.
     for i in 0..400u32 {

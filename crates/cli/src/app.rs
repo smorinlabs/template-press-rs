@@ -343,7 +343,6 @@ pub fn execute_cli(rt: &mut CliRuntime<'_>, argv: &[OsString]) -> Result<Exit, C
     // cleanly passes answers TOML to `rebrand` and hot-path `verify` stays zero-overhead.
     if let Some(ref cmd) = cli.command {
         match cmd {
-            #[cfg(unix)]
             Command::Rebrand {
                 target,
                 source_config,
@@ -374,14 +373,12 @@ pub fn execute_cli(rt: &mut CliRuntime<'_>, argv: &[OsString]) -> Result<Exit, C
                     &rt.cwd, &opts, rt.stdout, rt.stderr,
                 ));
             }
-            #[cfg(unix)]
             Command::Verify { target } => {
                 let as_json = global.json || explicit_fmt == Some(OutputFormat::Json);
                 return Ok(crate::verify_cmd::run_verify(
                     &rt.cwd, target, as_json, rt.stdout, rt.stderr,
                 ));
             }
-            #[cfg(unix)]
             Command::Clean { target, show } => {
                 return Ok(crate::clean_cmd::run_clean(
                     &rt.cwd, target, *show, rt.stdout, rt.stderr,
@@ -397,14 +394,6 @@ pub fn execute_cli(rt: &mut CliRuntime<'_>, argv: &[OsString]) -> Result<Exit, C
             }
             Command::Status { .. } => {
                 return Ok(crate::check_tools_cmd::run_reserved("status", rt.stderr));
-            }
-            #[cfg(not(unix))]
-            Command::Rebrand { .. } | Command::Verify { .. } | Command::Clean { .. } => {
-                let _ = writeln!(
-                    rt.stderr,
-                    "error: template-press file operations require Linux or macOS in this release"
-                );
-                return Ok(Exit::Usage);
             }
             Command::Project(_)
             | Command::Config(_)

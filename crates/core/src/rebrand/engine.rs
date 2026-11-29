@@ -6,8 +6,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink as unix_symlink};
 use std::path::{Path, PathBuf};
 
 use super::clean::{printable_or_repr, py_repr};
@@ -16,10 +14,8 @@ use super::identity::{
     cargo_name_pairs, cargo_split_roles, display_forms, exact_name_rank, find_token_spans,
     pair_renames_paths,
 };
-#[cfg(unix)]
-use super::inventory::capture_surface_snapshot;
 use super::inventory::{
-    IndexKind, SurfaceEntry, SurfaceSnapshot, WorktreeKind, listed_paths,
+    IndexKind, SurfaceEntry, SurfaceSnapshot, WorktreeKind, capture_surface_snapshot, listed_paths,
     select_content_rewrite_entries, select_copy_entries, select_rename_entries,
     select_verifier_entries, tracked_path_strings,
 };
@@ -34,18 +30,21 @@ use super::pipeline::{
 use super::rules::{ReplaceRule, Rules, render_replace_pattern};
 use super::safety::{
     FsyncPolicy, HardlinkPolicy, SafeRelPath, SafetyError, assert_ancestors_real,
-    assert_under_root, lstat_io, remove_file_io, rename_noreplace_best_effort,
-    require_rename_noreplace_host_support, safe_write_with_sync,
+    assert_under_root, chmod_nofollow, create_symlink_auto, file_identity_nofollow,
+    file_mode_for_restore, is_reparse_or_symlink, lstat_io, readlink_nofollow, remove_symlink_io,
+    rename_noreplace_best_effort, require_rename_noreplace_host_support, safe_write_with_sync,
 };
-#[cfg(unix)]
-use super::safety::{chmod_nofollow, readlink_nofollow};
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows"
+))]
 use super::safety::{rename_noreplace, require_rename_noreplace_support};
-#[cfg(unix)]
-use super::substitutions::revalidate_substitution_table;
 use super::substitutions::{
     ProvenanceKind, RenamePlan, RenameStep, SubstitutionError, SubstitutionTable, Surface,
-    compile_substitution_table, declared_rule_triples, rewrite_file_cow, row_matches_scope,
+    compile_substitution_table, declared_rule_triples, revalidate_substitution_table,
+    rewrite_file_cow, row_matches_scope,
 };
 
 /// Marker files identifying a `press/` directory as template-press's own control directory.
@@ -347,7 +346,6 @@ fn control_press_dirs(target: &Path, directories: &BTreeSet<String>) -> BTreeSet
 }
 
 /// Return sorted `press/` directories that carry no control marker file.
-#[cfg(unix)]
 pub fn stray_press_dirs(
     target: &Path,
     snapshot: Option<&SurfaceSnapshot>,
@@ -422,7 +420,6 @@ fn entry_to_path_entry(entry: &SurfaceEntry) -> PathEntry {
     }
 }
 
-#[cfg(unix)]
 pub(crate) fn copy_paths_from_snapshot(snapshot: &SurfaceSnapshot) -> Vec<PathEntry> {
     let mut entries: Vec<PathEntry> = select_copy_entries(snapshot)
         .into_iter()
@@ -439,14 +436,12 @@ pub(crate) fn copy_paths_from_snapshot(snapshot: &SurfaceSnapshot) -> Vec<PathEn
 }
 
 /// Present Git-listed nodes plus opaque gitlink placeholders, sorted by POSIX path.
-#[cfg(unix)]
 pub fn copy_paths(target: &Path) -> Result<Vec<PathEntry>, SafetyError> {
     let snapshot = capture_surface_snapshot(target)?;
     Ok(copy_paths_from_snapshot(&snapshot))
 }
 
 /// All non-excluded tracked + untracked content candidate files (and symlinks) under `target`.
-#[cfg(unix)]
 pub fn iter_target_files(target: &Path, rules: &Rules) -> Result<Vec<PathBuf>, SafetyError> {
     let snapshot = capture_surface_snapshot(target)?;
     let rc = root_control_set();
@@ -461,12 +456,10 @@ pub fn iter_target_files(target: &Path, rules: &Rules) -> Result<Vec<PathBuf>, S
 }
 
 /// Files eligible for content/path rewrite (alias for [`iter_target_files`]).
-#[cfg(unix)]
 pub fn rewrite_paths(target: &Path, rules: &Rules) -> Result<Vec<PathBuf>, SafetyError> {
     iter_target_files(target, rules)
 }
 
-#[cfg(unix)]
 pub(crate) fn scan_paths_from_snapshot(
     snapshot: &SurfaceSnapshot,
     rules: &Rules,
@@ -483,7 +476,6 @@ pub(crate) fn scan_paths_from_snapshot(
 }
 
 /// Verifier scan candidates: `copy_paths` minus `ROOT_CONTROL`, exempt regenerated lockfiles, and `verify_ignore`.
-#[cfg(unix)]
 pub fn scan_paths(
     target: &Path,
     rules: &Rules,
@@ -731,7 +723,6 @@ pub fn rendered_replace_rules(
     Ok(rendered)
 }
 
-#[cfg(unix)]
 fn read_text_cached(
     cache: &super::safety::DirFdCache,
     target: &Path,
@@ -937,7 +928,6 @@ pub fn prefix_only_warnings(counts: &BTreeMap<String, PrefixCounts>) -> Vec<Stri
 }
 
 /// Resolve what [`apply`] would do against `target`; executes nothing.
-#[cfg(unix)]
 pub fn build_plan(
     target: &Path,
     source: &Identity,
@@ -949,7 +939,6 @@ pub fn build_plan(
 
 /// Resolve what [`apply`] would do against `target`, optionally reusing an already-verified
 /// [`SurfaceSnapshot`] to avoid redundant Git inventory passes.
-#[cfg(unix)]
 pub fn build_plan_with_snapshot(
     target: &Path,
     source: &Identity,
@@ -1152,7 +1141,6 @@ fn preflight_source_prefixes_from_map(
 }
 
 /// Probe planned rename filesystems for atomic no-replace capability.
-#[cfg(unix)]
 pub fn preflight_rename_noreplace(
     target: &Path,
     plan: &RenamePlan,
@@ -1168,7 +1156,6 @@ pub fn preflight_rename_noreplace(
 }
 
 /// Probe planned rename filesystems from a raw rename mapping.
-#[cfg(unix)]
 pub fn preflight_rename_noreplace_map(
     target: &Path,
     renames: &BTreeMap<String, String>,
@@ -1184,7 +1171,6 @@ pub fn preflight_rename_noreplace_map(
     )?)
 }
 
-#[cfg(unix)]
 fn preflight_rename_prefixes(
     target: &Path,
     source_prefixes: &[String],
@@ -1199,16 +1185,26 @@ fn preflight_rename_prefixes(
         let source = target.join(safe_old.as_posix());
         assert_ancestors_real(&source, target)?;
         let parent = source.parent().unwrap_or(target);
-        let device = lstat_io(parent, "lstat rename parent")?.dev();
+        let device = file_identity_nofollow(parent)?.dev;
         if !checked_devices.insert(device) {
             continue;
         }
         let check = if operational {
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            ))]
             {
                 require_rename_noreplace_support(&source)
             }
-            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
+            #[cfg(not(any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )))]
             {
                 require_rename_noreplace_host_support()
             }
@@ -1257,7 +1253,6 @@ pub(crate) fn posix_relpath(target: &str, start: &str) -> String {
     }
 }
 
-#[cfg(unix)]
 fn apply_replacements(
     target: &Path,
     table: &SubstitutionTable,
@@ -1346,7 +1341,7 @@ fn apply_replacements(
                     .into());
                 }
                 let path = target.join(&rel_path);
-                let mode = lstat_io(&path, "lstat before write")?.permissions().mode() & 0o7777;
+                let mode = file_mode_for_restore(&lstat_io(&path, "lstat before write")?);
                 let safe_rel = SafeRelPath::from_os_path(&rel_path)?;
                 safe_write_with_sync(
                     target,
@@ -1404,7 +1399,6 @@ fn apply_replacements(
     Ok(())
 }
 
-#[cfg(unix)]
 fn apply_planned_renames(
     target: &Path,
     plan: &RenamePlan,
@@ -1432,7 +1426,7 @@ fn apply_planned_renames(
         let src = target.join(old);
         let dst = target.join(new);
         if let Ok(meta) = fs::symlink_metadata(&dst) {
-            let kind = if meta.file_type().is_symlink() {
+            let kind = if is_reparse_or_symlink(&meta) {
                 "symlink"
             } else {
                 "exists"
@@ -1457,10 +1451,10 @@ fn apply_planned_renames(
             ),
         })?;
         let ft = current.file_type();
-        let current_kind = if ft.is_file() {
-            WorktreeKind::File
-        } else if ft.is_symlink() {
+        let current_kind = if is_reparse_or_symlink(&current) {
             WorktreeKind::Symlink
+        } else if ft.is_file() {
+            WorktreeKind::File
         } else if ft.is_dir() {
             WorktreeKind::Directory
         } else {
@@ -1476,7 +1470,7 @@ fn apply_planned_renames(
             });
         }
         let src_parent = src.parent().unwrap_or(target);
-        let device = lstat_io(src_parent, "lstat rename parent")?.dev();
+        let device = file_identity_nofollow(src_parent)?.dev;
         if !rename_preflight.checked_devices.contains(&device) {
             return Err(SafetyError::Violation {
                 detail: "rename filesystem changed after capability preflight".to_owned(),
@@ -1485,11 +1479,21 @@ fn apply_planned_renames(
         let res = if rename_preflight.unsafe_devices.contains(&device) {
             rename_noreplace_best_effort(&src, &dst)
         } else {
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            ))]
             {
                 rename_noreplace(&src, &dst)
             }
-            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
+            #[cfg(not(any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )))]
             {
                 rename_noreplace_best_effort(&src, &dst)
             }
@@ -1510,7 +1514,6 @@ fn apply_planned_renames(
     Ok(())
 }
 
-#[cfg(unix)]
 fn retarget_planned_symlinks(
     target: &Path,
     table: &SubstitutionTable,
@@ -1528,7 +1531,8 @@ fn retarget_planned_symlinks(
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
-    let target_root = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let target_root =
+        crate::rebrand::safety::canonicalize_clean(target).unwrap_or_else(|_| target.to_path_buf());
 
     for entry in &plan.source_entries {
         if entry.worktree_kind != WorktreeKind::Symlink {
@@ -1584,14 +1588,18 @@ fn retarget_planned_symlinks(
                 .push(format!("retarget {current_rel} (escaping target)"));
             continue;
         }
-        if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        let Some(meta) = fs::symlink_metadata(&path)
+            .ok()
+            .filter(is_reparse_or_symlink)
+        else {
             report
                 .skipped
                 .push(format!("retarget {current_rel} (no longer a symlink)"));
             continue;
-        }
-        remove_file_io(&path, "unlink symlink")?;
-        unix_symlink(&new_link, &path).map_err(|err| SafetyError::Io {
+        };
+        let target_is_dir = crate::rebrand::safety::is_dir_symlink(&meta);
+        remove_symlink_io(&path, "unlink symlink")?;
+        create_symlink_auto(&new_link, &path, target_is_dir).map_err(|err| SafetyError::Io {
             context: format!("recreate symlink {}", path.display()),
             source: err,
         })?;
@@ -1601,7 +1609,6 @@ fn retarget_planned_symlinks(
 }
 
 /// Execute content rewrites, compiled path renames, and planned symlink retargets with defaults.
-#[cfg(unix)]
 pub fn apply(
     target: &Path,
     source: &Identity,
@@ -1612,7 +1619,6 @@ pub fn apply(
 }
 
 /// Execute content rewrites, compiled path renames, and planned symlink retargets with options.
-#[cfg(unix)]
 pub fn apply_with_options(
     target: &Path,
     source: &Identity,
@@ -1677,7 +1683,7 @@ pub fn apply_with_options(
         let safe_old = SafeRelPath::new(&old)?;
         let parent_path = target.join(safe_old.as_posix());
         let parent = parent_path.parent().unwrap_or(target);
-        let dev = lstat_io(parent, "lstat rename parent")?.dev();
+        let dev = file_identity_nofollow(parent)?.dev;
         if !rename_preflight.checked_devices.contains(&dev) {
             return Err(SafetyError::Violation {
                 detail: "rename filesystem changed after capability preflight".to_owned(),
@@ -1698,7 +1704,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
     #[cfg(unix)]
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -1715,11 +1721,13 @@ mod tests {
     use crate::rebrand::rules::{
         RegenerateRule, RemoveRule, ReplaceRule, ResetRule, ResetStub, Rules,
     };
-    use crate::rebrand::safety::{FsyncPolicy, git_hardening_args, scrubbed_git_env};
+    use crate::rebrand::safety::{
+        FsyncPolicy, create_symlink_auto, git_hardening_args, resolve_target_path, scrubbed_git_env,
+    };
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("tempdir");
-        let path = fs::canonicalize(td.path()).expect("canon");
+        let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
     }
 
@@ -1871,7 +1879,6 @@ mod tests {
         assert_eq!(empty_plan.counts()["replace"], 0);
     }
 
-    #[cfg(unix)]
     #[test]
     fn build_plan_apply_symlinks_permissions_and_copy_scan_paths() {
         let (_td, base) = canonical_tempdir();
@@ -1883,6 +1890,7 @@ mod tests {
             &repo.join("src/demo_widget/demo_widget.sh"),
             "#!/bin/sh\necho Demo Widget demo-widget-2 X_dw_X\n",
         );
+        #[cfg(unix)]
         fs::set_permissions(
             repo.join("src/demo_widget/demo_widget.sh"),
             fs::Permissions::from_mode(0o755),
@@ -1891,12 +1899,14 @@ mod tests {
         fs::create_dir_all(repo.join("assets")).expect("mkdir assets");
         fs::write(repo.join("assets/bin.dat"), b"\xff\xfe\x00demo_widget").expect("write bin");
         write(&repo.join("Cargo.lock"), "# demo_widget\n");
-        symlink(
+        create_symlink_auto(
             "src/demo_widget/demo_widget.sh",
-            repo.join("run_demo_widget"),
+            &repo.join("run_demo_widget"),
+            false,
         )
         .expect("symlink");
-        symlink("src/demo_widget/ghost.txt", repo.join("dangling")).expect("dangling");
+        create_symlink_auto("src/demo_widget/ghost.txt", &repo.join("dangling"), false)
+            .expect("dangling");
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
 
@@ -2026,12 +2036,15 @@ mod tests {
         assert!(renamed_sh.is_file());
         let sh_text = fs::read_to_string(&renamed_sh).expect("read sh");
         assert!(sh_text.contains("Acme Tool acme-tool-2 X_at_X"));
-        let mode = fs::symlink_metadata(&renamed_sh)
-            .expect("meta")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o755);
+        #[cfg(unix)]
+        {
+            let mode = fs::symlink_metadata(&renamed_sh)
+                .expect("meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o755);
+        }
         assert_eq!(
             fs::read_link(repo.join("run_acme_tool")).expect("readlink"),
             Path::new("src/acme_tool/acme_tool.sh")
@@ -2052,7 +2065,6 @@ mod tests {
         assert!(repo2.join("src/acme_tool/a.txt").is_file());
     }
 
-    #[cfg(unix)]
     #[test]
     fn engine_edge_cases_skips_preflight_guards_symlinks_and_warnings() {
         use crate::rebrand::inventory::capture_surface_snapshot;
@@ -2118,8 +2130,8 @@ mod tests {
             "demo_widget_extra demo_widget_extra\n",
         );
         write(&repo_skip.join("src/acme_tool/keep.txt"), "existing\n");
-        symlink("/etc/hosts", repo_skip.join("abs_link")).expect("abs");
-        symlink("../../outside", repo_skip.join("esc_link")).expect("esc");
+        create_symlink_auto("/etc/hosts", &repo_skip.join("abs_link"), false).expect("abs");
+        create_symlink_auto("../../outside", &repo_skip.join("esc_link"), false).expect("esc");
         git(&repo_skip, &["add", "-A"]);
         git(&repo_skip, &["commit", "-q", "-m", "init"]);
 
@@ -2198,7 +2210,12 @@ mod tests {
             &repo_sym_dst.join("demo_widget.txt"),
             "keep_demo_widget demo_widget_one demo_widget_one\n",
         );
-        symlink("demo_widget.txt", repo_sym_dst.join("acme_tool.txt")).expect("sym dst");
+        create_symlink_auto(
+            "demo_widget.txt",
+            &repo_sym_dst.join("acme_tool.txt"),
+            false,
+        )
+        .expect("sym dst");
         git(&repo_sym_dst, &["add", "-A"]);
         git(&repo_sym_dst, &["commit", "-q", "-m", "init"]);
         let mut keep_rules = Rules::default();
@@ -2304,7 +2321,7 @@ mod tests {
         );
         // read_text_cached refuses file swapped to symlink or deleted when WorktreeKind::File is expected.
         let tmp_f = repo_fifo.join("swap.txt");
-        symlink("a.txt", &tmp_f).expect("sym");
+        create_symlink_auto("a.txt", &tmp_f, false).expect("sym");
         let fifo_cache = crate::rebrand::safety::DirFdCache::open(&repo_fifo).expect("cache");
         assert!(
             super::read_text_cached(
@@ -2339,13 +2356,15 @@ mod tests {
         let repo_rt = base.join("retarget_toctou");
         init_repo(&repo_rt);
         write(&repo_rt.join("src/demo_widget/a.txt"), "demo_widget\n");
-        symlink("src/demo_widget/a.txt", repo_rt.join("link_a")).expect("sym a");
+        create_symlink_auto("src/demo_widget/a.txt", &repo_rt.join("link_a"), false)
+            .expect("sym a");
         git(&repo_rt, &["add", "-A"]);
         git(&repo_rt, &["commit", "-q", "-m", "init"]);
         let rt_plan = build_plan(&repo_rt, &src_id(), &dst_id(), &Rules::default()).expect("rt");
         let rt_table = rt_plan.table.as_ref().expect("rt table");
         fs::remove_file(repo_rt.join("link_a")).expect("rm link");
-        symlink("src/demo_widget/other.txt", repo_rt.join("link_a")).expect("swap link");
+        create_symlink_auto("src/demo_widget/other.txt", &repo_rt.join("link_a"), false)
+            .expect("swap link");
         let mut fake_rep = super::ApplyReport::default();
         assert!(super::retarget_planned_symlinks(&repo_rt, rt_table, &mut fake_rep).is_err());
         fs::remove_file(repo_rt.join("link_a")).expect("rm link 2");

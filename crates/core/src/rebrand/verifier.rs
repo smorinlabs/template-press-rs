@@ -7,8 +7,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -31,7 +29,8 @@ use super::pathing::{
 };
 use super::rules::{ReplaceRule, Rules, render_replace_pattern, rule_matches_path};
 use super::safety::{
-    DirFdCache, git_hardening_args, is_regular_lstat, read_regular_nofollow, scrubbed_git_env,
+    DEVNULL, DirFdCache, git_hardening_args, is_regular_lstat, path_to_git_bytes,
+    read_regular_nofollow, scrubbed_git_env,
 };
 use super::substitutions::SubstitutionError;
 
@@ -124,7 +123,6 @@ fn root_control_set() -> BTreeSet<String> {
     ROOT_CONTROL.iter().map(|s| (*s).to_owned()).collect()
 }
 
-#[cfg(unix)]
 fn copy_one_gitignore(target_dir: &Path, mirror_dir: &Path) {
     let src = target_dir.join(".gitignore");
     if !is_regular_lstat(&src) {
@@ -135,7 +133,6 @@ fn copy_one_gitignore(target_dir: &Path, mirror_dir: &Path) {
     }
 }
 
-#[cfg(unix)]
 fn copy_ignore_chain(target: &Path, rel: &Path, mirror: &Path) {
     let _ = fs::create_dir_all(mirror);
     copy_one_gitignore(target, mirror);
@@ -162,7 +159,6 @@ fn literal_query_bytes(posix: &[u8], as_dir: bool) -> Vec<u8> {
     out
 }
 
-#[cfg(unix)]
 fn check_ignore_probe(
     target: &Path,
     query: &[u8],
@@ -179,7 +175,6 @@ fn check_ignore_probe(
     .ok()
 }
 
-#[cfg(unix)]
 fn dir_form_probe(
     target: &Path,
     rel: &Path,
@@ -198,7 +193,7 @@ fn dir_form_probe(
     copy_ignore_chain(target, rel, mirror);
     let excludes = core_excludes
         .map(|p| p.as_os_str().to_os_string())
-        .unwrap_or_else(|| std::ffi::OsString::from("/dev/null"));
+        .unwrap_or_else(|| std::ffi::OsString::from(DEVNULL));
     let mut excl_arg = std::ffi::OsString::from("core.excludesFile=");
     excl_arg.push(excludes);
     let mut child = Command::new("git")
@@ -224,7 +219,6 @@ fn dir_form_probe(
     mirrored.status.success().then_some(mirrored.stdout)
 }
 
-#[cfg(unix)]
 fn render_note_source(source: &str, target: &Path) -> String {
     let path = Path::new(source);
     if !path.is_absolute() {
@@ -262,7 +256,6 @@ fn render_note_source(source: &str, target: &Path) -> String {
     "<core.excludesFile>".to_owned()
 }
 
-#[cfg(unix)]
 fn format_ignore_near_miss(stdout: &[u8], target: &Path) -> Option<String> {
     let parts: Vec<&[u8]> = stdout.split(|&b| b == 0).collect();
     if parts.len() < 4 {
@@ -293,21 +286,19 @@ fn format_ignore_near_miss(stdout: &[u8], target: &Path) -> Option<String> {
 }
 
 /// E8: diagnose a directory-only `.gitignore` pattern near-miss for one UNTRACKED entry.
-#[cfg(unix)]
 #[must_use]
 pub fn ignore_near_miss(target: &Path, rel: &Path, core_excludes: Option<&Path>) -> Option<String> {
-    let posix_bytes = rel.as_os_str().as_bytes();
-    let leaf_query = literal_query_bytes(posix_bytes, false);
+    let posix_bytes = path_to_git_bytes(rel);
+    let leaf_query = literal_query_bytes(&posix_bytes, false);
     let as_leaf = check_ignore_probe(target, &leaf_query, core_excludes)?;
     if as_leaf.status.code() != Some(1) {
         return None;
     }
-    let dir_stdout = dir_form_probe(target, rel, posix_bytes, core_excludes)?;
+    let dir_stdout = dir_form_probe(target, rel, &posix_bytes, core_excludes)?;
     format_ignore_near_miss(&dir_stdout, target)
 }
 
 /// Attach cached E8 `ignore_near_miss` notes to findings whose paths are untracked.
-#[cfg(unix)]
 #[must_use]
 pub fn attach_ignore_hints(
     target: &Path,
@@ -619,7 +610,6 @@ fn scan_path_components(
     Ok(findings)
 }
 
-#[cfg(unix)]
 fn scan_symlink(
     cache: &DirFdCache,
     rel: &Path,
@@ -869,7 +859,6 @@ fn unscannable_finding(posix: &str) -> Finding {
     }
 }
 
-#[cfg(unix)]
 #[expect(
     clippy::too_many_arguments,
     reason = "internal per-file scan helper threading precomputed scan tables"
@@ -907,7 +896,6 @@ fn scan_file(
 ///
 /// Uses a root-pinned `DirFdCache` and exits immediately as soon as every needle has been
 /// observed, avoiding reading the full repository when all required fields are present.
-#[cfg(unix)]
 pub fn find_absent_values(
     target: &Path,
     rules: &Rules,
@@ -918,7 +906,6 @@ pub fn find_absent_values(
 }
 
 /// Snapshot-reusing variant of [`find_absent_values`].
-#[cfg(unix)]
 pub fn find_absent_values_with_snapshot(
     target: &Path,
     rules: &Rules,
@@ -995,7 +982,6 @@ pub fn find_absent_values_with_snapshot(
 }
 
 /// Occurrence-level scan of `target` for surviving SOURCE identity values and rule literals.
-#[cfg(unix)]
 pub fn scan(
     target: &Path,
     source: &Identity,
@@ -1125,8 +1111,6 @@ pub fn scan(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -1135,11 +1119,13 @@ mod tests {
     use super::{ScanOptions, ignore_near_miss, scan};
     use crate::rebrand::identity::Identity;
     use crate::rebrand::rules::{ReplaceRule, Rules};
-    use crate::rebrand::safety::{git_hardening_args, scrubbed_git_env};
+    use crate::rebrand::safety::{
+        create_symlink_auto, git_hardening_args, resolve_target_path, scrubbed_git_env,
+    };
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("tempdir");
-        let p = fs::canonicalize(td.path()).expect("canon");
+        let p = resolve_target_path(Path::new("."), td.path());
         (td, p)
     }
 
@@ -1192,7 +1178,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn verifier_scans_content_paths_symlinks_binaries_rules_and_e8_near_miss_hints() {
         let (_td, base) = canonical_tempdir();
@@ -1209,13 +1194,15 @@ mod tests {
             b"\xff\xfe_ZN9demo_core4main\x00demo-widget",
         )
         .expect("write bin");
-        symlink("src/demo_widget/LIT_dw", repo.join("dangling_link")).expect("sym");
+        create_symlink_auto("src/demo_widget/LIT_dw", &repo.join("dangling_link"), false)
+            .expect("sym");
         fs::write(repo.join(".gitignore"), "cache_dir/\n").expect("gitignore");
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
 
         // Untracked symlink whose bare name matches directory-only `cache_dir/` -> E8 near-miss hint via mirror!
-        symlink("src/demo_widget/target", repo.join("cache_dir")).expect("untracked sym");
+        create_symlink_auto("src/demo_widget/target", &repo.join("cache_dir"), false)
+            .expect("untracked sym");
         let hint = ignore_near_miss(&repo, Path::new("cache_dir"), None);
         assert!(
             hint.as_deref()
@@ -1285,7 +1272,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn verifier_covers_note_sources_gitlinks_unscannable_substring_and_renamed_rules() {
         let (_td, base) = canonical_tempdir();
@@ -1313,7 +1299,7 @@ mod tests {
         fs::write(repo.join("press/sub/ok.txt"), "clean").expect("press");
         fs::write(repo.join("missing_tracked.txt"), "gone").expect("gone");
         fs::write(repo.join("bin_sub.dat"), b"\xffprefix_dw_suffix\x00").expect("bin");
-        symlink("old_dir/LIT_dw", repo.join("link_old")).expect("sym");
+        create_symlink_auto("old_dir/LIT_dw", &repo.join("link_old"), false).expect("sym");
         git(&repo, &["add", "-A"]);
         git(
             &repo,
@@ -1396,8 +1382,9 @@ mod tests {
             super::render_note_source(&git_exclude.to_string_lossy(), &repo),
             ".git/info/exclude"
         );
+        let nonexistent_abs = base.join("does_not_exist_abs/ignore");
         assert_eq!(
-            super::render_note_source("/nonexistent/path/ignore", &repo),
+            super::render_note_source(&nonexistent_abs.to_string_lossy(), &repo),
             "<core.excludesFile>"
         );
         let outside = base.join("global_ignore");
@@ -1443,8 +1430,7 @@ mod tests {
 
     #[test]
     fn find_absent_values_covers_paths_symlinks_contents_and_early_exit() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let base = fs::canonicalize(tmp.path()).expect("canon");
+        let (_td, base) = canonical_tempdir();
         let repo = base.join("repo");
         fs::create_dir_all(repo.join("sub/nested")).expect("dirs");
         fs::write(repo.join(".gitignore"), "ignored/\n").expect("root gi");
@@ -1456,7 +1442,8 @@ mod tests {
             "contains gluedNeedleValue here\n",
         )
         .expect("body");
-        std::os::unix::fs::symlink("link_target_token", repo.join("sub/sym_ref")).expect("symlink");
+        create_symlink_auto("link_target_token", &repo.join("sub/sym_ref"), false)
+            .expect("symlink");
         git(&repo, &["init", "-q"]);
         git(&repo, &["config", "user.email", "t@example.com"]);
         git(&repo, &["config", "user.name", "Test"]);

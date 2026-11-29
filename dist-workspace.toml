@@ -3,8 +3,8 @@
 # Release ownership split:
 # - `release-please` creates the `vX.Y.Z` tag and a draft GitHub Release (`draft = true`,
 #   `force-tag-creation = true`).
-# - `release.yml` builds pre-built `tpress` CLI archives and the POSIX shell installer for
-#   the three triples covered by `target-os-matrix` (`ubuntu-latest`, `macos-latest`),
+# - `release.yml` builds pre-built `tpress` CLI archives and the shell + PowerShell installers for
+#   the four triples covered by `target-os-matrix` (`ubuntu-latest`, `macos-latest`, `windows-latest`),
 #   uploads them to the draft release (`create-release = false`), and undrafts it.
 # - `allow-dirty = ["ci"]` preserves our R08/R09/R20/zizmor-hardened `.github/workflows/release.yml`.
 # - `[dist.binaries]` restricts release archives to `tpress`; the optional `web`-gated
@@ -16,11 +16,12 @@ members = ["cargo:."]
 [dist]
 cargo-dist-version = "0.33.0"
 ci = "github"
-installers = ["shell"]
+installers = ["shell", "powershell"]
 targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
 ]
 create-release = false
 install-updater = false
@@ -31,9 +32,11 @@ allow-dirty = ["ci"]
 x86_64-unknown-linux-gnu = ["tpress"]
 x86_64-apple-darwin = ["tpress"]
 aarch64-apple-darwin = ["tpress"]
+x86_64-pc-windows-msvc = ["tpress"]
 
 [dist.github-custom-runners]
 global = "ubuntu-latest"
 x86_64-unknown-linux-gnu = "ubuntu-latest"
 x86_64-apple-darwin = "macos-latest"
 aarch64-apple-darwin = "macos-latest"
+x86_64-pc-windows-msvc = "windows-latest"

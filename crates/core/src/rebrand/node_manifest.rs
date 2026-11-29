@@ -219,17 +219,16 @@ pub fn read_node_manifest(target: &Path) -> Option<NodeManifest> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use tempfile::TempDir;
 
     use super::{read_node_manifest, unscoped};
+    use crate::rebrand::safety::{create_symlink_auto, resolve_target_path};
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("create tempdir");
-        let path = fs::canonicalize(td.path()).expect("canonicalize tempdir");
+        let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
     }
 
@@ -313,13 +312,12 @@ mod tests {
             assert_eq!(read_node_manifest(&dir), None);
         }
 
-        #[cfg(unix)]
         {
             let real = dir.join("real.json");
             fs::write(&real, "{\"name\":\"pkg\"}").expect("write real");
             let sub = dir.join("sub");
             fs::create_dir_all(&sub).expect("mkdir sub");
-            symlink(&real, sub.join("package.json")).expect("symlink");
+            create_symlink_auto(&real, &sub.join("package.json"), false).expect("symlink");
             assert_eq!(read_node_manifest(&sub), None);
         }
     }

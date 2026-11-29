@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -27,7 +27,8 @@ use super::rules::{
 };
 use super::safety::{
     HardlinkPolicy, SafeRelPath, SafetyError, assert_ancestors_real, assert_under_root,
-    git_hardening_args, is_regular_lstat, lstat_io, read_bytes_io, safe_write, scrubbed_git_env,
+    file_identity_nofollow, git_hardening_args, is_regular_lstat, read_bytes_io, safe_write,
+    scrubbed_git_env,
 };
 use super::substitutions::{
     HuntConsumer, ProvenanceKind, SubstitutionError, SubstitutionTable, Surface, matching_hunts,
@@ -149,6 +150,22 @@ fn reverse_output_path(
     }
 }
 
+fn env_map_get<'a>(map: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    if let Some(val) = map.get(key) {
+        return Some(val.as_str());
+    }
+    #[cfg(windows)]
+    {
+        map.iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v.as_str())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Build the deny-by-default effective child environment for one declared command.
 #[must_use]
 pub fn command_env(
@@ -162,7 +179,7 @@ pub fn command_env(
         .chain(declared.iter().map(String::as_str));
     for name in names {
         let val = match base_env {
-            Some(map) => map.get(name).cloned(),
+            Some(map) => env_map_get(map, name).map(ToOwned::to_owned),
             None => env::var(name).ok(),
         };
         if let Some(v) = val {
@@ -182,6 +199,37 @@ fn is_executable_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| meta.is_file())
 }
 
+#[cfg(windows)]
+fn resolve_windows_candidate(
+    candidate: &Path,
+    env_map: &BTreeMap<String, String>,
+) -> Option<PathBuf> {
+    let pathext = env_map_get(env_map, "PATHEXT").unwrap_or(".COM;.EXE;.BAT;.CMD");
+    let exts: Vec<&str> = pathext.split(';').filter(|e| !e.is_empty()).collect();
+    if let Some(ext) = candidate.extension().and_then(|e| e.to_str()) {
+        let dotted = format!(".{ext}");
+        if exts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(&dotted))
+            && is_executable_file(candidate)
+        {
+            return Some(
+                std::path::absolute(candidate).unwrap_or_else(|_| candidate.to_path_buf()),
+            );
+        }
+    }
+    let raw = candidate.as_os_str();
+    for ext in exts {
+        let mut with_ext = raw.to_os_string();
+        with_ext.push(ext);
+        let p = PathBuf::from(with_ext);
+        if is_executable_file(&p) {
+            return Some(std::path::absolute(&p).unwrap_or(p));
+        }
+    }
+    None
+}
+
 /// Resolve `argv0` against `target` (if path-qualified) or `env["PATH"]` (if bare).
 #[must_use]
 pub fn resolve_executable(
@@ -196,20 +244,36 @@ pub fn resolve_executable(
         } else {
             target.join(&text)
         };
-        if is_executable_file(&candidate) {
-            return Some(std::path::absolute(&candidate).unwrap_or(candidate));
+        #[cfg(windows)]
+        {
+            return resolve_windows_candidate(&candidate, env_map);
         }
-        return None;
+        #[cfg(not(windows))]
+        {
+            if is_executable_file(&candidate) {
+                return Some(std::path::absolute(&candidate).unwrap_or(candidate));
+            }
+            return None;
+        }
     }
-    let path_var = env_map.get("PATH").map_or("", String::as_str);
+    let path_var = env_map_get(env_map, "PATH").unwrap_or("");
     for dir in env::split_paths(path_var) {
         let candidate = if dir.as_os_str().is_empty() {
             PathBuf::from(argv0)
         } else {
             dir.join(argv0)
         };
-        if is_executable_file(&candidate) {
-            return Some(std::path::absolute(&candidate).unwrap_or(candidate));
+        #[cfg(windows)]
+        {
+            if let Some(found) = resolve_windows_candidate(&candidate, env_map) {
+                return Some(found);
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            if is_executable_file(&candidate) {
+                return Some(std::path::absolute(&candidate).unwrap_or(candidate));
+            }
         }
     }
     None
@@ -282,7 +346,7 @@ fn resolve_declared_command(
     let mut env_absent = Vec::new();
     for name in declared_env {
         let present = match ambient {
-            Some(map) => map.contains_key(name),
+            Some(map) => env_map_get(map, name).is_some(),
             None => env::var_os(name).is_some(),
         };
         if present {
@@ -362,7 +426,6 @@ pub fn plan_edits(
     (plans, problems)
 }
 
-#[cfg(unix)]
 struct DeclaredCommandSpec<'a> {
     kind: &'a str,
     file: &'a str,
@@ -373,7 +436,6 @@ struct DeclaredCommandSpec<'a> {
     expect: Option<&'a str>,
 }
 
-#[cfg(unix)]
 fn run_declared_command(
     target: &Path,
     spec: &DeclaredCommandSpec<'_>,
@@ -398,8 +460,8 @@ fn run_declared_command(
         ));
         return Ok(false);
     }
-    let meta = lstat_io(&out_path, "lstat output")?;
-    if meta.nlink() > 1 {
+    let id = file_identity_nofollow(&out_path)?;
+    if id.nlink > 1 {
         report.skipped.push(format!(
             "{kind} {file} (sink guard: {out_rel} is hardlinked)"
         ));
@@ -438,7 +500,6 @@ fn run_declared_command(
 }
 
 /// Run each declared `[[regenerate]]` command; returns the list of FAILED source file paths.
-#[cfg(unix)]
 pub fn execute_regenerations(
     target: &Path,
     plans: &[RegenerationPlan],
@@ -466,7 +527,6 @@ pub fn execute_regenerations(
 }
 
 /// Run each declared `[[edit]]` command; returns the list of FAILED source file paths.
-#[cfg(unix)]
 pub fn execute_edits(
     target: &Path,
     plans: &[EditPlan],
@@ -584,7 +644,6 @@ fn git_stdout_lossy(target: &Path, args: &[&str]) -> Result<String, SafetyError>
 }
 
 /// Return every tracked path in `target`'s Git index.
-#[cfg(unix)]
 pub fn tracked_paths(target: &Path) -> Result<BTreeSet<String>, SafetyError> {
     Ok(tracked_path_strings(&capture_surface_snapshot(target)?))
 }
@@ -604,7 +663,6 @@ pub fn has_uncommitted_changes(target: &Path, rel: &str) -> Result<bool, SafetyE
 }
 
 /// Plan-time state preflight for declared `[[regenerate]]` outputs.
-#[cfg(unix)]
 pub fn preflight_regenerate_outputs(
     target: &Path,
     rules: &Rules,
@@ -631,12 +689,12 @@ pub fn preflight_regenerate_outputs(
             problems.push(format!("{prefix}not a regular file (no-follow check)"));
             continue;
         }
-        let st = lstat_io(&path, "lstat")?;
-        if st.nlink() > 1 {
+        let st = file_identity_nofollow(&path)?;
+        if st.nlink > 1 {
             problems.push(format!(
                 "{prefix}hardlinked (st_nlink={}) \u{2014} an in-place-truncating regenerator \
                  would corrupt the external inode",
-                st.nlink()
+                st.nlink
             ));
             continue;
         }
@@ -660,7 +718,6 @@ pub fn preflight_regenerate_outputs(
 }
 
 /// Plan-time state preflight for declared `[[edit]]` targets (E4).
-#[cfg(unix)]
 pub fn preflight_edit_targets(target: &Path, rules: &Rules) -> Result<Vec<String>, SafetyError> {
     if rules.edit.is_empty() {
         return Ok(Vec::new());
@@ -674,7 +731,7 @@ pub fn preflight_edit_targets(target: &Path, rules: &Rules) -> Result<Vec<String
         if item.kind != super::inventory::WorktreeKind::File {
             continue;
         }
-        let info = match fs::symlink_metadata(&item.path) {
+        let info = match file_identity_nofollow(&item.path) {
             Ok(m) => m,
             Err(err) => {
                 return Ok(vec![format!(
@@ -685,8 +742,8 @@ pub fn preflight_edit_targets(target: &Path, rules: &Rules) -> Result<Vec<String
         };
         let abs = std::path::absolute(&item.path).unwrap_or_else(|_| item.path.clone());
         visibility_paths.insert(abs, item);
-        if info.ino() != 0 {
-            visibility_nodes.insert((info.dev(), info.ino()), item);
+        if info.ino != 0 {
+            visibility_nodes.insert((info.dev, info.ino), item);
         }
     }
 
@@ -707,19 +764,19 @@ pub fn preflight_edit_targets(target: &Path, rules: &Rules) -> Result<Vec<String
             problems.push(format!("{prefix}not a regular file (no-follow check)"));
             continue;
         }
-        let st = lstat_io(&path, "lstat edit target")?;
-        if st.nlink() > 1 {
+        let st = file_identity_nofollow(&path)?;
+        if st.nlink > 1 {
             problems.push(format!(
                 "{prefix}hardlinked (st_nlink={}) \u{2014} an in-place editor would corrupt \
                  the external inode",
-                st.nlink()
+                st.nlink
             ));
             continue;
         }
         let abs = std::path::absolute(&path).unwrap_or_else(|_| path.clone());
         let visibility = visibility_paths.get(&abs).copied().or_else(|| {
-            (st.ino() != 0)
-                .then(|| visibility_nodes.get(&(st.dev(), st.ino())).copied())
+            (st.ino != 0)
+                .then(|| visibility_nodes.get(&(st.dev, st.ino)).copied())
                 .flatten()
         });
         if let Some(vis) = visibility {
@@ -752,7 +809,6 @@ fn suggestion_note(rel: &str) -> String {
 
 /// Plan-time excluded-file contract preflight (P04 D5): every tracked excluded file must
 /// be regenerated, reset, removed, or listed under `verify_ignore`.
-#[cfg(unix)]
 pub fn preflight_excluded_files(target: &Path, rules: &Rules) -> Result<Vec<String>, SafetyError> {
     let regenerated: BTreeSet<&str> = rules.regenerate.iter().map(|r| r.file.as_str()).collect();
     let reset_files: BTreeSet<&str> = rules.reset.iter().map(|r| r.file.as_str()).collect();
@@ -1072,7 +1128,6 @@ pub fn final_validation_pass(
 }
 
 /// Fingerprint effective Git visibility state before the first declared command runs.
-#[cfg(unix)]
 pub fn snapshot_visibility_state(target: &Path) -> Result<GitVisibilityState, SafetyError> {
     let snapshot = capture_surface_snapshot(target)?;
     let index_entries = snapshot
@@ -1158,7 +1213,6 @@ fn visibility_delta(
 }
 
 /// Refuse any command-phase mutation to Git ignore policy, repository config, or index.
-#[cfg(unix)]
 #[must_use]
 pub fn validate_visibility_state(target: &Path, snapshot: &GitVisibilityState) -> Vec<String> {
     let current = match snapshot_visibility_state(target) {
@@ -1294,11 +1348,13 @@ mod tests {
     use crate::rebrand::rules::{
         EditRule, RegenerateRule, RegenerateScanMode, ReplaceRule, ResetRule, ResetStub, Rules,
     };
-    use crate::rebrand::safety::{git_hardening_args, scrubbed_git_env};
+    use crate::rebrand::safety::{
+        create_symlink_auto, git_hardening_args, resolve_target_path, scrubbed_git_env,
+    };
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("tempdir");
-        let path = fs::canonicalize(td.path()).expect("canon");
+        let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
     }
 
@@ -1363,7 +1419,26 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    fn write_test_script(repo: &Path, stem: &str, unix_body: &str, win_body: &str) -> String {
+        #[cfg(windows)]
+        {
+            let _ = unix_body;
+            let rel = format!("scripts/{stem}.cmd");
+            write(&repo.join(&rel), win_body);
+            rel
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = win_body;
+            let rel = format!("scripts/{stem}.sh");
+            write(&repo.join(&rel), unix_body);
+            #[cfg(unix)]
+            fs::set_permissions(repo.join(&rel), fs::Permissions::from_mode(0o755))
+                .expect("chmod script");
+            rel
+        }
+    }
+
     #[test]
     fn command_env_resolution_planning_execution_and_validation_pass() {
         let (_td, base) = canonical_tempdir();
@@ -1377,39 +1452,35 @@ mod tests {
         write(&repo.join(".gitignore"), "ignored/\n");
 
         // Local executable helper scripts inside repo.
-        write(
-            &repo.join("scripts/edit_ver.sh"),
+        let edit_script = write_test_script(
+            &repo,
+            "edit_ver",
             "#!/bin/sh\nprintf 'version = 0.0.0\\n' > version.txt\n",
+            "@echo version = 0.0.0>version.txt\r\n",
         );
-        fs::set_permissions(
-            repo.join("scripts/edit_ver.sh"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .expect("chmod edit");
-        write(
-            &repo.join("scripts/regen_lock.sh"),
+        let regen_script = write_test_script(
+            &repo,
+            "regen_lock",
             "#!/bin/sh\nprintf 'fresh acme_tool\\n' > Cargo.lock\n",
+            "@echo fresh acme_tool>Cargo.lock\r\n",
         );
-        fs::set_permissions(
-            repo.join("scripts/regen_lock.sh"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .expect("chmod regen");
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
 
         // command_env & stale_argv_elements
+        let ambient_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned());
         let ambient = BTreeMap::from([
-            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+            ("PATH".to_owned(), ambient_path),
             ("SECRET".to_owned(), "nope".to_owned()),
             ("EXTRA".to_owned(), "yes".to_owned()),
         ]);
         let eff = command_env(&["EXTRA".to_owned(), "MISSING".to_owned()], Some(&ambient));
         assert_eq!(eff.get("EXTRA").map(String::as_str), Some("yes"));
         assert!(!eff.contains_key("SECRET"));
-        assert!(resolve_executable(&repo, "scripts/edit_ver.sh", &eff).is_some());
+        assert!(resolve_executable(&repo, &edit_script, &eff).is_some());
         assert!(resolve_executable(&repo, "scripts/missing.sh", &eff).is_none());
-        assert!(resolve_executable(&repo, "sh", &eff).is_some());
+        let shell_bin = if cfg!(windows) { "cmd" } else { "sh" };
+        assert!(resolve_executable(&repo, shell_bin, &eff).is_some());
 
         let stale = stale_argv_elements(
             &["./src/demo_widget/a.rs".to_owned(), "/abs/path".to_owned()],
@@ -1420,13 +1491,13 @@ mod tests {
         let mut rules = Rules::default();
         rules.edit.push(EditRule {
             file: "version.txt".to_owned(),
-            command: vec!["./scripts/edit_ver.sh".to_owned()],
+            command: vec![format!("./{edit_script}")],
             env: vec!["EXTRA".to_owned(), "MISSING".to_owned()],
             expect: "version = 0.0.0".to_owned(),
         });
         rules.regenerate.push(RegenerateRule {
             file: "Cargo.lock".to_owned(),
-            command: vec!["./scripts/regen_lock.sh".to_owned()],
+            command: vec![format!("./{regen_script}")],
             env: Vec::new(),
             scan: RegenerateScanMode::Strict,
             verify_exempt: false,
@@ -1590,11 +1661,8 @@ mod tests {
         assert!(boundary_hits.is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn regen_table_hunts_preflight_failures_command_failures_and_guards() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
-
         use crate::rebrand::inventory::capture_surface_snapshot;
         use crate::rebrand::rules::ReplaceRule;
         use crate::rebrand::substitutions::compile_substitution_table;
@@ -1607,40 +1675,29 @@ mod tests {
         fs::write(repo.join("bin.lock"), b"\xff\xfe").expect("bin");
         write(&repo.join("hard.lock"), "a\n");
         fs::hard_link(repo.join("hard.lock"), repo.join("hard_alias.lock")).expect("hardlink");
-        symlink("Cargo.lock", repo.join("sym.lock")).expect("sym");
+        create_symlink_auto("Cargo.lock", &repo.join("sym.lock"), false).expect("sym");
         write(&repo.join(".gitignore"), "ignored.tmp\n");
         write(&repo.join("CHANGELOG.md"), "# stub\n");
         write(&repo.join("config.toml"), "demo_widget = true\n");
-        write(&repo.join("scripts/fail.sh"), "#!/bin/sh\nexit 3\n");
-        fs::set_permissions(
-            repo.join("scripts/fail.sh"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .expect("chmod");
-        write(
-            &repo.join("scripts/mkbin.sh"),
+        let fail_script = write_test_script(&repo, "fail", "#!/bin/sh\nexit 3\n", "@exit /b 3\r\n");
+        let mkbin_script = write_test_script(
+            &repo,
+            "mkbin",
             "#!/bin/sh\nprintf '\\377\\376' > config.toml\n",
+            "@copy /b /y bin.lock config.toml >nul\r\n",
         );
-        fs::set_permissions(
-            repo.join("scripts/mkbin.sh"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .expect("chmod");
-        write(
-            &repo.join("scripts/noexpect.sh"),
+        let noexpect_script = write_test_script(
+            &repo,
+            "noexpect",
             "#!/bin/sh\nprintf 'updated = true\\n' > config.toml\n",
+            "@echo updated = true>config.toml\r\n",
         );
-        fs::set_permissions(
-            repo.join("scripts/noexpect.sh"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .expect("chmod");
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
         write(&repo.join("dirty.lock"), "modified\n");
 
         // Resolve path-qualified executable + missing executable + non-exec file.
-        assert!(resolve_executable(&repo, "scripts/fail.sh", &BTreeMap::new()).is_some());
+        assert!(resolve_executable(&repo, &fail_script, &BTreeMap::new()).is_some());
         assert!(resolve_executable(&repo, "Cargo.lock", &BTreeMap::new()).is_none());
         assert!(resolve_executable(&repo, "../outside.sh", &BTreeMap::new()).is_none());
         assert!(resolve_executable(&repo, "", &BTreeMap::new()).is_none());
@@ -1789,7 +1846,7 @@ mod tests {
             &[
                 RegenerateRule {
                     file: "Cargo.lock".to_owned(),
-                    command: vec!["scripts/fail.sh".to_owned()],
+                    command: vec![fail_script.clone()],
                     env: Vec::new(),
                     reason: "r".to_owned(),
                     verify_exempt: true,
@@ -1797,7 +1854,7 @@ mod tests {
                 },
                 RegenerateRule {
                     file: "sym.lock".to_owned(),
-                    command: vec!["scripts/fail.sh".to_owned()],
+                    command: vec![fail_script.clone()],
                     env: Vec::new(),
                     reason: "r".to_owned(),
                     verify_exempt: true,
@@ -1805,7 +1862,7 @@ mod tests {
                 },
                 RegenerateRule {
                     file: "hard.lock".to_owned(),
-                    command: vec!["scripts/fail.sh".to_owned()],
+                    command: vec![fail_script],
                     env: Vec::new(),
                     reason: "r".to_owned(),
                     verify_exempt: true,
@@ -1823,13 +1880,13 @@ mod tests {
             &[
                 EditRule {
                     file: "config.toml".to_owned(),
-                    command: vec!["scripts/noexpect.sh".to_owned()],
+                    command: vec![noexpect_script],
                     env: Vec::new(),
                     expect: "NEEDED_MARKER".to_owned(),
                 },
                 EditRule {
                     file: "config.toml".to_owned(),
-                    command: vec!["scripts/mkbin.sh".to_owned()],
+                    command: vec![mkbin_script],
                     env: Vec::new(),
                     expect: "NEEDED_MARKER".to_owned(),
                 },
@@ -1878,7 +1935,8 @@ mod tests {
 
         let ctrl = snapshot_control_files(&repo).expect("ctrl");
         fs::create_dir_all(repo.join("press/press-rules.toml")).expect("mkdir ctrl dir");
-        symlink("/etc/hosts", repo.join("press/press-source.toml")).expect("ctrl esc sym");
+        create_symlink_auto("/etc/hosts", &repo.join("press/press-source.toml"), false)
+            .expect("ctrl esc sym");
         let cprobs = validate_control_files(&repo, &ctrl);
         assert!(
             cprobs

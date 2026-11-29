@@ -3,44 +3,37 @@
 //! Ported from `template_press.rebrand.clean_cli`.
 
 use std::collections::BTreeSet;
-#[cfg(unix)]
-use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, bail};
 use template_press_rs::{
-    ROOT_CONTROL, RULES_REL, SOURCE_CONFIG_REL, SurfaceSnapshot, WorktreeKind, clean_argv,
-    command_env, execute_clean, git_hardening_args, load_selected_rules, load_source_config,
-    py_repr, render_clean_paths, resolve_executable, shell_join,
-};
-#[cfg(unix)]
-use template_press_rs::{
-    capture_surface_snapshot, ignored_directories, listed_paths, read_regular_nofollow,
+    DEVNULL, FileIdentity, ROOT_CONTROL, RULES_REL, SOURCE_CONFIG_REL, SurfaceSnapshot,
+    WorktreeKind, capture_surface_snapshot, clean_argv, command_env, execute_clean,
+    file_identity_follow, file_identity_nofollow, git_hardening_args, ignored_directories,
+    is_reparse_or_symlink, listed_paths, load_selected_rules, load_source_config, py_repr,
+    read_regular_nofollow, render_clean_paths, resolve_executable, resolve_target_path, shell_join,
 };
 
 use crate::exit::Exit;
 
 fn resolve_target(cwd: &Path, raw: &Path) -> PathBuf {
-    let joined = if raw.is_absolute() {
-        raw.to_path_buf()
-    } else {
-        cwd.join(raw)
-    };
-    fs::canonicalize(&joined).unwrap_or(joined)
+    resolve_target_path(cwd, raw)
 }
 
-#[cfg(unix)]
 fn decode_git_path(raw: &[u8]) -> PathBuf {
-    PathBuf::from(OsStr::from_bytes(raw))
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(raw))
+    }
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(raw).into_owned())
+    }
 }
 
-#[cfg(unix)]
 fn remove_git_line_ending(raw: &[u8]) -> &[u8] {
     if let Some(stripped) = raw.strip_suffix(b"\r\n") {
         stripped
@@ -51,7 +44,6 @@ fn remove_git_line_ending(raw: &[u8]) -> &[u8] {
     }
 }
 
-#[cfg(unix)]
 fn normalize_lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
@@ -66,25 +58,22 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
-#[cfg(unix)]
-fn same_file_id(left: &fs::Metadata, right: &fs::Metadata) -> bool {
-    left.dev() == right.dev() && left.ino() == right.ino()
+fn same_file_id(left: &FileIdentity, right: &FileIdentity) -> bool {
+    left.dev == right.dev && left.ino == right.ino
 }
 
-#[cfg(unix)]
 fn paths_are_same(left: &Path, right: &Path) -> bool {
     let nl = normalize_lexical(left);
     let nr = normalize_lexical(right);
     if nl == nr {
         return true;
     }
-    match (fs::metadata(&nl), fs::metadata(&nr)) {
+    match (file_identity_follow(&nl), file_identity_follow(&nr)) {
         (Ok(ml), Ok(mr)) => same_file_id(&ml, &mr),
         _ => false,
     }
 }
 
-#[cfg(unix)]
 fn paths_are_same_entry(left: &Path, right: &Path) -> Result<bool> {
     let al = normalize_lexical(left);
     let ar = normalize_lexical(right);
@@ -95,10 +84,10 @@ fn paths_are_same_entry(left: &Path, right: &Path) -> Result<bool> {
         return Ok(false);
     };
     let (Ok(mpl), Ok(mpr), Ok(ml), Ok(mr)) = (
-        fs::metadata(pl),
-        fs::metadata(pr),
-        fs::metadata(&al),
-        fs::metadata(&ar),
+        file_identity_follow(pl),
+        file_identity_follow(pr),
+        file_identity_follow(&al),
+        file_identity_follow(&ar),
     ) else {
         return Ok(false);
     };
@@ -118,7 +107,6 @@ fn paths_are_same_entry(left: &Path, right: &Path) -> Result<bool> {
     Ok(!(stored.contains(nl) && stored.contains(nr)))
 }
 
-#[cfg(unix)]
 fn path_is_same_or_descendant(path: &Path, root: &Path) -> bool {
     let candidate = normalize_lexical(path);
     let normalized_root = normalize_lexical(root);
@@ -135,7 +123,6 @@ fn path_is_same_or_descendant(path: &Path, root: &Path) -> bool {
     false
 }
 
-#[cfg(unix)]
 fn clean_excludes_path(git: &str, target: &Path) -> Result<Option<PathBuf>> {
     let mut query = vec![
         git.to_owned(),
@@ -172,7 +159,7 @@ fn clean_excludes_path(git: &str, target: &Path) -> Result<Option<PathBuf>> {
         return Ok(None);
     }
     let mut path = decode_git_path(raw);
-    if path == Path::new("/dev/null") {
+    if path == Path::new(DEVNULL) || path == Path::new("/dev/null") {
         return Ok(None);
     }
     if !path.is_absolute() {
@@ -188,7 +175,6 @@ fn clean_excludes_path(git: &str, target: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(path))
 }
 
-#[cfg(unix)]
 fn validate_clean_excludes_disjoint(
     target: &Path,
     paths: &[String],
@@ -209,7 +195,6 @@ fn validate_clean_excludes_disjoint(
     Ok(())
 }
 
-#[cfg(unix)]
 fn validate_clean_preserves_active_inputs(
     target: &Path,
     paths: &[String],
@@ -291,7 +276,6 @@ fn validate_clean_preserves_active_inputs(
     Ok(snapshot)
 }
 
-#[cfg(unix)]
 fn validate_git_metadata(git: &str, target: &Path) -> Result<()> {
     let mut query = vec![
         git.to_owned(),
@@ -301,7 +285,7 @@ fn validate_git_metadata(git: &str, target: &Path) -> Result<()> {
     query.extend(git_hardening_args().iter().map(|s| (*s).to_owned()));
     query.extend(["rev-parse".to_owned(), "--absolute-git-dir".to_owned()]);
     let result = execute_clean(&query, target, None)?;
-    let raw = result.stdout.strip_suffix(b"\n").unwrap_or(&result.stdout);
+    let raw = remove_git_line_ending(&result.stdout);
     if result.status_code != 0 || raw.is_empty() || raw.contains(&0) {
         bail!("cannot resolve .git gitfile");
     }
@@ -353,17 +337,15 @@ fn validate_git_metadata(git: &str, target: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 type ParentStamp = (PathBuf, u64, u64, u32);
+type InspectedCleanPath = (Option<(fs::Metadata, FileIdentity)>, Vec<ParentStamp>);
 
-#[cfg(unix)]
 struct PlannedClean {
     core_excludes: Option<PathBuf>,
     files: Vec<ExactFile>,
     command: Option<Vec<String>>,
 }
 
-#[cfg(unix)]
 #[derive(Debug, Clone)]
 struct ExactFile {
     relative: String,
@@ -376,12 +358,10 @@ struct ExactFile {
     parents: Vec<ParentStamp>,
 }
 
-#[cfg(unix)]
 fn present(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
-#[cfg(unix)]
 fn check_repository_boundary(path: &Path) -> Result<()> {
     if present(&path.join(".git")) {
         bail!("nested repository boundary: {}", path.display());
@@ -397,11 +377,7 @@ fn check_repository_boundary(path: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
-fn inspect_clean_path(
-    target: &Path,
-    relative: &str,
-) -> Result<(Option<fs::Metadata>, Vec<ParentStamp>)> {
+fn inspect_clean_path(target: &Path, relative: &str) -> Result<InspectedCleanPath> {
     let mut current = target.to_path_buf();
     let mut parents = Vec::new();
     let parts: Vec<&str> = relative.split('/').filter(|p| !p.is_empty()).collect();
@@ -413,26 +389,26 @@ fn inspect_clean_path(
         };
         let leaf = index == parts.len();
         if !leaf {
-            if meta.file_type().is_symlink() {
+            if is_reparse_or_symlink(&meta) {
                 bail!("symlink ancestor in [[clean]] path: {}", current.display());
             }
             if !meta.file_type().is_dir() {
                 bail!("non-directory [[clean]] ancestor: {}", current.display());
             }
         }
-        if meta.file_type().is_dir() && current != target {
+        if meta.file_type().is_dir() && !is_reparse_or_symlink(&meta) && current != target {
             check_repository_boundary(&current)?;
         }
+        let id = file_identity_nofollow(&current)?;
         if leaf {
-            return Ok((Some(meta), parents));
+            return Ok((Some((meta, id)), parents));
         }
-        parents.push((current.clone(), meta.dev(), meta.ino(), meta.mode()));
+        parents.push((current.clone(), id.dev, id.ino, id.mode));
         current.push(parts[index]);
     }
     bail!("cannot inspect [[clean]] path {}", py_repr(relative))
 }
 
-#[cfg(unix)]
 fn clean_query_argv(
     git: &str,
     target: &Path,
@@ -441,7 +417,7 @@ fn clean_query_argv(
 ) -> Vec<String> {
     let excludes = core_excludes
         .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "/dev/null".to_owned());
+        .unwrap_or_else(|| DEVNULL.to_owned());
     let mut argv = vec![
         git.to_owned(),
         "-C".to_owned(),
@@ -455,7 +431,6 @@ fn clean_query_argv(
     argv
 }
 
-#[cfg(unix)]
 fn ignored_clean_files(
     git: &str,
     target: &Path,
@@ -495,7 +470,6 @@ fn ignored_clean_files(
     Ok(records)
 }
 
-#[cfg(unix)]
 fn current_tracked_paths(
     git: &str,
     target: &Path,
@@ -520,7 +494,6 @@ fn current_tracked_paths(
     Ok(out)
 }
 
-#[cfg(unix)]
 fn plan_clean(
     git: &str,
     target: &Path,
@@ -544,7 +517,7 @@ fn plan_clean(
 
     for relative in paths {
         let (maybe_meta, parents) = inspect_clean_path(target, relative)?;
-        let Some(meta) = maybe_meta else {
+        let Some((meta, id)) = maybe_meta else {
             continue;
         };
         let path = target.join(relative);
@@ -559,9 +532,9 @@ fn plan_clean(
             continue;
         }
         seen.push(path.clone());
-        if meta.file_type().is_dir() {
+        if !is_reparse_or_symlink(&meta) && meta.file_type().is_dir() {
             directories.push(relative.clone());
-        } else if meta.file_type().is_file() {
+        } else if !is_reparse_or_symlink(&meta) && meta.file_type().is_file() {
             let mut is_prot = false;
             for p in &protected {
                 if paths_are_same_entry(&path, p)? {
@@ -572,12 +545,12 @@ fn plan_clean(
             if !is_prot {
                 files.push(ExactFile {
                     relative: relative.clone(),
-                    dev: meta.dev(),
-                    ino: meta.ino(),
-                    mode: meta.mode(),
-                    size: meta.size(),
-                    mtime: meta.mtime(),
-                    mtime_nsec: meta.mtime_nsec(),
+                    dev: id.dev,
+                    ino: id.ino,
+                    mode: id.mode,
+                    size: id.size,
+                    mtime: id.mtime_sec,
+                    mtime_nsec: id.mtime_nsec,
                     parents,
                 });
             }
@@ -648,7 +621,6 @@ fn plan_clean(
     Ok((files, roots))
 }
 
-#[cfg(unix)]
 fn revalidate_clean_file(
     git: &str,
     target: &Path,
@@ -656,13 +628,13 @@ fn revalidate_clean_file(
     item: &ExactFile,
 ) -> Result<()> {
     let (maybe_meta, parents) = inspect_clean_path(target, &item.relative)?;
-    let Some(meta) = maybe_meta else {
+    let Some((meta, id)) = maybe_meta else {
         bail!(
             "selected file changed or disappeared: {}",
             py_repr(&item.relative)
         );
     };
-    if !meta.file_type().is_file() {
+    if is_reparse_or_symlink(&meta) || !meta.file_type().is_file() {
         bail!(
             "selected file changed or disappeared: {}",
             py_repr(&item.relative)
@@ -674,12 +646,12 @@ fn revalidate_clean_file(
                 p == op && dev == odev && ino == oino && mode == omode
             },
         );
-    if meta.dev() != item.dev
-        || meta.ino() != item.ino
-        || meta.mode() != item.mode
-        || meta.size() != item.size
-        || meta.mtime() != item.mtime
-        || meta.mtime_nsec() != item.mtime_nsec
+    if id.dev != item.dev
+        || id.ino != item.ino
+        || id.mode != item.mode
+        || id.size != item.size
+        || id.mtime_sec != item.mtime
+        || id.mtime_nsec != item.mtime_nsec
         || !parents_ok
     {
         bail!(
@@ -704,7 +676,6 @@ fn revalidate_clean_file(
 }
 
 /// Execute `tpress clean --target <PATH> [--show]`.
-#[cfg(unix)]
 pub(crate) fn run_clean(
     cwd: &Path,
     target_arg: &Path,
@@ -723,7 +694,7 @@ pub(crate) fn run_clean(
     }
     let marker = target.join(".git");
     if let Ok(meta) = fs::symlink_metadata(&marker)
-        && meta.file_type().is_symlink()
+        && is_reparse_or_symlink(&meta)
     {
         let _ = writeln!(
             stderr,
@@ -838,18 +809,19 @@ pub(crate) fn run_clean(
     Exit::Success
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::Path;
     use std::process::Command;
 
     use tempfile::TempDir;
-    use template_press_rs::{git_hardening_args, scrubbed_git_env};
+    use template_press_rs::{git_hardening_args, resolve_target_path, scrubbed_git_env};
 
     use super::{
-        ExactFile, inspect_clean_path, normalize_lexical, paths_are_same, remove_git_line_ending,
-        revalidate_clean_file,
+        ExactFile, clean_excludes_path, inspect_clean_path, normalize_lexical,
+        path_is_same_or_descendant, paths_are_same, paths_are_same_entry, remove_git_line_ending,
+        revalidate_clean_file, validate_clean_excludes_disjoint, validate_git_metadata,
     };
 
     fn git(repo: &Path, args: &[&str]) {
@@ -875,12 +847,49 @@ mod tests {
             Path::new("/a/c")
         );
         assert!(paths_are_same(Path::new("/a/./b"), Path::new("/a/b")));
+
+        let td = TempDir::new().expect("td");
+        let root = resolve_target_path(Path::new("."), td.path());
+        let sub = root.join("sub");
+        fs::create_dir(&sub).expect("mkdir sub");
+        let file_a = sub.join("a.txt");
+        let file_b = sub.join("b.txt");
+        let hard_a = sub.join("a_hard.txt");
+        fs::write(&file_a, "a").expect("write a");
+        fs::write(&file_b, "b").expect("write b");
+        fs::hard_link(&file_a, &hard_a).expect("hard_link");
+
+        assert!(paths_are_same(&file_a, &hard_a));
+        assert!(!paths_are_same(&file_a, &file_b));
+        assert!(!paths_are_same(&file_a, &sub.join("missing.txt")));
+
+        assert!(paths_are_same_entry(&file_a, &file_a).expect("same path"));
+        assert!(!paths_are_same_entry(&file_a, &file_b).expect("distinct files"));
+        // Two distinct directory entries hardlinked to the same inode are NOT the same entry.
+        assert!(!paths_are_same_entry(&file_a, &hard_a).expect("distinct hardlink entries"));
+        assert!(!paths_are_same_entry(&file_a, &sub.join("missing.txt")).expect("missing"));
+
+        assert!(path_is_same_or_descendant(&file_a, &root));
+        assert!(path_is_same_or_descendant(&root, &root));
+        assert!(!path_is_same_or_descendant(&root, &sub));
+
+        #[cfg(unix)]
+        {
+            let alias = root.join("alias_sub");
+            std::os::unix::fs::symlink(&sub, &alias).expect("symlink sub");
+            assert!(paths_are_same(&alias, &sub));
+            assert!(path_is_same_or_descendant(&alias.join("a.txt"), &sub));
+            assert!(
+                paths_are_same_entry(&alias.join("a.txt"), &file_a)
+                    .expect("same entry via alias parent")
+            );
+        }
     }
 
     #[test]
     fn revalidate_clean_file_catches_disappeared_modified_unignored_and_tracked() {
         let td = TempDir::new().expect("td");
-        let repo = fs::canonicalize(td.path()).expect("canon");
+        let repo = resolve_target_path(Path::new("."), td.path());
         git(&repo, &["init", "-q", "-b", "main"]);
         git(&repo, &["config", "user.name", "Test"]);
         git(&repo, &["config", "user.email", "test@example.com"]);
@@ -890,16 +899,15 @@ mod tests {
         git(&repo, &["commit", "-q", "-m", "init"]);
 
         let (meta, parents) = inspect_clean_path(&repo, "temp.out").expect("inspect");
-        let meta = meta.expect("exists");
-        use std::os::unix::fs::MetadataExt;
+        let (_meta, id) = meta.expect("exists");
         let item = ExactFile {
             relative: "temp.out".to_owned(),
-            dev: meta.dev(),
-            ino: meta.ino(),
-            mode: meta.mode(),
-            size: meta.size(),
-            mtime: meta.mtime(),
-            mtime_nsec: meta.mtime_nsec(),
+            dev: id.dev,
+            ino: id.ino,
+            mode: id.mode,
+            size: id.size,
+            mtime: id.mtime_sec,
+            mtime_nsec: id.mtime_nsec,
             parents,
         };
         assert!(revalidate_clean_file("git", &repo, None, &item).is_ok());
@@ -931,5 +939,64 @@ mod tests {
         fs::remove_dir(repo.join("temp.out")).expect("rmdir");
         let miss_err = revalidate_clean_file("git", &repo, None, &item).unwrap_err();
         assert!(miss_err.to_string().contains("changed or disappeared"));
+    }
+
+    #[test]
+    fn clean_linked_worktree_and_excludes_validation() {
+        let td = TempDir::new().expect("td");
+        let root = resolve_target_path(Path::new("."), td.path());
+        let main_repo = root.join("main-repo");
+        let wt_repo = root.join("linked-wt");
+        fs::create_dir(&main_repo).expect("mkdir main");
+
+        git(&main_repo, &["init", "-q", "-b", "main"]);
+        git(&main_repo, &["config", "user.name", "Test"]);
+        git(&main_repo, &["config", "user.email", "test@example.com"]);
+        fs::write(main_repo.join("README.md"), "hi\n").expect("readme");
+        git(&main_repo, &["add", "README.md"]);
+        git(&main_repo, &["commit", "-q", "-m", "init"]);
+
+        // Standard repo metadata validates cleanly.
+        assert!(validate_git_metadata("git", &main_repo).is_ok());
+        assert!(
+            clean_excludes_path("git", &main_repo)
+                .expect("no excludes")
+                .is_none()
+        );
+
+        // Configured core.excludesFile is resolved and overlap is refused.
+        let excludes = main_repo.join("build/custom-ignore");
+        fs::create_dir_all(excludes.parent().expect("parent")).expect("mkdir build");
+        fs::write(&excludes, "*.tmp\n").expect("write excludes");
+        git(
+            &main_repo,
+            &["config", "core.excludesFile", "build/custom-ignore"],
+        );
+        let found = clean_excludes_path("git", &main_repo)
+            .expect("resolve excludes")
+            .expect("some excludes");
+        assert!(paths_are_same(&found, &excludes));
+        let overlap_err =
+            validate_clean_excludes_disjoint(&main_repo, &["build".to_owned()], Some(&found))
+                .unwrap_err();
+        assert!(overlap_err.to_string().contains("overlaps [[clean]] path"));
+        assert!(
+            validate_clean_excludes_disjoint(&main_repo, &["dist".to_owned()], Some(&found))
+                .is_ok()
+        );
+
+        // Linked worktree (.git gitfile + gitdir + commondir) validates cleanly.
+        git(
+            &main_repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "wt-branch",
+                &wt_repo.to_string_lossy(),
+            ],
+        );
+        assert!(validate_git_metadata("git", &wt_repo).is_ok());
     }
 }

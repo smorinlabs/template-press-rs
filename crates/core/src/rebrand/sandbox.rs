@@ -6,8 +6,6 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -16,7 +14,7 @@ use super::inventory::SurfaceSnapshot;
 use super::press_config::assert_control_real;
 use super::safety::{
     DirFdCache, FsyncPolicy, SafeRelPath, SafetyError, git_hardening_args, parallel_worker_count,
-    refuse_unsafe_root, safe_mkdir, scrubbed_git_env,
+    path_to_git_bytes, refuse_unsafe_root, safe_mkdir, scrubbed_git_env,
 };
 
 const SUBMODULE_PLACEHOLDER: &str = ".press-submodule-unavailable";
@@ -96,7 +94,6 @@ fn run_sandbox_git(
 }
 
 /// Build an isolated git copy of `target` under `dest_root` with durable writes (`FsyncPolicy::Sync`).
-#[cfg(unix)]
 pub fn make_sandbox(target: &Path, dest_root: &Path) -> Result<Sandbox, SafetyError> {
     make_sandbox_with_sync(target, dest_root, FsyncPolicy::Sync)
 }
@@ -105,7 +102,6 @@ pub fn make_sandbox(target: &Path, dest_root: &Path) -> Result<Sandbox, SafetyEr
 ///
 /// Ephemeral verification sandboxes may pass `FsyncPolicy::SkipSync` (M7 Track B) while
 /// preserving every containment, no-follow, and `ARG_MAX`-safe git invariant.
-#[cfg(unix)]
 pub fn make_sandbox_with_sync(
     target: &Path,
     dest_root: &Path,
@@ -116,7 +112,6 @@ pub fn make_sandbox_with_sync(
 
 /// Build an isolated git copy of `target` under `dest_root`, optionally reusing an already-verified
 /// [`SurfaceSnapshot`] of `target` and fanning out regular file copies across worker threads.
-#[cfg(unix)]
 pub fn make_sandbox_with_options(
     target: &Path,
     dest_root: &Path,
@@ -152,12 +147,12 @@ pub fn make_sandbox_with_options(
         match entry.kind {
             PathEntryKind::File => {
                 file_rels.push(entry.rel.as_path());
-                added_bytes.push(entry.rel.as_os_str().as_bytes().to_vec());
+                added_bytes.push(path_to_git_bytes(&entry.rel));
             }
             PathEntryKind::Symlink => {
-                let link = src_cache.readlink_nofollow(&entry.rel)?;
-                dst_cache.create_symlink(&entry.rel, &link)?;
-                added_bytes.push(entry.rel.as_os_str().as_bytes().to_vec());
+                let (link, target_is_dir) = src_cache.readlink_with_kind_nofollow(&entry.rel)?;
+                dst_cache.create_symlink(&entry.rel, &link, target_is_dir)?;
+                added_bytes.push(path_to_git_bytes(&entry.rel));
             }
             PathEntryKind::Gitlink => {
                 let _ = dst_cache.ensure_dir(&entry.rel)?;
@@ -166,7 +161,7 @@ pub fn make_sandbox_with_options(
                     b"",
                     fsync,
                 )?;
-                added_bytes.push(entry.rel.as_os_str().as_bytes().to_vec());
+                added_bytes.push(path_to_git_bytes(&entry.rel));
                 unavailable.push(entry.rel_posix());
             }
             PathEntryKind::Unscannable => {
@@ -250,19 +245,20 @@ pub fn make_sandbox_with_options(
 #[cfg(test)]
 mod tests {
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
     use tempfile::TempDir;
 
     use super::{make_sandbox, make_sandbox_with_sync};
-    use crate::rebrand::safety::{FsyncPolicy, OwnedSandbox, git_hardening_args, scrubbed_git_env};
+    use crate::rebrand::safety::{
+        FsyncPolicy, OwnedSandbox, create_symlink_auto, git_hardening_args, resolve_target_path,
+        scrubbed_git_env,
+    };
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("tempdir");
-        let p = fs::canonicalize(td.path()).expect("canon");
+        let p = resolve_target_path(Path::new("."), td.path());
         (td, p)
     }
 
@@ -289,7 +285,6 @@ mod tests {
         git(dir, &["config", "user.email", "test@example.com"]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn make_sandbox_copies_files_verbatim_symlinks_gitlinks_and_refuses_symlink_control() {
         let (_td, base) = canonical_tempdir();
@@ -313,8 +308,9 @@ mod tests {
         init_repo(&target);
         fs::create_dir_all(target.join("src")).expect("mkdir");
         fs::write(target.join("src/a.txt"), "hello\n").expect("write");
-        symlink("src/a.txt", target.join("link_a")).expect("sym");
-        symlink("/etc/does-not-matter", target.join("dangling_ext")).expect("dangling");
+        create_symlink_auto("src/a.txt", &target.join("link_a"), false).expect("sym");
+        create_symlink_auto("/etc/does-not-matter", &target.join("dangling_ext"), false)
+            .expect("dangling");
         git(&target, &["add", "-A"]);
         git(
             &target,
@@ -358,7 +354,7 @@ mod tests {
         let bad = base.join("bad_ctrl");
         init_repo(&bad);
         fs::create_dir_all(bad.join("real_press")).expect("mk");
-        symlink("real_press", bad.join("press")).expect("sym press");
+        create_symlink_auto("real_press", &bad.join("press"), true).expect("sym press");
         let owned3 = OwnedSandbox::new(Some(&bad)).expect("owned3");
         assert!(make_sandbox(&bad, owned3.path()).is_err());
 

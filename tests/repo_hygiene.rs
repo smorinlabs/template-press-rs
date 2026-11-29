@@ -12,6 +12,7 @@
 
 use std::env;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -576,14 +577,17 @@ fn devcontainer_and_vscode_configs_match_r44_and_r28() {
 
     let post_create_path = root.join(".devcontainer/post-create.sh");
     let post_create = fs::read_to_string(&post_create_path).expect("read post-create.sh");
-    let mode = fs::metadata(&post_create_path)
-        .expect("stat post-create.sh")
-        .permissions()
-        .mode();
-    assert!(
-        mode & 0o111 != 0,
-        ".devcontainer/post-create.sh must be executable (0755)"
-    );
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(&post_create_path)
+            .expect("stat post-create.sh")
+            .permissions()
+            .mode();
+        assert!(
+            mode & 0o111 != 0,
+            ".devcontainer/post-create.sh must be executable (0755)"
+        );
+    }
     assert!(post_create.contains("rustup toolchain install"));
     assert!(post_create.contains("make bootstrap"));
     assert!(post_create.contains("just setup"));

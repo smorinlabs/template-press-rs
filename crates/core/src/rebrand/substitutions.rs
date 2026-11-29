@@ -25,10 +25,9 @@ use super::identity::{
 };
 use super::inventory::{
     IndexKind, SurfaceEntry, SurfaceSnapshot, VisibilityInput, WorktreeKind,
-    select_content_rewrite_entries, select_rename_entries, select_symlink_entries,
+    capture_surface_snapshot, rewrite_surface_texts_with_snapshot, select_content_rewrite_entries,
+    select_rename_entries, select_symlink_entries,
 };
-#[cfg(unix)]
-use super::inventory::{capture_surface_snapshot, rewrite_surface_texts_with_snapshot};
 use super::keep_names::{
     KeepCheck, RewrittenForms, RowTokenMatcher, Span, check_keep_surfaces, component_kept_spans,
     disjoint_from_kept, disjoint_matches, find_outside_kept, kept_spans, loses_kept_name,
@@ -980,11 +979,12 @@ fn node_kind(path: &Path) -> WorktreeKind {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return WorktreeKind::Missing;
     };
+    if super::safety::is_reparse_or_symlink(&meta) {
+        return WorktreeKind::Symlink;
+    }
     let ft = meta.file_type();
     if ft.is_file() {
         WorktreeKind::File
-    } else if ft.is_symlink() {
-        WorktreeKind::Symlink
     } else if ft.is_dir() {
         WorktreeKind::Directory
     } else {
@@ -1189,11 +1189,12 @@ fn path_occupant_nofollow(target: &Path, posix: &str) -> Option<(String, bool)> 
         let Ok(meta) = fs::symlink_metadata(&current) else {
             return None;
         };
+        let is_sym = super::safety::is_reparse_or_symlink(&meta);
         let ft = meta.file_type();
-        if idx < parts.len() - 1 && ft.is_dir() {
+        if idx < parts.len() - 1 && !is_sym && ft.is_dir() {
             continue;
         }
-        return Some((prefix_parts.join("/"), ft.is_symlink()));
+        return Some((prefix_parts.join("/"), is_sym));
     }
     Some((posix.to_owned(), false))
 }
@@ -1356,7 +1357,6 @@ fn validate_visibility_projection(
 }
 
 /// Recapture Git visibility fingerprints before any authorized mutation.
-#[cfg(unix)]
 pub fn revalidate_visibility_inputs(target: &Path, plan: &RenamePlan) -> Result<(), SafetyError> {
     let current = capture_surface_snapshot(target)?.visibility_inputs;
     if current != plan.visibility_inputs {
@@ -1397,7 +1397,6 @@ pub fn validate_reset_visibility(
 }
 
 /// Revalidate all frozen-plan filesystem facts (visibility, closures, destinations, symlinks) before mutation.
-#[cfg(unix)]
 pub fn revalidate_substitution_table(
     target: &Path,
     table: &SubstitutionTable,
@@ -1616,7 +1615,6 @@ pub fn active_cargo_splits(
         .collect()
 }
 
-#[cfg(unix)]
 fn content_surface_paths(target: &Path, rules: &Rules) -> Result<Vec<String>, SafetyError> {
     let snapshot = capture_surface_snapshot(target)?;
     let rc = root_control_set();
@@ -1809,15 +1807,9 @@ fn identity_rows(
     if splits.is_empty() {
         return Ok(rows);
     }
-    #[cfg(unix)]
     let paths = match target {
         Some(root) => content_surface_paths(root, rules)?,
         None => Vec::new(),
-    };
-    #[cfg(not(unix))]
-    let paths: Vec<String> = {
-        let _ = target;
-        Vec::new()
     };
     let by_field: BTreeMap<String, &CargoSplit> = splits
         .iter()
@@ -2889,7 +2881,6 @@ fn rust_source_path_splits(
 }
 
 /// Declared Cargo manifest paths and compiled Rust source paths this press would split from their files.
-#[cfg(unix)]
 pub fn cargo_path_splits(
     target: &Path,
     source: &Identity,
@@ -3357,7 +3348,6 @@ fn rust_path_problems(
 }
 
 /// Preflight check explaining why a target's `[[cargo_split]]` press cannot choose every spelling.
-#[cfg(unix)]
 pub fn cargo_split_target_problems(
     target: &Path,
     source: &Identity,
@@ -3709,7 +3699,6 @@ fn checked_cargo_dependency_names(
 }
 
 /// Run the `keep_names` preflight using this press's real compiled rewrite rows.
-#[cfg(unix)]
 pub fn check_target_keep_names(
     target: &Path,
     source: &Identity,
@@ -3730,7 +3719,6 @@ pub fn check_target_keep_names(
 }
 
 /// Snapshot-reusing variant of [`check_target_keep_names`].
-#[cfg(unix)]
 pub fn check_target_keep_names_with_snapshot(
     target: &Path,
     source: &Identity,
@@ -3867,8 +3855,6 @@ pub fn compile_substitution_table(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -3884,11 +3870,13 @@ mod tests {
     use crate::rebrand::inventory::{SurfaceSnapshot, capture_surface_snapshot};
     use crate::rebrand::languages::Language;
     use crate::rebrand::rules::{CargoSplit, ReplaceRule, Rules};
-    use crate::rebrand::safety::{SafetyError, git_hardening_args, scrubbed_git_env};
+    use crate::rebrand::safety::{
+        SafetyError, create_symlink_auto, git_hardening_args, resolve_target_path, scrubbed_git_env,
+    };
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("tempdir");
-        let path = fs::canonicalize(td.path()).expect("canon");
+        let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
     }
 
@@ -3953,7 +3941,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn compile_table_rewrite_hunts_rename_plan_and_revalidation() {
         let (_td, base) = canonical_tempdir();
@@ -3968,8 +3955,14 @@ mod tests {
             &repo.join("src/demo_widget/app.py"),
             "TITLE = \"Demo Widget\"\nAPP = \"dw\"\nKEEP = \"demo_widget_keep\"\n",
         );
-        symlink("src/demo_widget/app.py", repo.join("link_app")).expect("symlink");
-        symlink("src/demo_widget/dangling.py", repo.join("dangling_link")).expect("symlink");
+        create_symlink_auto("src/demo_widget/app.py", &repo.join("link_app"), false)
+            .expect("symlink");
+        create_symlink_auto(
+            "src/demo_widget/dangling.py",
+            &repo.join("dangling_link"),
+            false,
+        )
+        .expect("symlink");
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
 
@@ -4094,7 +4087,6 @@ mod tests {
         ));
     }
 
-    #[cfg(unix)]
     #[test]
     fn manifest_name_hyphen_display_collapse_and_visibility_refusals() {
         let (_td, base) = canonical_tempdir();
@@ -4174,7 +4166,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn cargo_split_path_splits_and_keep_names_preflight() {
         let (_td, base) = canonical_tempdir();
@@ -4287,7 +4278,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn cargo_path_splits_covers_manifest_paths_bin_env_and_compiled_rust_sources() {
         let (_td, base) = canonical_tempdir();
@@ -4421,7 +4411,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn cargo_split_target_problems_covers_doc_include_rules_lib_and_module_renames() {
         let (_td, base) = canonical_tempdir();
@@ -4547,7 +4536,6 @@ mod tests {
         assert!(mod_hit.is_some());
     }
 
-    #[cfg(unix)]
     #[test]
     fn revalidation_drift_hunts_keep_names_and_regenerated_cargo_leak() {
         let (_td, base) = canonical_tempdir();
@@ -4559,9 +4547,10 @@ mod tests {
             "{\"name\": \"@demo/pkg\", \"dependencies\": {\"@demo/pkg.plugin\": \"1.0.0\"}}\n",
         );
         write(&repo.join("src/demo_widget/a.txt"), "demo_widget\n");
-        symlink("src/demo_widget/a.txt", repo.join("rel_link")).expect("symlink");
-        symlink("/abs/outside", repo.join("abs_link")).expect("abs symlink");
-        symlink("../outside", repo.join("esc_link")).expect("esc symlink");
+        create_symlink_auto("src/demo_widget/a.txt", &repo.join("rel_link"), false)
+            .expect("symlink");
+        create_symlink_auto("/abs/outside", &repo.join("abs_link"), false).expect("abs symlink");
+        create_symlink_auto("../outside", &repo.join("esc_link"), false).expect("esc symlink");
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
 
@@ -4633,10 +4622,12 @@ mod tests {
 
         // Symlink target drift refused by revalidate_substitution_table.
         fs::remove_file(repo.join("rel_link")).expect("unlink");
-        symlink("src/demo_widget/other.txt", repo.join("rel_link")).expect("relink");
+        create_symlink_auto("src/demo_widget/other.txt", &repo.join("rel_link"), false)
+            .expect("relink");
         assert!(revalidate_substitution_table(&repo, &table).is_err());
         fs::remove_file(repo.join("rel_link")).expect("unlink");
-        symlink("src/demo_widget/a.txt", repo.join("rel_link")).expect("restore");
+        create_symlink_auto("src/demo_widget/a.txt", &repo.join("rel_link"), false)
+            .expect("restore");
 
         // Destination drift (occupying new_prefix) refused by revalidate_rename_plan.
         fs::create_dir_all(repo.join("src/acme_tool")).expect("occupy dest");
@@ -4693,7 +4684,6 @@ mod tests {
         ));
     }
 
-    #[cfg(unix)]
     #[test]
     fn edge_cases_kept_rewrites_virtual_symlinks_visibility_and_rust_paths() {
         use super::{
@@ -4888,9 +4878,10 @@ mod tests {
         let vis_repo = base.join("vis_virt");
         init_repo(&vis_repo);
         write(&vis_repo.join("src/demo_widget/a.txt"), "hi");
-        symlink(
+        create_symlink_auto(
             "src/demo_widget/does_not_exist.txt",
-            vis_repo.join("dangling_link"),
+            &vis_repo.join("dangling_link"),
+            false,
         )
         .expect("dangling link");
         git(&vis_repo, &["add", "-A"]);
@@ -4947,7 +4938,12 @@ mod tests {
         let link_ig = base.join("link_gitignore");
         init_repo(&link_ig);
         write(&link_ig.join("src/demo_widget/ignore_list"), "*.tmp\n");
-        symlink("src/demo_widget/ignore_list", link_ig.join(".gitignore")).expect("ig symlink");
+        create_symlink_auto(
+            "src/demo_widget/ignore_list",
+            &link_ig.join(".gitignore"),
+            false,
+        )
+        .expect("ig symlink");
         git(&link_ig, &["add", "-A"]);
         git(&link_ig, &["commit", "-q", "-m", "init"]);
         let link_snap = capture_surface_snapshot(&link_ig).expect("link snap");
@@ -5086,16 +5082,19 @@ mod tests {
 
     #[test]
     fn check_target_keep_names_with_snapshot_handles_symlinks() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let base = fs::canonicalize(tmp.path()).expect("canon");
+        let (_td, base) = canonical_tempdir();
         let repo = base.join("repo");
         fs::create_dir_all(repo.join("src")).expect("src");
         fs::write(repo.join("src/app.py"), "x = 'demo_widget'\n").expect("app");
-        std::os::unix::fs::symlink("../demo_widget_outside", repo.join("src/escaping_link"))
-            .expect("escaping link");
-        std::os::unix::fs::symlink("/abs/demo_widget_out", repo.join("src/abs_link"))
+        create_symlink_auto(
+            "../demo_widget_outside",
+            &repo.join("src/escaping_link"),
+            false,
+        )
+        .expect("escaping link");
+        create_symlink_auto("/abs/demo_widget_out", &repo.join("src/abs_link"), false)
             .expect("abs link");
-        std::os::unix::fs::symlink("demo_widget_local.py", repo.join("src/local_link"))
+        create_symlink_auto("demo_widget_local.py", &repo.join("src/local_link"), false)
             .expect("local link");
         git(&repo, &["init", "-q"]);
         git(&repo, &["config", "user.email", "t@example.com"]);

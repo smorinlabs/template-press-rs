@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -578,60 +579,64 @@ fn r64_pager_resolution_and_stub_pager_subprocess_contract() {
     assert!(PagerWriter::try_spawn(&["nonexistent-tpress-pager-xyz".to_owned()], &empty).is_none());
 
     // Stub pager script verifying stdin payload passthrough + LESS/LV injection & preservation.
-    let tmp = TempDir::new().expect("temp dir");
-    let capture_in = tmp.path().join("stdin.txt");
-    let capture_env = tmp.path().join("env.txt");
-    let script_path = tmp.path().join("stub-pager.sh");
-    let script = format!(
-        "#!/bin/sh\nprintf 'LESS=%s\\nLV=%s\\n' \"$LESS\" \"$LV\" > \"{}\"\ncat > \"{}\"\n",
-        capture_env.display(),
-        capture_in.display()
-    );
-    fs::write(&script_path, script).expect("write stub pager");
-    let mut perms = fs::metadata(&script_path).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&script_path, perms).unwrap();
-
-    // Case 1: LESS & LV unset in caller env -> injected as FRX and -c.
+    #[cfg(unix)]
     {
-        use std::io::Write;
-        let mut pager = PagerWriter::try_spawn(&[script_path.display().to_string()], &empty)
-            .expect("spawn stub pager");
-        pager
-            .write_all(b"\x1b[1mHeader\x1b[0m\nRow1\n")
-            .expect("write to pager");
-        pager.flush().expect("flush pager");
-        pager.finish();
-    }
-    assert_eq!(
-        fs::read(&capture_in).unwrap(),
-        b"\x1b[1mHeader\x1b[0m\nRow1\n"
-    );
-    let env_out = fs::read_to_string(&capture_env).unwrap();
-    assert!(
-        env_out.contains("LESS=FRX"),
-        "expected LESS=FRX, got {env_out}"
-    );
-    assert!(env_out.contains("LV=-c"), "expected LV=-c, got {env_out}");
+        let tmp = TempDir::new().expect("temp dir");
+        let capture_in = tmp.path().join("stdin.txt");
+        let capture_env = tmp.path().join("env.txt");
+        let script_path = tmp.path().join("stub-pager.sh");
+        let script = format!(
+            "#!/bin/sh\nprintf 'LESS=%s\\nLV=%s\\n' \"$LESS\" \"$LV\" > \"{}\"\ncat > \"{}\"\n",
+            capture_env.display(),
+            capture_in.display()
+        );
+        fs::write(&script_path, script).expect("write stub pager");
+        let mut perms = fs::metadata(&script_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&script_path, perms).unwrap();
 
-    // Case 2: Caller explicitly sets LESS & LV -> pager respects caller values.
-    let custom_env = MapEnv::from_pairs([("LESS", "-R"), ("LV", "-u")]);
-    {
-        use std::io::Write;
-        let mut pager = PagerWriter::try_spawn(&[script_path.display().to_string()], &custom_env)
-            .expect("spawn stub pager");
-        pager.write_all(b"second\n").expect("write");
-        // Rely on Drop to close stdin before waiting.
+        // Case 1: LESS & LV unset in caller env -> injected as FRX and -c.
+        {
+            use std::io::Write;
+            let mut pager = PagerWriter::try_spawn(&[script_path.display().to_string()], &empty)
+                .expect("spawn stub pager");
+            pager
+                .write_all(b"\x1b[1mHeader\x1b[0m\nRow1\n")
+                .expect("write to pager");
+            pager.flush().expect("flush pager");
+            pager.finish();
+        }
+        assert_eq!(
+            fs::read(&capture_in).unwrap(),
+            b"\x1b[1mHeader\x1b[0m\nRow1\n"
+        );
+        let env_out = fs::read_to_string(&capture_env).unwrap();
+        assert!(
+            env_out.contains("LESS=FRX"),
+            "expected LESS=FRX, got {env_out}"
+        );
+        assert!(env_out.contains("LV=-c"), "expected LV=-c, got {env_out}");
+
+        // Case 2: Caller explicitly sets LESS & LV -> pager respects caller values.
+        let custom_env = MapEnv::from_pairs([("LESS", "-R"), ("LV", "-u")]);
+        {
+            use std::io::Write;
+            let mut pager =
+                PagerWriter::try_spawn(&[script_path.display().to_string()], &custom_env)
+                    .expect("spawn stub pager");
+            pager.write_all(b"second\n").expect("write");
+            // Rely on Drop to close stdin before waiting.
+        }
+        let env_out2 = fs::read_to_string(&capture_env).unwrap();
+        assert!(
+            !env_out2.contains("LESS=FRX"),
+            "PagerWriter must not inject LESS=FRX when caller already set LESS: {env_out2}"
+        );
+        assert!(
+            !env_out2.contains("LV=-c"),
+            "PagerWriter must not inject LV=-c when caller already set LV: {env_out2}"
+        );
     }
-    let env_out2 = fs::read_to_string(&capture_env).unwrap();
-    assert!(
-        !env_out2.contains("LESS=FRX"),
-        "PagerWriter must not inject LESS=FRX when caller already set LESS: {env_out2}"
-    );
-    assert!(
-        !env_out2.contains("LV=-c"),
-        "PagerWriter must not inject LV=-c when caller already set LV: {env_out2}"
-    );
 }
 
 // =========================================================================
@@ -936,8 +941,11 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     assert_eq!(exit, Exit::Runtime);
     assert!(String::from_utf8_lossy(&err).contains("RSLB000"));
     assert!(crash_path.exists());
-    let mode = fs::metadata(&crash_path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600, "R67: crash log must be 0600, got {mode:o}");
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(&crash_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "R67: crash log must be 0600, got {mode:o}");
+    }
     let line = fs::read_to_string(&crash_path).unwrap();
     let rec: CrashRecord = serde_json::from_str(line.trim()).expect("valid crash NDJSON");
     assert_eq!(rec.code, "RSLB000");
@@ -1323,27 +1331,30 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     );
 
     // Pager path inside deliver_output via allow_spawn_pager: true + stub script.
-    let pager_out = tmp.path().join("deliver-pager.txt");
-    let pager_sh = tmp.path().join("deliver-pager.sh");
-    fs::write(
-        &pager_sh,
-        format!("#!/bin/sh\ncat > \"{}\"\n", pager_out.display()),
-    )
-    .unwrap();
-    let mut perms = fs::metadata(&pager_sh).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&pager_sh, perms).unwrap();
-    let pager_env = MapEnv::from_pairs([("TPRESS_PAGER", pager_sh.to_str().unwrap())]);
-    let (r, _, _) = run_with(
-        &pager_env,
-        &prompter,
-        Some(Arc::clone(&port) as _),
-        tty_on,
-        true,
-        &["project", "list"],
-    );
-    assert_eq!(r.unwrap(), Exit::Success);
-    assert!(fs::read_to_string(&pager_out).unwrap().contains("Alpha"));
+    #[cfg(unix)]
+    {
+        let pager_out = tmp.path().join("deliver-pager.txt");
+        let pager_sh = tmp.path().join("deliver-pager.sh");
+        fs::write(
+            &pager_sh,
+            format!("#!/bin/sh\ncat > \"{}\"\n", pager_out.display()),
+        )
+        .unwrap();
+        let mut perms = fs::metadata(&pager_sh).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&pager_sh, perms).unwrap();
+        let pager_env = MapEnv::from_pairs([("TPRESS_PAGER", pager_sh.to_str().unwrap())]);
+        let (r, _, _) = run_with(
+            &pager_env,
+            &prompter,
+            Some(Arc::clone(&port) as _),
+            tty_on,
+            true,
+            &["project", "list"],
+        );
+        assert_eq!(r.unwrap(), Exit::Success);
+        assert!(fs::read_to_string(&pager_out).unwrap().contains("Alpha"));
+    }
 
     // Additional CLI rendering & dispatch branches:
     // - `--help` via execute_cli, `version -o markdown`, empty project list in Table/Markdown
@@ -1683,11 +1694,14 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
         "token = \"sk_loose_1234\"\n",
     )
     .unwrap();
-    let mut lperms = fs::metadata(loose_paths.credentials_file())
-        .unwrap()
-        .permissions();
-    lperms.set_mode(0o644);
-    fs::set_permissions(loose_paths.credentials_file(), lperms).unwrap();
+    #[cfg(unix)]
+    {
+        let mut lperms = fs::metadata(loose_paths.credentials_file())
+            .unwrap()
+            .permissions();
+        lperms.set_mode(0o644);
+        fs::set_permissions(loose_paths.credentials_file(), lperms).unwrap();
+    }
     {
         let mut out_l = Vec::new();
         let mut err_l = Vec::new();
@@ -1719,6 +1733,7 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
             execute_cli(&mut rt_l, &args(&["diagnostics"])).unwrap(),
             Exit::Success
         );
+        #[cfg(unix)]
         assert!(String::from_utf8(err_l).unwrap().contains("warning:"));
     }
 
@@ -1984,22 +1999,27 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
         );
 
         // Pager with LESS & LV already set (preserves user overrides) and broken-pipe pager exit.
-        let pager_env = MapEnv::from_pairs([
-            ("PAGER", "sh -c 'cat >/dev/null'"),
-            ("LESS", "R"),
-            ("LV", "-u"),
-        ]);
-        let _ = PagerWriter::try_spawn(
-            &[
-                "sh".to_owned(),
-                "-c".to_owned(),
-                "cat >/dev/null".to_owned(),
-            ],
-            &pager_env,
-        )
-        .map(PagerWriter::finish);
+        let (sink_cmd, sink_argv, epipe_cmd): (&str, Vec<String>, &str) = if cfg!(windows) {
+            (
+                "cmd /C exit 0",
+                vec!["cmd".to_owned(), "/C".to_owned(), "exit 0".to_owned()],
+                "cmd /C exit 0",
+            )
+        } else {
+            (
+                "sh -c 'cat >/dev/null'",
+                vec![
+                    "sh".to_owned(),
+                    "-c".to_owned(),
+                    "cat >/dev/null".to_owned(),
+                ],
+                "sh -c 'exit 0'",
+            )
+        };
+        let pager_env = MapEnv::from_pairs([("PAGER", sink_cmd), ("LESS", "R"), ("LV", "-u")]);
+        let _ = PagerWriter::try_spawn(&sink_argv, &pager_env).map(PagerWriter::finish);
 
-        let epipe_pager_env = MapEnv::from_pairs([("PAGER", "sh -c 'exit 0'")]);
+        let epipe_pager_env = MapEnv::from_pairs([("PAGER", epipe_cmd)]);
         let (epipe_res, _, _) = run_with(
             &epipe_pager_env,
             &prompter,
@@ -2016,7 +2036,12 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     });
 
     // Future singular relative_time buckets + format_file_link with spaces.
-    assert!(format_file_link(std::path::Path::new("/tmp/a b/c.toml"), true).contains("%20"));
+    let link_path = if cfg!(windows) {
+        std::path::Path::new(r"C:\tmp\a b\c.toml")
+    } else {
+        std::path::Path::new("/tmp/a b/c.toml")
+    };
+    assert!(format_file_link(link_path, true).contains("%20"));
     let now = 1_700_000_000_i64;
     assert_eq!(relative_time(now + 60, now), "in 1 minute");
     assert_eq!(relative_time(now + 3_600, now), "in 1 hour");

@@ -601,6 +601,8 @@ fn core_external_dependencies_within_allowlist() {
         "toml_edit",
         "tracing",
         "unicode-normalization",
+        "winapi-util",
+        "winsafe",
         "zeroize",
     ];
     const FORBIDDEN_FRAMEWORKS: &[&str] = &[
@@ -726,7 +728,7 @@ fn workspace_package_targets_and_publish_settings_match_ov18() {
     assert_eq!(lib_targets.len(), 1, "expected exactly one [lib] target");
     assert_eq!(lib_targets[0].0, "template_press_rs");
     assert!(
-        lib_targets[0].1.ends_with("/src/lib.rs"),
+        lib_targets[0].1.replace('\\', "/").ends_with("/src/lib.rs"),
         "lib target path must end with /src/lib.rs, got {}",
         lib_targets[0].1
     );

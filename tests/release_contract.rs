@@ -25,15 +25,20 @@
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
+#[cfg(unix)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
 struct TempDir {
     path: PathBuf,
 }
 
+#[cfg(unix)]
 impl TempDir {
     fn new(prefix: &str) -> Self {
         let nanos = SystemTime::now()
@@ -50,6 +55,7 @@ impl TempDir {
     }
 }
 
+#[cfg(unix)]
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
@@ -75,6 +81,7 @@ fn read_repo_file(root: &Path, rel: &str) -> String {
     fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
 }
 
+#[cfg(unix)]
 fn copy_dir_filtered(src: &Path, dst: &Path) {
     fs::create_dir_all(dst).expect("create dst dir");
     for entry in fs::read_dir(src).expect("read src dir") {
@@ -433,8 +440,8 @@ fn release_profile_and_dist_workspace_match_r68() {
         .collect();
     assert_eq!(
         installers,
-        vec!["shell"],
-        "R68 sets installers = [\"shell\"]"
+        vec!["shell", "powershell"],
+        "R68 sets installers = [\"shell\", \"powershell\"]"
     );
 
     let targets: Vec<&str> = dist
@@ -450,8 +457,9 @@ fn release_profile_and_dist_workspace_match_r68() {
             "x86_64-unknown-linux-gnu",
             "x86_64-apple-darwin",
             "aarch64-apple-darwin",
+            "x86_64-pc-windows-msvc",
         ],
-        "R68 targets must match fixed Ubuntu + macOS runner matrix"
+        "R68 targets must match fixed Ubuntu + macOS + Windows runner matrix"
     );
 
     let runners = dist
@@ -479,6 +487,12 @@ fn release_profile_and_dist_workspace_match_r68() {
             .get("aarch64-apple-darwin")
             .and_then(toml::Value::as_str),
         Some("macos-latest")
+    );
+    assert_eq!(
+        runners
+            .get("x86_64-pc-windows-msvc")
+            .and_then(toml::Value::as_str),
+        Some("windows-latest")
     );
 
     // R68 CLI-only archive boundary: web-gated `tpress-serve` must not be packaged into CLI archives.
@@ -620,156 +634,160 @@ fn packed_artifact_guards_pass_and_discriminate_faults_r26() {
         guard_script.is_file(),
         "missing scripts/check-packed-artifacts.sh"
     );
-    let mode = fs::metadata(&guard_script)
-        .expect("stat check-packed-artifacts.sh")
-        .permissions()
-        .mode();
-    assert!(
-        mode & 0o111 != 0,
-        "scripts/check-packed-artifacts.sh must be executable"
-    );
-
-    let scratch_target = TempDir::new("r26-live-target");
-    let live = Command::new("bash")
-        .args([
-            guard_script.to_str().expect("utf8 path"),
-            "--allow-dirty",
-            "--no-verify",
-            "--offline",
-        ])
-        .current_dir(&root)
-        .env("CARGO_TARGET_DIR", scratch_target.path())
-        .output()
-        .expect("run scripts/check-packed-artifacts.sh");
-    assert!(
-        live.status.success(),
-        "R26 packed-artifact guard failed on healthy workspace:\nstdout={}\nstderr={}",
-        String::from_utf8_lossy(&live.stdout),
-        String::from_utf8_lossy(&live.stderr)
-    );
-
-    // Fault injection (R26 acceptance criteria a, b, and element 4):
-    // copy workspace into a scratch git repository (so Cargo synthesizes `.cargo_vcs_info.json`)
-    // and verify each fault fails the guard.
-    let fault_ws = TempDir::new("r26-fault-ws");
-    copy_dir_filtered(&root, fault_ws.path());
-    for git_args in [
-        &["init", "-b", "main"][..],
-        &["add", "-A"][..],
-        &["commit", "-m", "chore: baseline"][..],
-    ] {
-        let mut cmd = Command::new("git");
-        cmd.args(["-c", "commit.gpgSign=false"])
-            .args(git_args)
-            .current_dir(fault_ws.path())
-            .env("GIT_AUTHOR_NAME", "Test User")
-            .env("GIT_AUTHOR_EMAIL", "test@example.com")
-            .env("GIT_COMMITTER_NAME", "Test User")
-            .env("GIT_COMMITTER_EMAIL", "test@example.com");
-        for var in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_INDEX_FILE",
-            "GIT_OBJECT_DIRECTORY",
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            "GIT_COMMON_DIR",
-            "GIT_PREFIX",
-        ] {
-            cmd.env_remove(var);
-        }
-        let status = cmd.output().expect("git init/commit in scratch workspace");
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(&guard_script)
+            .expect("stat check-packed-artifacts.sh")
+            .permissions()
+            .mode();
         assert!(
-            status.status.success(),
-            "git {git_args:?} failed: {}",
-            String::from_utf8_lossy(&status.stderr)
+            mode & 0o111 != 0,
+            "scripts/check-packed-artifacts.sh must be executable"
+        );
+
+        let scratch_target = TempDir::new("r26-live-target");
+        let live = Command::new("bash")
+            .args([
+                guard_script.to_str().expect("utf8 path"),
+                "--allow-dirty",
+                "--no-verify",
+                "--offline",
+            ])
+            .current_dir(&root)
+            .env("CARGO_TARGET_DIR", scratch_target.path())
+            .output()
+            .expect("run scripts/check-packed-artifacts.sh");
+        assert!(
+            live.status.success(),
+            "R26 packed-artifact guard failed on healthy workspace:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&live.stdout),
+            String::from_utf8_lossy(&live.stderr)
+        );
+
+        // Fault injection (R26 acceptance criteria a, b, and element 4):
+        // copy workspace into a scratch git repository (so Cargo synthesizes `.cargo_vcs_info.json`)
+        // and verify each fault fails the guard.
+        let fault_ws = TempDir::new("r26-fault-ws");
+        copy_dir_filtered(&root, fault_ws.path());
+        for git_args in [
+            &["init", "-b", "main"][..],
+            &["add", "-A"][..],
+            &["commit", "-m", "chore: baseline"][..],
+        ] {
+            let mut cmd = Command::new("git");
+            cmd.args(["-c", "commit.gpgSign=false"])
+                .args(git_args)
+                .current_dir(fault_ws.path())
+                .env("GIT_AUTHOR_NAME", "Test User")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test User")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com");
+            for var in [
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_COMMON_DIR",
+                "GIT_PREFIX",
+            ] {
+                cmd.env_remove(var);
+            }
+            let status = cmd.output().expect("git init/commit in scratch workspace");
+            assert!(
+                status.status.success(),
+                "git {git_args:?} failed: {}",
+                String::from_utf8_lossy(&status.stderr)
+            );
+        }
+
+        let fault_target = TempDir::new("r26-fault-target");
+        let fault_script = fault_ws.path().join("scripts/check-packed-artifacts.sh");
+        let root_cargo = fault_ws.path().join("Cargo.toml");
+        let orig_cargo = fs::read_to_string(&root_cargo).expect("read copied Cargo.toml");
+
+        // Fault A: narrow `crates/cli/Cargo.toml` `include` so `src/main.rs` is omitted (pruned binary hazard, F078).
+        let cli_cargo = fault_ws.path().join("crates/cli/Cargo.toml");
+        let orig_cli_cargo =
+            fs::read_to_string(&cli_cargo).expect("read copied crates/cli/Cargo.toml");
+        let fault_a_cargo = orig_cli_cargo.replace(
+            "\"/src\",",
+            "\"/src/lib.rs\", \"/src/app.rs\", \"/src/args.rs\", \"/src/clipboard.rs\", \"/src/color.rs\", \"/src/crash_sink.rs\", \"/src/exit.rs\", \"/src/output.rs\", \"/src/pager.rs\", \"/src/prompter.rs\", \"/src/rich.rs\", \"/src/spinner.rs\", \"/src/telemetry.rs\",",
+        );
+        assert_ne!(
+            fault_a_cargo, orig_cli_cargo,
+            "fault A edit must modify crates/cli/Cargo.toml"
+        );
+        fs::write(&cli_cargo, &fault_a_cargo).expect("write fault A crates/cli/Cargo.toml");
+        let out_a = Command::new("bash")
+            .args([
+                fault_script.to_str().expect("utf8 path"),
+                "--allow-dirty",
+                "--no-verify",
+                "--offline",
+                "-p",
+                "template-press-rs-cli",
+            ])
+            .current_dir(fault_ws.path())
+            .env("CARGO_TARGET_DIR", fault_target.path())
+            .output()
+            .expect("run guard on fault A");
+        assert!(
+            !out_a.status.success(),
+            "R26 Fault A (pruned tpress binary) must fail check-packed-artifacts.sh"
+        );
+        fs::write(&cli_cargo, &orig_cli_cargo).expect("restore crates/cli/Cargo.toml");
+
+        // Fault B: stray root file added to `include` (file-set addition hazard, F039).
+        fs::write(fault_ws.path().join("STRAY.txt"), "stray\n").expect("write stray file");
+        let fault_b_cargo = orig_cargo.replace(
+            "\"/LICENSE-MIT\",",
+            "\"/LICENSE-MIT\",\n    \"/STRAY.txt\",",
+        );
+        fs::write(&root_cargo, &fault_b_cargo).expect("write fault B Cargo.toml");
+        let out_b = Command::new("bash")
+            .args([
+                fault_script.to_str().expect("utf8 path"),
+                "--allow-dirty",
+                "--no-verify",
+                "--offline",
+                "-p",
+                "template-press-rs",
+            ])
+            .current_dir(fault_ws.path())
+            .env("CARGO_TARGET_DIR", fault_target.path())
+            .output()
+            .expect("run guard on fault B");
+        assert!(
+            !out_b.status.success(),
+            "R26 Fault B (stray packed file) must fail check-packed-artifacts.sh"
+        );
+        let _ = fs::remove_file(fault_ws.path().join("STRAY.txt"));
+
+        // Fault C: both `include` and `exclude` declared simultaneously (R26 element 4).
+        let fault_c_cargo = orig_cargo.replace(
+            "readme = \"README.md\"",
+            "exclude = [\"/docs\"]\nreadme = \"README.md\"",
+        );
+        fs::write(&root_cargo, &fault_c_cargo).expect("write fault C Cargo.toml");
+        let out_c = Command::new("bash")
+            .args([
+                fault_script.to_str().expect("utf8 path"),
+                "--allow-dirty",
+                "--no-verify",
+                "--offline",
+                "-p",
+                "template-press-rs",
+            ])
+            .current_dir(fault_ws.path())
+            .env("CARGO_TARGET_DIR", fault_target.path())
+            .output()
+            .expect("run guard on fault C");
+        assert!(
+            !out_c.status.success(),
+            "R26 Fault C (include + exclude together) must fail check-packed-artifacts.sh"
         );
     }
-
-    let fault_target = TempDir::new("r26-fault-target");
-    let fault_script = fault_ws.path().join("scripts/check-packed-artifacts.sh");
-    let root_cargo = fault_ws.path().join("Cargo.toml");
-    let orig_cargo = fs::read_to_string(&root_cargo).expect("read copied Cargo.toml");
-
-    // Fault A: narrow `crates/cli/Cargo.toml` `include` so `src/main.rs` is omitted (pruned binary hazard, F078).
-    let cli_cargo = fault_ws.path().join("crates/cli/Cargo.toml");
-    let orig_cli_cargo = fs::read_to_string(&cli_cargo).expect("read copied crates/cli/Cargo.toml");
-    let fault_a_cargo = orig_cli_cargo.replace(
-        "\"/src\",",
-        "\"/src/lib.rs\", \"/src/app.rs\", \"/src/args.rs\", \"/src/clipboard.rs\", \"/src/color.rs\", \"/src/crash_sink.rs\", \"/src/exit.rs\", \"/src/output.rs\", \"/src/pager.rs\", \"/src/prompter.rs\", \"/src/rich.rs\", \"/src/spinner.rs\", \"/src/telemetry.rs\",",
-    );
-    assert_ne!(
-        fault_a_cargo, orig_cli_cargo,
-        "fault A edit must modify crates/cli/Cargo.toml"
-    );
-    fs::write(&cli_cargo, &fault_a_cargo).expect("write fault A crates/cli/Cargo.toml");
-    let out_a = Command::new("bash")
-        .args([
-            fault_script.to_str().expect("utf8 path"),
-            "--allow-dirty",
-            "--no-verify",
-            "--offline",
-            "-p",
-            "template-press-rs-cli",
-        ])
-        .current_dir(fault_ws.path())
-        .env("CARGO_TARGET_DIR", fault_target.path())
-        .output()
-        .expect("run guard on fault A");
-    assert!(
-        !out_a.status.success(),
-        "R26 Fault A (pruned tpress binary) must fail check-packed-artifacts.sh"
-    );
-    fs::write(&cli_cargo, &orig_cli_cargo).expect("restore crates/cli/Cargo.toml");
-
-    // Fault B: stray root file added to `include` (file-set addition hazard, F039).
-    fs::write(fault_ws.path().join("STRAY.txt"), "stray\n").expect("write stray file");
-    let fault_b_cargo = orig_cargo.replace(
-        "\"/LICENSE-MIT\",",
-        "\"/LICENSE-MIT\",\n    \"/STRAY.txt\",",
-    );
-    fs::write(&root_cargo, &fault_b_cargo).expect("write fault B Cargo.toml");
-    let out_b = Command::new("bash")
-        .args([
-            fault_script.to_str().expect("utf8 path"),
-            "--allow-dirty",
-            "--no-verify",
-            "--offline",
-            "-p",
-            "template-press-rs",
-        ])
-        .current_dir(fault_ws.path())
-        .env("CARGO_TARGET_DIR", fault_target.path())
-        .output()
-        .expect("run guard on fault B");
-    assert!(
-        !out_b.status.success(),
-        "R26 Fault B (stray packed file) must fail check-packed-artifacts.sh"
-    );
-    let _ = fs::remove_file(fault_ws.path().join("STRAY.txt"));
-
-    // Fault C: both `include` and `exclude` declared simultaneously (R26 element 4).
-    let fault_c_cargo = orig_cargo.replace(
-        "readme = \"README.md\"",
-        "exclude = [\"/docs\"]\nreadme = \"README.md\"",
-    );
-    fs::write(&root_cargo, &fault_c_cargo).expect("write fault C Cargo.toml");
-    let out_c = Command::new("bash")
-        .args([
-            fault_script.to_str().expect("utf8 path"),
-            "--allow-dirty",
-            "--no-verify",
-            "--offline",
-            "-p",
-            "template-press-rs",
-        ])
-        .current_dir(fault_ws.path())
-        .env("CARGO_TARGET_DIR", fault_target.path())
-        .output()
-        .expect("run guard on fault C");
-    assert!(
-        !out_c.status.success(),
-        "R26 Fault C (include + exclude together) must fail check-packed-artifacts.sh"
-    );
 }
 
 #[test]
@@ -807,8 +825,10 @@ fn release_publish_and_container_workflows_and_docs_match_p11_contract() {
         "x86_64-unknown-linux-gnu",
         "x86_64-apple-darwin",
         "aarch64-apple-darwin",
+        "x86_64-pc-windows-msvc",
         "4b3f0a5f0ebbdb798f6db649d01b32ba1518376b6f7a0502b7d92b75cc2c8293",
         "7b3cbe25511de01d74c0f5fcb7909edabd379bea9cfa284d93af5a3cdfa3247c",
+        "9a36d70795e14326a5ec4bf17aee085df00ab85a322739291ea5d4b1b5f693cd",
         "dist plan",
         "dist build",
         "dist host",

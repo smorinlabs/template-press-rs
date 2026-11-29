@@ -13,7 +13,7 @@ use regex::Regex;
 
 use super::identity::{Identity, ValidationError};
 use super::rules::CleanRule;
-use super::safety::{SafeRelPath, git_hardening_args, scrubbed_git_env};
+use super::safety::{DEVNULL, SafeRelPath, git_hardening_args, scrubbed_git_env};
 
 static PLACEHOLDER_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{([a-z_]+)\}").expect("valid placeholder regex"));
@@ -161,7 +161,7 @@ pub fn clean_argv(
 ) -> Vec<String> {
     let mode = if show { "-ndX" } else { "-fdX" };
     let abs_target = std::path::absolute(target).unwrap_or_else(|_| target.to_path_buf());
-    let excludes = core_excludes.unwrap_or_else(|| Path::new("/dev/null"));
+    let excludes = core_excludes.unwrap_or_else(|| Path::new(DEVNULL));
     let mut argv = vec![
         git.to_string_lossy().into_owned(),
         "-C".to_owned(),
@@ -309,7 +309,7 @@ mod tests {
             None,
         );
         assert!(argv_show.contains(&"-ndX".to_owned()));
-        assert!(argv_show.contains(&"core.excludesFile=/dev/null".to_owned()));
+        assert!(argv_show.contains(&format!("core.excludesFile={}", super::DEVNULL)));
         assert!(argv_show.ends_with(&["--".to_owned(), "dist".to_owned(), "a b".to_owned()]));
 
         let argv_run = clean_argv(
@@ -340,10 +340,21 @@ mod tests {
         assert_eq!(out.status_code, 0);
         assert!(String::from_utf8_lossy(&out.stdout).contains("git version"));
 
-        let cat = execute_clean(&["cat".to_owned()], td.path(), Some(b"hello\0world"))
-            .expect("cat stdin");
-        assert_eq!(cat.status_code, 0);
-        assert_eq!(cat.stdout, b"hello\0world");
+        let hashed = execute_clean(
+            &[
+                "git".to_owned(),
+                "hash-object".to_owned(),
+                "--stdin".to_owned(),
+            ],
+            td.path(),
+            Some(b"hello\0world"),
+        )
+        .expect("git hash-object stdin");
+        assert_eq!(hashed.status_code, 0);
+        assert_eq!(
+            String::from_utf8_lossy(&hashed.stdout).trim(),
+            "db12d84d7d09898766cc3d68c37aa7d58f6c3702"
+        );
 
         assert_eq!(super::py_repr("a'b"), "\"a'b\"");
         assert_eq!(super::py_repr("a'\"b"), "'a\\'\"b'");

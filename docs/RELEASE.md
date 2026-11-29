@@ -7,7 +7,7 @@ distribution, and GHCR container publication across four coordinated workflows:
 | ----------------------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.github/workflows/release-please.yml`    | Push to `main` (or manual dispatch)   | Maintains the Release PR; on merge, pushes tag `vX.Y.Z` and creates a **draft** GitHub Release (`R23`, `R24`, `R25`, `R68`).                                                                                                                                                                   |
 | `.github/workflows/publish.yml`           | Tag `v*` (or manual dispatch on `v*`) | Verifies tag ancestry & version lockstep, runs all 3 publishable packed `.crate` guards (`R26`), runs `cargo-semver-checks` on both library crates (`R04`, `OV-18`), dry-runs workspace publish, and publishes the 3 publishable crates to crates.io in the protected `crates-io` environment. |
-| `.github/workflows/release.yml`           | PRs (`dist plan`) and tag `v*`        | Runs `cargo-dist` (`dist` `0.33.0`) in follower mode (`create-release = false`): builds `tpress` archives + shell installer + SHA-256 checksums for all 3 targets, uploads assets to the draft GitHub Release, and undrafts it (`R68`).                                                        |
+| `.github/workflows/release.yml`           | PRs (`dist plan`) and tag `v*`        | Runs `cargo-dist` (`dist` `0.33.0`) in follower mode (`create-release = false`): builds `tpress` archives + shell & PowerShell installers + SHA-256 checksums for all 4 targets, uploads assets to the draft GitHub Release, and undrafts it (`R68`).                                          |
 | `.github/workflows/publish-container.yml` | Published stable GitHub Release       | Builds, smoke-tests, and publishes `linux/amd64` `tpress-serve` to `ghcr.io/smorinlabs/template-press-rs`, verifies anonymous pull + immutable `@sha256:` digest, and reconciles `:latest` (owner review-gate `1a-A` OVERRIDE of `R51`).                                                       |
 
 ---
@@ -94,10 +94,11 @@ Before anything can reach crates.io, the read-only `verify` job enforces:
 `dist-workspace.toml` configures `cargo-dist` (`dist` `0.33.0`) in **follower mode**:
 
 - **Targets:** `x86_64-unknown-linux-gnu` (`ubuntu-latest`), `x86_64-apple-darwin`
-  (`macos-latest`), and `aarch64-apple-darwin` (`macos-latest`).
-- **Artifacts per release:** `template-press-rs-<triple>.tar.xz` + `.sha256` per target,
-  `template-press-rs-installer.sh`, `source.tar.gz` + `.sha256`, `sha256.sum`, and
-  `dist-manifest.json`.
+  (`macos-latest`), `aarch64-apple-darwin` (`macos-latest`), and `x86_64-pc-windows-msvc`
+  (`windows-latest`).
+- **Artifacts per release:** `template-press-rs-cli-<triple>.tar.xz` (Unix) / `.zip` (Windows) +
+  `.sha256` per target, `template-press-rs-cli-installer.sh`, `template-press-rs-cli-installer.ps1`,
+  `source.tar.gz` + `.sha256`, `sha256.sum`, and `dist-manifest.json`.
 - **CLI-only archive boundary:** `[dist.binaries]` restricts release archives to `tpress`. The
   optional `web`-gated `tpress-serve` binary is distributed as a container image rather than in CLI
   tarballs.
@@ -125,7 +126,11 @@ CLI binary (`tpress` in `template-press-rs-cli`):
    curl --proto '=https' --tlsv1.2 -LsSf \
      https://github.com/smorinlabs/template-press-rs/releases/latest/download/template-press-rs-cli-installer.sh | sh
    ```
-3. `cargo install --locked template-press-rs-cli` (source compile from crates.io)
+3. PowerShell installer on Windows (`template-press-rs-cli-installer.ps1` attached to each GitHub Release):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -c "irm https://github.com/smorinlabs/template-press-rs/releases/latest/download/template-press-rs-cli-installer.ps1 | iex"
+   ```
+4. `cargo install --locked template-press-rs-cli` (source compile from crates.io)
 
 ### Updating `dist-workspace.toml`
 
