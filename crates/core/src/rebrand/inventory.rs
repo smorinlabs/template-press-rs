@@ -269,7 +269,7 @@ fn resolve_abs(path: &Path, action: &str) -> Result<PathBuf, SafetyError> {
     std::path::absolute(path).io_ctx(action, path)
 }
 
-fn run_git(
+pub(crate) fn run_git(
     target: &Path,
     args: &[&str],
     stdin_bytes: Option<&[u8]>,
