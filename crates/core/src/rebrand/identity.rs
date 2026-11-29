@@ -43,7 +43,7 @@ pub const RENAME_FIELDS: &[&str] = &["package_name", "repo_name", "app_name", "a
 /// Closed set of exact display-name rewrite form names, in precedence order.
 pub const DISPLAY_FORM_NAMES: &[&str] = &["spaced", "pascal", "camel"];
 
-static PYTHON_IDENTIFIER_RE: LazyLock<Regex> =
+pub(crate) static PYTHON_IDENTIFIER_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_]*$").expect("valid static regex"));
 static REPO_NAME_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]*$").expect("valid static regex"));
@@ -214,6 +214,23 @@ pub fn validate_cargo_name(name: &str) -> Result<&str, ValidationError> {
         )));
     }
     Ok(name)
+}
+
+/// Dispatch a single identity field name to its validator (mirrors Python `VALIDATORS[field]`).
+#[cfg(feature = "config")]
+pub(crate) fn validate_field(field: &str, value: &str) -> Result<(), ValidationError> {
+    match field {
+        "package_name" => validate_package_name(value).map(|_| ()),
+        "repo_name" => validate_repo_name(value).map(|_| ()),
+        "app_name" => validate_app_name(value).map(|_| ()),
+        "author" => validate_author(value).map(|_| ()),
+        "email" => validate_email(value).map(|_| ()),
+        "owner" => validate_owner(value).map(|_| ()),
+        "display_name" => validate_display_name(value).map(|_| ()),
+        "npm_name" => validate_npm_name(value).map(|_| ()),
+        "cli_name" => validate_cli_name(value).map(|_| ()),
+        _ => Ok(()),
+    }
 }
 
 /// Closed set of exact display-name forms (`spaced`, `pascal`, `camel`).

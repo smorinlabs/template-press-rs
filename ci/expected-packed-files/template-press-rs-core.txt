@@ -19,9 +19,13 @@ src/models.rs
 src/paths.rs
 src/ports.rs
 src/rebrand/cargo_manifest.rs
+src/rebrand/check_tools.rs
 src/rebrand/clean.rs
+src/rebrand/discovery.rs
+src/rebrand/doctor.rs
 src/rebrand/engine.rs
 src/rebrand/identity.rs
+src/rebrand/ignores.rs
 src/rebrand/inventory.rs
 src/rebrand/keep_names.rs
 src/rebrand/languages.rs
@@ -39,6 +43,10 @@ src/rebrand/reset.rs
 src/rebrand/rules.rs
 src/rebrand/rust_text.rs
 src/rebrand/safety.rs
+src/rebrand/sandbox.rs
 src/rebrand/substitutions.rs
+src/rebrand/synthesize.rs
+src/rebrand/verifier.rs
+src/rebrand/verify_config.rs
 src/secrets.rs
 src/service.rs

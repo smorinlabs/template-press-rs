@@ -103,7 +103,20 @@ pub use rebrand::cargo_manifest::{
     declared_cargo_paths, inferred_target_paths, named_target_files, read_cargo_facts,
 };
 #[cfg(feature = "config")]
+pub use rebrand::check_tools::{CheckToolsReport, check_tools_report};
+#[cfg(feature = "config")]
 pub use rebrand::clean::{CleanOutput, clean_argv, execute_clean, render_clean_paths, shell_join};
+#[cfg(feature = "config")]
+pub use rebrand::discovery::{
+    Discovered, cargo_proposal, cargo_role_table, cargo_table_hint, manifest_warnings, mismatches,
+    node_proposal,
+};
+#[cfg(all(feature = "config", unix))]
+pub use rebrand::discovery::{cargo_problems, cargo_warnings, discover};
+#[cfg(all(feature = "config", unix))]
+pub use rebrand::doctor::find_leaks;
+#[cfg(feature = "config")]
+pub use rebrand::doctor::{FindLeaksOptions, Leak, render_leak_report};
 #[cfg(feature = "config")]
 pub use rebrand::engine::{
     ApplyOptions, ApplyReport, CONTROL_MARKERS, PathEntry, PathEntryKind, Plan, PlanItem,
@@ -127,6 +140,8 @@ pub use rebrand::identity::{
     validate_cargo_name, validate_cargo_role, validate_cli_name, validate_display_name,
     validate_email, validate_npm_name, validate_owner, validate_package_name, validate_repo_name,
 };
+#[cfg(feature = "config")]
+pub use rebrand::ignores::{Ignore, apply_ignores, build_forward_map};
 pub use rebrand::inventory::{
     GitConfigInput, IndexKind, SurfaceEntry, SurfaceSnapshot, VisibilityInput, VisibilityOrigin,
     WorktreeKind, core_excludes_from_snapshot, gitlink_path_strings, listed_paths,
@@ -234,6 +249,10 @@ pub use rebrand::safety::{chmod_nofollow, read_regular_nofollow, readlink_nofoll
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
 pub use rebrand::safety::{rename_noreplace, require_rename_noreplace_support};
 #[cfg(feature = "config")]
+pub use rebrand::sandbox::Sandbox;
+#[cfg(all(feature = "config", unix))]
+pub use rebrand::sandbox::{make_sandbox, make_sandbox_with_sync};
+#[cfg(feature = "config")]
 pub use rebrand::substitutions::{
     HuntConsumer, HuntPolicy, Provenance, ProvenanceKind, RenamePlan, RenameStep,
     RenderedSubstitution, SPLIT_PATH_ROW_SUFFIX, SPLIT_RUST_ROW_SUFFIX, Scope, ScopeCoordinates,
@@ -246,6 +265,16 @@ pub use rebrand::substitutions::{
 pub use rebrand::substitutions::{
     cargo_path_splits, cargo_split_target_problems, check_target_keep_names,
     revalidate_substitution_table, revalidate_visibility_inputs,
+};
+#[cfg(feature = "config")]
+pub use rebrand::synthesize::synthesize_dest;
+#[cfg(feature = "config")]
+pub use rebrand::verifier::{Finding, ScanOptions};
+#[cfg(all(feature = "config", unix))]
+pub use rebrand::verifier::{attach_ignore_hints, ignore_near_miss, scan};
+#[cfg(feature = "config")]
+pub use rebrand::verify_config::{
+    DEFAULT_FIELDS, EqualFieldsPolicy, KNOWN_FIELDS, VerifyConfig, parse_verify_config,
 };
 #[cfg(feature = "config")]
 pub use secrets::FileCredentialStore;
