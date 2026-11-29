@@ -13,3 +13,9 @@ failure-output = "immediate-final"
 [[profile.default.overrides]]
 filter = "test(/(^|::)slow::/)"
 slow-timeout = { period = "60s", terminate-after = 5 }
+
+# Acceptance tests spawn git and offline `cargo test` builds; MSVC link + Defender on Windows can exceed 60 s.
+[[profile.default.overrides]]
+platform = "cfg(windows)"
+filter = "binary(acceptance)"
+slow-timeout = { period = "60s", terminate-after = 3 }
