@@ -338,6 +338,82 @@ pub fn execute_cli(rt: &mut CliRuntime<'_>, argv: &[OsString]) -> Result<Exit, C
         );
     }
 
+    // Fast path for template-press verbs (`rebrand`, `verify`, `clean`, `check-tools`,
+    // reserved `provision`/`status`): bypass layered CLI config discovery so `--config`
+    // cleanly passes answers TOML to `rebrand` and hot-path `verify` stays zero-overhead.
+    if let Some(ref cmd) = cli.command {
+        match cmd {
+            #[cfg(unix)]
+            Command::Rebrand {
+                target,
+                source_config,
+                accept_discovery,
+                accept_origin_mismatch,
+                dry_run,
+                force,
+                allow_dirty,
+                diagnostics_json,
+            } => {
+                let answers_config = parsed
+                    .config_flag_explicit
+                    .then_some(global.config.as_deref())
+                    .flatten();
+                let opts = crate::rebrand_cmd::RebrandOptions {
+                    target,
+                    answers_config,
+                    source_config: source_config.as_deref(),
+                    accept_discovery: *accept_discovery,
+                    accept_origin_mismatch: *accept_origin_mismatch,
+                    dry_run: *dry_run,
+                    force: *force,
+                    allow_dirty: *allow_dirty,
+                    diagnostics_json: *diagnostics_json,
+                    verbose: global.verbose > 0,
+                };
+                return Ok(crate::rebrand_cmd::run_rebrand(
+                    &rt.cwd, &opts, rt.stdout, rt.stderr,
+                ));
+            }
+            #[cfg(unix)]
+            Command::Verify { target } => {
+                let as_json = global.json || explicit_fmt == Some(OutputFormat::Json);
+                return Ok(crate::verify_cmd::run_verify(
+                    &rt.cwd, target, as_json, rt.stdout, rt.stderr,
+                ));
+            }
+            #[cfg(unix)]
+            Command::Clean { target, show } => {
+                return Ok(crate::clean_cmd::run_clean(
+                    &rt.cwd, target, *show, rt.stdout, rt.stderr,
+                ));
+            }
+            Command::CheckTools { target } => {
+                return Ok(crate::check_tools_cmd::run_check_tools(
+                    &rt.cwd, target, rt.stdout, rt.stderr,
+                ));
+            }
+            Command::Provision { .. } => {
+                return Ok(crate::check_tools_cmd::run_reserved("provision", rt.stderr));
+            }
+            Command::Status { .. } => {
+                return Ok(crate::check_tools_cmd::run_reserved("status", rt.stderr));
+            }
+            #[cfg(not(unix))]
+            Command::Rebrand { .. } | Command::Verify { .. } | Command::Clean { .. } => {
+                let _ = writeln!(
+                    rt.stderr,
+                    "error: template-press file operations require Linux or macOS in this release"
+                );
+                return Ok(Exit::Usage);
+            }
+            Command::Project(_)
+            | Command::Config(_)
+            | Command::Version
+            | Command::Diagnostics { .. }
+            | Command::Completion { .. } => {}
+        }
+    }
+
     // Require an explicit subcommand — no default business command (R60 F265).
     let Some(command) = cli.command.clone() else {
         let format = if global.json {
@@ -497,7 +573,14 @@ pub fn execute_cli(rt: &mut CliRuntime<'_>, argv: &[OsString]) -> Result<Exit, C
         Command::Project(proj_cmd) => handle_project(rt, &cli, proj_cmd.action, &ctx),
         Command::Config(cfg_cmd) => handle_config(rt, &cli, cfg_cmd.action, &ctx),
         Command::Diagnostics { bundle } => handle_diagnostics(rt, &cli, bundle, &ctx),
-        Command::Version | Command::Completion { .. } => Ok(Exit::Success),
+        Command::Version
+        | Command::Completion { .. }
+        | Command::Rebrand { .. }
+        | Command::Verify { .. }
+        | Command::Clean { .. }
+        | Command::CheckTools { .. }
+        | Command::Provision { .. }
+        | Command::Status { .. } => Ok(Exit::Success),
     }
 }
 

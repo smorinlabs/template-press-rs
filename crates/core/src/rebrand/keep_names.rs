@@ -6,14 +6,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use regex::RegexBuilder;
-
 use super::identity::{
     CARGO_BIN_EXE_PREFIX, Identity, ValidationError, cargo_field_values, cargo_ident,
     display_forms, find_token_span_from, is_cargo_field,
 };
 use super::matcher::{
-    MatchMode, OccurrenceKind, classify_occurrence, find_occurrence_from, find_occurrences,
+    MatchMode, OccurrenceKind, build_matcher_regex, classify_occurrence, find_occurrence_from,
+    find_occurrences,
 };
 use super::pathing::is_python_printable;
 
@@ -33,11 +32,12 @@ pub enum DestOrigin {
 }
 
 /// One token holding a declared source name inside a longer undeclared name.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct UndeclaredName {
     /// POSIX relative path where the token was observed.
     pub path: String,
     /// Surface kind: `"content"`, `"path"`, or `"symlink"`.
+    #[serde(rename = "where")]
     pub where_found: String,
     /// Source identity field name (`"npm_name"`, `"cli_name"`, or a `cargo_*` tag).
     pub field: String,
@@ -590,10 +590,7 @@ fn sibling_tokens(
     kept: &[Span],
     exempt_other_case: bool,
 ) -> Vec<String> {
-    let Ok(re) = RegexBuilder::new(&regex::escape(value))
-        .case_insensitive(true)
-        .build()
-    else {
+    let Some(re) = build_matcher_regex(value, MatchMode::Substring) else {
         return Vec::new();
     };
     let bytes = text.as_bytes();

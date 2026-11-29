@@ -534,8 +534,9 @@ fn real_directory_chain(target: &Path, rel_dir: &Path) -> Result<Vec<NodeStamp>,
     Ok(stamps)
 }
 
+/// Return the raw POSIX byte paths among `rels` that Git considers ignored as directories.
 #[cfg(unix)]
-fn ignored_directories(
+pub fn ignored_directories(
     target: &Path,
     rels: &[PathBuf],
     core_excludes: Option<&Path>,

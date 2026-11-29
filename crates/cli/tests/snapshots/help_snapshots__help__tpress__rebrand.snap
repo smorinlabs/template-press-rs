@@ -1,0 +1,35 @@
+---
+source: crates/cli/tests/help_snapshots.rs
+expression: help
+---
+Press a new identity onto a target repository
+
+Usage: tpress rebrand [OPTIONS] --target <PATH>
+
+Options:
+      --target <PATH>
+          Path to the target Git repository
+
+      --source-config <PATH>
+          Explicit source-identity TOML overriding `press/press-source.toml`
+
+      --accept-discovery
+          Write and accept the discovered source-config when none is committed
+
+      --accept-origin-mismatch
+          Proceed when Git `origin` matches neither source nor destination identity
+
+      --dry-run
+          Render the full plan without mutating the target repository
+
+      --force
+          Override safety guards such as an existing press receipt or non-atomic rename
+
+      --allow-dirty
+          Permit pressing a repository with uncommitted working-tree changes
+
+      --diagnostics-json
+          Emit a structured JSON diagnostic on rename-closure refusal instead of prose
+
+  -h, --help
+          Print help
