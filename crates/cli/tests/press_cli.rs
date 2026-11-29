@@ -1,21 +1,43 @@
 //! End-to-end integration tests for `tpress rebrand`, `verify`, `clean`, `check-tools`,
 //! `provision`, and `status`.
 
-#![cfg(unix)]
-
 use std::ffi::OsString;
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use serde_json::Value;
 use tempfile::TempDir;
-use template_press_rs::{Paths, git_hardening_args, scrubbed_git_env};
+use template_press_rs::{Paths, git_hardening_args, resolve_target_path, scrubbed_git_env};
 use template_press_rs_cli::{
     CliRuntime, Exit, MapEnv, RecordingClipboard, ScriptedPrompter, TerminalState, execute_cli,
 };
+
+fn create_symlink(target: impl AsRef<Path>, link: &Path, is_dir: bool) -> std::io::Result<()> {
+    let target = target.as_ref();
+    #[cfg(unix)]
+    {
+        let _ = is_dir;
+        std::os::unix::fs::symlink(target, link)
+    }
+    #[cfg(windows)]
+    {
+        if is_dir {
+            std::os::windows::fs::symlink_dir(target, link)
+        } else {
+            std::os::windows::fs::symlink_file(target, link)
+        }
+    }
+}
+
+fn shell_cmd_toml(unix_cmd: &str, win_cmd: &str) -> String {
+    if cfg!(windows) {
+        format!(r#"["cmd", "/C", "{}"]"#, win_cmd.replace('\\', "\\\\"))
+    } else {
+        format!(r#"["sh", "-c", "{}"]"#, unix_cmd.replace('\\', "\\\\"))
+    }
+}
 
 struct RunOut {
     exit: Exit,
@@ -63,7 +85,7 @@ fn run_in_process(cwd: &Path, args: &[&str]) -> RunOut {
 
 fn canonical_tempdir() -> (TempDir, PathBuf) {
     let td = TempDir::new().expect("tempdir");
-    let p = fs::canonicalize(td.path()).expect("canon");
+    let p = resolve_target_path(Path::new("."), td.path());
     (td, p)
 }
 
@@ -390,7 +412,7 @@ paths = ["scratch.tmp", "build_out"]
     // Symlinked .git refusal -> exit 2.
     let sym_repo = base.join("sym_git");
     fs::create_dir_all(&sym_repo).expect("mk");
-    symlink(repo.join(".git"), sym_repo.join(".git")).expect("sym git");
+    create_symlink(repo.join(".git"), &sym_repo.join(".git"), true).expect("sym git");
     let sym_out = run_in_process(&base, &["clean", "--target", &sym_repo.to_string_lossy()]);
     assert_eq!(sym_out.exit, Exit::Usage);
     assert!(sym_out.stderr.contains(".git is a symlink"));
@@ -415,9 +437,19 @@ fn rebrand_end_to_end_dry_run_apply_phases_force_origin_discovery_and_diagnostic
     fs::write(repo.join("gen.lock"), "old demolabs\n").expect("lock");
     fs::write(repo.join("gen2.lock"), "old demolabs\n").expect("lock2");
     fs::write(repo.join("icon.bin"), b"\x89PNG\r\n\x1a\n\x00\xff").expect("bin");
+    let edit_cmd = shell_cmd_toml("printf '1.0.0\\n' > version.txt", "echo 1.0.0>version.txt");
+    let gen_cmd = shell_cmd_toml(
+        "printf 'locked acmelabs\\n' > gen.lock",
+        "echo locked acmelabs>gen.lock",
+    );
+    let gen2_cmd = shell_cmd_toml(
+        "printf 'locked2 clean\\n' > gen2.lock",
+        "echo locked2 clean>gen2.lock",
+    );
     fs::write(
         repo.join("press/press-rules.toml"),
-        r##"
+        format!(
+            r##"
 [rules]
 keep_names = []
 extra_exclude_files = ["gen.lock", "gen2.lock"]
@@ -436,19 +468,20 @@ reason = "template notes"
 
 [[edit]]
 file = "version.txt"
-command = ["sh", "-c", "printf '1.0.0\\n' > version.txt"]
+command = {edit_cmd}
 expect = "1.0.0"
 
 [[regenerate]]
 file = "gen.lock"
-command = ["sh", "-c", "printf 'locked acmelabs\\n' > gen.lock"]
+command = {gen_cmd}
 verify_exempt = true
 reason = "rebuild lock"
 
 [[regenerate]]
 file = "gen2.lock"
-command = ["sh", "-c", "printf 'locked2 clean\\n' > gen2.lock"]
-"##,
+command = {gen2_cmd}
+"##
+        ),
     )
     .expect("rules");
     git(&repo, &["add", "-A"]);
@@ -886,7 +919,7 @@ paths = ["out/sub.tmp", "out"]
         "[[clean]]\npaths = [\"bad_link\"]\n",
     )
     .expect("rules2");
-    symlink("README.md", wt.join("bad_link")).expect("sym");
+    create_symlink("README.md", &wt.join("bad_link"), false).expect("sym");
     let non_reg = run_in_process(&base, &["clean", "--target", &wt.to_string_lossy()]);
     assert_eq!(non_reg.exit, Exit::Usage);
     assert!(non_reg.stderr.contains("unsupported non-regular"));
@@ -1022,14 +1055,17 @@ fn rebrand_covers_node_cargo_discovery_dirty_failures_leaks_and_stray_press() {
     fs::create_dir_all(fail_repo.join("sub/press")).expect("stray press");
     fs::write(fail_repo.join("sub/press/note.txt"), "Demo Widget\n").expect("stray");
     fs::write(fail_repo.join("version.txt"), "0.1.0\n").expect("ver");
+    let wrong_edit = shell_cmd_toml("printf 'WRONG\\n' > version.txt", "echo WRONG>version.txt");
     fs::write(
         fail_repo.join("press/press-rules.toml"),
-        r#"
+        format!(
+            r#"
 [[edit]]
 file = "version.txt"
-command = ["sh", "-c", "printf 'WRONG\\n' > version.txt"]
+command = {wrong_edit}
 expect = "1.0.0"
-"#,
+"#
+        ),
     )
     .expect("bad edit rules");
     git(&fail_repo, &["add", "-A"]);
@@ -1054,16 +1090,19 @@ expect = "1.0.0"
     // 5. Failed [[regenerate]] -> exit 1.
     let regen_fail_repo = make_python_template(&base, "regen_fail");
     fs::write(regen_fail_repo.join("gen.lock"), "old demolabs\n").expect("lock");
+    let exit1_cmd = shell_cmd_toml("exit 1", "exit /b 1");
     fs::write(
         regen_fail_repo.join("press/press-rules.toml"),
-        r#"
+        format!(
+            r#"
 [rules]
 extra_exclude_files = ["gen.lock"]
 
 [[regenerate]]
 file = "gen.lock"
-command = ["sh", "-c", "exit 1"]
-"#,
+command = {exit1_cmd}
+"#
+        ),
     )
     .expect("bad regen");
     git(&regen_fail_repo, &["add", "-A"]);
@@ -1084,14 +1123,20 @@ command = ["sh", "-c", "exit 1"]
     // 6. Post-command control-file tampering caught & restored -> exit 1.
     let tamper_repo = make_python_template(&base, "tamper_repo");
     fs::write(tamper_repo.join("version.txt"), "0.1.0\n").expect("ver");
+    let tamper_cmd = shell_cmd_toml(
+        "printf '1.0.0\\n' > version.txt; printf '# tampered\\n' >> press/press-rules.toml",
+        "echo 1.0.0>version.txt & echo # tampered>>press\\press-rules.toml",
+    );
     fs::write(
         tamper_repo.join("press/press-rules.toml"),
-        r#"
+        format!(
+            r#"
 [[edit]]
 file = "version.txt"
-command = ["sh", "-c", "printf '1.0.0\\n' > version.txt; printf '# tampered\\n' >> press/press-rules.toml"]
+command = {tamper_cmd}
 expect = "1.0.0"
-"#,
+"#
+        ),
     )
     .expect("tamper rules");
     let orig_rules = fs::read_to_string(tamper_repo.join("press/press-rules.toml")).expect("read");
@@ -1587,16 +1632,18 @@ fn verify_covers_content_findings_sibling_guidance_ignores_exempt_and_partial_ab
     //    source_line + splitlines_py, verify_exempt human output, ignored language, stale keep_name.
     let repo = make_python_template(&base, "ver_rich");
     fs::write(repo.join("package.json"), r#"{"name": "unrelated"}"#).expect("pkg");
-    symlink("README.md", repo.join("README_LINK.md")).expect("sym");
+    create_symlink("README.md", &repo.join("README_LINK.md"), false).expect("sym");
     fs::write(
         repo.join("notes.txt"),
         "header\r\nmy demolabs-sibling token\nmy demolabs ignored line\rtrailing",
     )
     .expect("notes");
     fs::write(repo.join("gen.lock"), "locked\n").expect("lock");
+    let noop_cmd = shell_cmd_toml("true", "exit /b 0");
     fs::write(
         repo.join("press/press-rules.toml"),
-        r#"
+        format!(
+            r#"
 [rules]
 languages = ["python"]
 keep_names = ["demo_widget_stale"]
@@ -1604,7 +1651,7 @@ extra_exclude_files = ["notes.txt", "gen.lock"]
 
 [[regenerate]]
 file = "gen.lock"
-command = ["sh", "-c", "true"]
+command = {noop_cmd}
 verify_exempt = true
 reason = "generated externally"
 
@@ -1613,7 +1660,8 @@ field = "owner"
 file = "notes.txt"
 anchor = "ignored line"
 reason = "intentional anchor"
-"#,
+"#
+        ),
     )
     .expect("rules");
     git(&repo, &["add", "-A"]);
@@ -1630,14 +1678,15 @@ reason = "intentional anchor"
     // Now ignore line 2 as well -> clean human verify WITH exemptions listed above!
     fs::write(
         repo.join("press/press-rules.toml"),
-        r#"
+        format!(
+            r#"
 [rules]
 languages = ["python"]
 extra_exclude_files = ["notes.txt", "gen.lock"]
 
 [[regenerate]]
 file = "gen.lock"
-command = ["sh", "-c", "true"]
+command = {noop_cmd}
 verify_exempt = true
 reason = "generated externally"
 
@@ -1652,7 +1701,8 @@ field = "owner"
 file = "notes.txt"
 anchor = "demolabs-sibling"
 reason = "intentional sibling"
-"#,
+"#
+        ),
     )
     .expect("rules clean");
     git(&repo, &["add", "-A"]);

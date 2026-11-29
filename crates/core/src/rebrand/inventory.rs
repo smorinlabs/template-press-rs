@@ -11,16 +11,15 @@ use std::fs;
 use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use sha2::{Digest, Sha256};
 
 use super::safety::{
-    SafetyError, git_hardening_args, read_regular_nofollow, readlink_nofollow,
-    resolve_path_non_strict, scrubbed_git_env,
+    DEVNULL, SafeRelPath, SafetyError, file_identity_nofollow, git_bytes_to_path,
+    git_hardening_args, is_reparse_or_symlink, path_to_git_bytes, read_regular_nofollow,
+    readlink_nofollow, resolve_path_non_strict, scrubbed_git_env,
 };
 
 /// Git index entry kind from `git ls-files --stage`.
@@ -235,14 +234,13 @@ fn path_to_posix(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-#[cfg(unix)]
 fn os_bytes_to_path(bytes: &[u8]) -> PathBuf {
-    PathBuf::from(OsStr::from_bytes(bytes))
+    git_bytes_to_path(bytes)
 }
 
-#[cfg(all(unix, test))]
+#[cfg(all(test, unix))]
 fn path_to_os_bytes(path: &Path) -> Vec<u8> {
-    path.as_os_str().as_bytes().to_vec()
+    path_to_git_bytes(path)
 }
 
 trait IoCtx<T> {
@@ -286,10 +284,8 @@ pub(crate) fn run_git(
         .arg(format!("--work-tree={}", abs_target.display()))
         .args(git_hardening_args());
     if pin_core_excludes {
-        let excludes = core_excludes.map_or_else(
-            || OsString::from("/dev/null"),
-            |p| p.as_os_str().to_os_string(),
-        );
+        let excludes =
+            core_excludes.map_or_else(|| OsString::from(DEVNULL), |p| p.as_os_str().to_os_string());
         let mut opt = OsString::from("core.excludesFile=");
         opt.push(excludes);
         cmd.arg("-c").arg(opt);
@@ -337,49 +333,59 @@ fn parse_index_kind(mode: &str) -> Result<IndexKind, SafetyError> {
     }
 }
 
-#[cfg(unix)]
 fn validate_git_rel_bytes(raw: &[u8], directory_record: bool) -> Result<PathBuf, SafetyError> {
     let trimmed = if directory_record && raw.ends_with(b"/") {
         &raw[..raw.len() - 1]
     } else {
         raw
     };
-    if trimmed.is_empty() || trimmed.starts_with(b"/") {
-        return Err(SafetyError::UnsafePath {
+    #[cfg(windows)]
+    {
+        let text = std::str::from_utf8(trimmed).map_err(|_| SafetyError::UnsafePath {
             path: String::from_utf8_lossy(trimmed).into_owned(),
-            detail: "unsafe Git relative path".to_owned(),
-        });
+            detail: "Git path is not valid UTF-8".to_owned(),
+        })?;
+        Ok(SafeRelPath::new(text)?.to_path_buf())
     }
-    let mut rel = PathBuf::new();
-    for part in trimmed.split(|&b| b == b'/') {
-        if part.is_empty() || part == b"." || part == b".." {
+    #[cfg(not(windows))]
+    {
+        let _ = SafeRelPath::new;
+        if trimmed.is_empty() || trimmed.starts_with(b"/") {
             return Err(SafetyError::UnsafePath {
                 path: String::from_utf8_lossy(trimmed).into_owned(),
-                detail: "unsafe Git path component".to_owned(),
+                detail: "unsafe Git relative path".to_owned(),
             });
         }
-        if part.eq_ignore_ascii_case(b".git") {
+        let mut rel = PathBuf::new();
+        for part in trimmed.split(|&b| b == b'/') {
+            if part.is_empty() || part == b"." || part == b".." {
+                return Err(SafetyError::UnsafePath {
+                    path: String::from_utf8_lossy(trimmed).into_owned(),
+                    detail: "unsafe Git path component".to_owned(),
+                });
+            }
+            if part.eq_ignore_ascii_case(b".git") {
+                return Err(SafetyError::UnsafePath {
+                    path: String::from_utf8_lossy(trimmed).into_owned(),
+                    detail: "'.git' component not allowed".to_owned(),
+                });
+            }
+            rel.push(OsStr::from_bytes(part));
+        }
+        if rel.as_os_str().as_bytes() != trimmed {
             return Err(SafetyError::UnsafePath {
                 path: String::from_utf8_lossy(trimmed).into_owned(),
-                detail: "'.git' component not allowed".to_owned(),
+                detail: "Git path did not round trip exactly".to_owned(),
             });
         }
-        rel.push(OsStr::from_bytes(part));
+        Ok(rel)
     }
-    if rel.as_os_str().as_bytes() != trimmed {
-        return Err(SafetyError::UnsafePath {
-            path: String::from_utf8_lossy(trimmed).into_owned(),
-            detail: "Git path did not round trip exactly".to_owned(),
-        });
-    }
-    Ok(rel)
 }
 
 /// Parse tagged, staged `git ls-files -z -t --stage --cached --others --exclude-standard` output.
 ///
 /// Preserves arbitrary Unix filename bytes losslessly while rejecting malformed records,
 /// unmerged index stages (`stage != 0`), unsafe paths, and duplicate paths.
-#[cfg(unix)]
 pub fn parse_ls_files(raw: &[u8]) -> Result<Vec<(PathBuf, bool, Option<IndexKind>)>, SafetyError> {
     let mut parsed: BTreeMap<Vec<u8>, (PathBuf, bool, Option<IndexKind>)> = BTreeMap::new();
     for record in raw.split(|&b| b == 0) {
@@ -428,7 +434,7 @@ pub fn parse_ls_files(raw: &[u8]) -> Result<Vec<(PathBuf, bool, Option<IndexKind
             (path_bytes, true, Some(parse_index_kind(mode)?))
         };
         let rel = validate_git_rel_bytes(path_raw, !tracked)?;
-        let key = rel.as_os_str().as_bytes().to_vec();
+        let key = path_to_git_bytes(&rel);
         if parsed.contains_key(&key) {
             return Err(SafetyError::Violation {
                 detail: format!("duplicate Git inventory path {:?}", rel.display()),
@@ -449,7 +455,7 @@ fn worktree_kind(target: &Path, rel: &Path) -> WorktreeKind {
                 return WorktreeKind::Missing;
             };
             let ft = meta.file_type();
-            if ft.is_symlink() || !ft.is_dir() {
+            if is_reparse_or_symlink(&meta) || !ft.is_dir() {
                 return WorktreeKind::Other;
             }
         }
@@ -459,10 +465,12 @@ fn worktree_kind(target: &Path, rel: &Path) -> WorktreeKind {
         return WorktreeKind::Missing;
     };
     let ft = meta.file_type();
-    if ft.is_file() {
-        WorktreeKind::File
-    } else if ft.is_symlink() {
+    if ft.is_symlink() {
         WorktreeKind::Symlink
+    } else if is_reparse_or_symlink(&meta) {
+        WorktreeKind::Other
+    } else if ft.is_file() {
+        WorktreeKind::File
     } else if ft.is_dir() {
         WorktreeKind::Directory
     } else {
@@ -470,15 +478,12 @@ fn worktree_kind(target: &Path, rel: &Path) -> WorktreeKind {
     }
 }
 
-#[cfg(unix)]
 fn node_stamp(path: &Path) -> NodeStamp {
     let abs = if path.is_absolute()
-        && !path.components().any(|c| {
-            matches!(
-                c,
-                std::path::Component::CurDir | std::path::Component::ParentDir
-            )
-        }) {
+        && !path
+            .components()
+            .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
+    {
         path.to_path_buf()
     } else {
         std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
@@ -495,29 +500,40 @@ fn node_stamp(path: &Path) -> NodeStamp {
         };
     };
     let ft = meta.file_type();
-    let kind = if ft.is_file() {
-        WorktreeKind::File
-    } else if ft.is_symlink() {
+    let kind = if ft.is_symlink() {
         WorktreeKind::Symlink
+    } else if is_reparse_or_symlink(&meta) {
+        WorktreeKind::Other
+    } else if ft.is_file() {
+        WorktreeKind::File
     } else if ft.is_dir() {
         WorktreeKind::Directory
     } else {
         WorktreeKind::Other
     };
-    let mtime_ns = i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec());
-    let ctime_ns = i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec());
+    let Ok(id) = file_identity_nofollow(&abs) else {
+        return NodeStamp {
+            path: abs,
+            kind,
+            device: None,
+            inode: None,
+            size: Some(meta.len()),
+            mtime_ns: None,
+            ctime_ns: None,
+        };
+    };
+    let mtime_ns = i128::from(id.mtime_sec) * 1_000_000_000 + i128::from(id.mtime_nsec);
     NodeStamp {
         path: abs,
         kind,
-        device: Some(meta.dev()),
-        inode: Some(meta.ino()),
-        size: Some(meta.size()),
+        device: Some(id.dev),
+        inode: Some(id.ino),
+        size: Some(id.size),
         mtime_ns: Some(mtime_ns),
-        ctime_ns: Some(ctime_ns),
+        ctime_ns: Some(id.ctime_ns),
     }
 }
 
-#[cfg(unix)]
 fn real_directory_chain(target: &Path, rel_dir: &Path) -> Result<Vec<NodeStamp>, SafetyError> {
     let mut paths = vec![target.to_path_buf()];
     let mut cur = target.to_path_buf();
@@ -531,7 +547,7 @@ fn real_directory_chain(target: &Path, rel_dir: &Path) -> Result<Vec<NodeStamp>,
     for p in paths {
         let meta =
             fs::symlink_metadata(&p).viol_ctx("cannot inventory Git ignore directory", &p)?;
-        if !meta.file_type().is_dir() {
+        if is_reparse_or_symlink(&meta) || !meta.file_type().is_dir() {
             return Err(SafetyError::Violation {
                 detail: format!(
                     "cannot inventory Git ignore directory {}: node is no longer a real directory",
@@ -545,7 +561,6 @@ fn real_directory_chain(target: &Path, rel_dir: &Path) -> Result<Vec<NodeStamp>,
 }
 
 /// Return the raw POSIX byte paths among `rels` that Git considers ignored as directories.
-#[cfg(unix)]
 pub fn ignored_directories(
     target: &Path,
     rels: &[PathBuf],
@@ -556,7 +571,7 @@ pub fn ignored_directories(
     }
     let mut payload = Vec::new();
     for rel in rels {
-        payload.extend_from_slice(rel.as_os_str().as_bytes());
+        payload.extend_from_slice(&path_to_git_bytes(rel));
         payload.extend_from_slice(b"/\0");
     }
     let out = run_git(
@@ -587,7 +602,6 @@ pub fn ignored_directories(
     Ok(ignored)
 }
 
-#[cfg(unix)]
 struct ActiveGitignoreScan {
     gitignore_paths: BTreeSet<PathBuf>,
     active_dirs: BTreeSet<PathBuf>,
@@ -595,7 +609,6 @@ struct ActiveGitignoreScan {
     repo_markers: BTreeSet<PathBuf>,
 }
 
-#[cfg(unix)]
 fn active_gitignore_paths(
     target: &Path,
     entries: &[SurfaceEntry],
@@ -620,9 +633,13 @@ fn active_gitignore_paths(
             embedded_repos.insert(entry.rel.clone());
         }
         let full = target.join(&entry.rel);
-        let meta =
-            fs::symlink_metadata(&full).viol_ctx("cannot identify Git link boundary", &full)?;
-        opaque_nodes.insert((meta.dev(), meta.ino()));
+        let id = file_identity_nofollow(&full).map_err(|err| SafetyError::Violation {
+            detail: format!(
+                "cannot identify Git link boundary {}: {err}",
+                full.display()
+            ),
+        })?;
+        opaque_nodes.insert((id.dev, id.ino));
     }
 
     let mut pending = vec![PathBuf::from(".")];
@@ -642,7 +659,19 @@ fn active_gitignore_paths(
             let marker_node = if discovered_marker {
                 let m = fs::symlink_metadata(&marker_path)
                     .viol_ctx("cannot inventory Git marker", &marker_path)?;
-                m.file_type().is_dir().then(|| (m.dev(), m.ino()))
+                if !is_reparse_or_symlink(&m) && m.file_type().is_dir() {
+                    let id = file_identity_nofollow(&marker_path).map_err(|err| {
+                        SafetyError::Violation {
+                            detail: format!(
+                                "cannot inventory Git marker {}: {err}",
+                                marker_path.display()
+                            ),
+                        }
+                    })?;
+                    Some((id.dev, id.ino))
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -663,12 +692,24 @@ fn active_gitignore_paths(
                 }
                 let meta = fs::symlink_metadata(&child_path)
                     .viol_ctx("cannot inventory Git ignore directory", &child_path)?;
-                if !meta.file_type().is_dir() {
+                if is_reparse_or_symlink(&meta) || !meta.file_type().is_dir() {
                     continue;
                 }
                 let child_name = child.file_name();
-                let child_node = (meta.dev(), meta.ino());
-                if child_name == ".git" || marker_node == Some(child_node) {
+                let is_dotgit_name = child_name == ".git"
+                    || (cfg!(windows) && child_name.to_string_lossy().eq_ignore_ascii_case(".git"));
+                if is_dotgit_name {
+                    continue;
+                }
+                let child_id =
+                    file_identity_nofollow(&child_path).map_err(|err| SafetyError::Violation {
+                        detail: format!(
+                            "cannot inventory Git ignore directory {}: {err}",
+                            child_path.display()
+                        ),
+                    })?;
+                let child_node = (child_id.dev, child_id.ino);
+                if marker_node == Some(child_node) {
                     continue;
                 }
                 if opaque_nodes.contains(&child_node) {
@@ -701,7 +742,7 @@ fn active_gitignore_paths(
         children.sort();
         pending.clear();
         for child in children {
-            if ignored.contains(child.as_os_str().as_bytes()) {
+            if ignored.contains(&path_to_git_bytes(&child)) {
                 continue;
             }
             active_dirs.insert(child.clone());
@@ -744,7 +785,6 @@ fn active_gitignore_paths(
     })
 }
 
-#[cfg(unix)]
 fn core_excludes_path(target: &Path) -> Result<Option<PathBuf>, SafetyError> {
     let out = run_git(
         target,
@@ -782,7 +822,7 @@ fn core_excludes_path(target: &Path) -> Result<Option<PathBuf>, SafetyError> {
         return Ok(None);
     }
     let path = os_bytes_to_path(bytes);
-    if path == Path::new("/dev/null") {
+    if path == Path::new(DEVNULL) || path == Path::new("/dev/null") {
         return Ok(None);
     }
     Ok(Some(if path.is_absolute() {
@@ -792,7 +832,6 @@ fn core_excludes_path(target: &Path) -> Result<Option<PathBuf>, SafetyError> {
     }))
 }
 
-#[cfg(unix)]
 fn git_exec_prefix(target: &Path) -> Result<PathBuf, SafetyError> {
     let out = run_git(
         target,
@@ -827,22 +866,33 @@ fn git_exec_prefix(target: &Path) -> Result<PathBuf, SafetyError> {
     Ok(prefix)
 }
 
-#[cfg(unix)]
+fn home_env_dir() -> Option<OsString> {
+    #[cfg(windows)]
+    {
+        env::var_os("USERPROFILE")
+            .filter(|v| !v.is_empty())
+            .or_else(|| env::var_os("HOME").filter(|v| !v.is_empty()))
+    }
+    #[cfg(not(windows))]
+    {
+        env::var_os("HOME").filter(|v| !v.is_empty())
+    }
+}
+
 fn expand_tilde(value: &str) -> PathBuf {
     if let Some(rest) = value.strip_prefix("~/")
-        && let Some(home) = env::var_os("HOME")
+        && let Some(home) = home_env_dir()
     {
         return PathBuf::from(home).join(rest);
     }
     if value == "~"
-        && let Some(home) = env::var_os("HOME")
+        && let Some(home) = home_env_dir()
     {
         return PathBuf::from(home);
     }
     PathBuf::from(value)
 }
 
-#[cfg(unix)]
 fn resolve_config_include_path(
     value: &str,
     origin: &Path,
@@ -870,7 +920,6 @@ fn resolve_config_include_path(
     resolve_abs(&joined, "resolve include")
 }
 
-#[cfg(unix)]
 fn config_source_paths(target: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, String), SafetyError> {
     let out = run_git(
         target,
@@ -955,9 +1004,8 @@ fn config_source_paths(target: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, Str
     Ok((all_sources, all_includes, sha256_hex(&out.stdout)))
 }
 
-#[cfg(unix)]
 fn config_source_stamp(path: &Path) -> Result<ConfigSourceStamp, SafetyError> {
-    let Ok(before) = fs::symlink_metadata(path) else {
+    let Ok(before_meta) = fs::symlink_metadata(path) else {
         return Ok(ConfigSourceStamp {
             path: path.to_path_buf(),
             kind: WorktreeKind::Missing,
@@ -969,7 +1017,7 @@ fn config_source_stamp(path: &Path) -> Result<ConfigSourceStamp, SafetyError> {
             ctime_ns: None,
         });
     };
-    if !before.file_type().is_file() {
+    if is_reparse_or_symlink(&before_meta) || !before_meta.file_type().is_file() {
         return Err(SafetyError::Violation {
             detail: format!(
                 "Git config source is not a regular file: {}",
@@ -977,10 +1025,21 @@ fn config_source_stamp(path: &Path) -> Result<ConfigSourceStamp, SafetyError> {
             ),
         });
     }
+    let before = file_identity_nofollow(path)?;
     let data = read_regular_nofollow(path)?;
-    let after =
+    let after_meta =
         fs::symlink_metadata(path).viol_ctx("cannot fingerprint Git config source", path)?;
-    if !after.file_type().is_file() || before.dev() != after.dev() || before.ino() != after.ino() {
+    let after = file_identity_nofollow(path).map_err(|err| SafetyError::Violation {
+        detail: format!(
+            "cannot fingerprint Git config source {}: {err}",
+            path.display()
+        ),
+    })?;
+    if is_reparse_or_symlink(&after_meta)
+        || !after_meta.file_type().is_file()
+        || before.dev != after.dev
+        || before.ino != after.ino
+    {
         return Err(SafetyError::Violation {
             detail: format!(
                 "Git config source changed while reading: {}",
@@ -988,64 +1047,77 @@ fn config_source_stamp(path: &Path) -> Result<ConfigSourceStamp, SafetyError> {
             ),
         });
     }
-    let mtime_ns = i128::from(after.mtime()) * 1_000_000_000 + i128::from(after.mtime_nsec());
-    let ctime_ns = i128::from(after.ctime()) * 1_000_000_000 + i128::from(after.ctime_nsec());
+    let mtime_ns = i128::from(after.mtime_sec) * 1_000_000_000 + i128::from(after.mtime_nsec);
     Ok(ConfigSourceStamp {
         path: path.to_path_buf(),
         kind: WorktreeKind::File,
         sha256: Some(sha256_hex(&data)),
-        device: Some(after.dev()),
-        inode: Some(after.ino()),
-        size: Some(after.size()),
+        device: Some(after.dev),
+        inode: Some(after.ino),
+        size: Some(after.size),
         mtime_ns: Some(mtime_ns),
-        ctime_ns: Some(ctime_ns),
+        ctime_ns: Some(after.ctime_ns),
     })
 }
 
-#[cfg(unix)]
 fn shared_index_stamp(path: &Path) -> Result<SharedIndexStamp, SafetyError> {
     let data = read_regular_nofollow(path)?;
     let meta = fs::symlink_metadata(path).viol_ctx("cannot fingerprint shared Git index", path)?;
-    if !meta.file_type().is_file() {
+    if is_reparse_or_symlink(&meta) || !meta.file_type().is_file() {
         return Err(SafetyError::Violation {
             detail: format!("shared Git index is not a regular file: {}", path.display()),
         });
     }
+    let id = file_identity_nofollow(path).map_err(|err| SafetyError::Violation {
+        detail: format!(
+            "cannot fingerprint shared Git index {}: {err}",
+            path.display()
+        ),
+    })?;
     Ok(SharedIndexStamp {
         path: path.to_path_buf(),
         sha256: sha256_hex(&data),
-        device: meta.dev(),
-        inode: meta.ino(),
-        size: meta.size(),
+        device: id.dev,
+        inode: id.ino,
+        size: id.size,
     })
 }
 
-#[cfg(unix)]
 fn nearest_real_parent(path: &Path) -> Result<PathBuf, SafetyError> {
     let abs = resolve_abs(path, "resolve include parent")?;
     let parent = abs.parent().unwrap_or(&abs);
-    let mut current = PathBuf::from("/");
-    let mut nearest = current.clone();
-    for comp in parent.components().skip(1) {
-        current.push(comp.as_os_str());
-        let Ok(meta) = fs::symlink_metadata(&current) else {
-            break;
-        };
-        let ft = meta.file_type();
-        if ft.is_symlink() || !ft.is_dir() {
-            return Err(SafetyError::Violation {
-                detail: format!(
-                    "non-real ancestor in Git config include: {}",
-                    current.display()
-                ),
-            });
+    let mut current = PathBuf::new();
+    let mut nearest = PathBuf::new();
+    for comp in parent.components() {
+        match comp {
+            Component::Prefix(p) => {
+                current.push(p.as_os_str());
+            }
+            Component::RootDir => {
+                current.push(comp.as_os_str());
+                nearest = current.clone();
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::Normal(_) => {
+                current.push(comp.as_os_str());
+                let Ok(meta) = fs::symlink_metadata(&current) else {
+                    break;
+                };
+                if is_reparse_or_symlink(&meta) || !meta.file_type().is_dir() {
+                    return Err(SafetyError::Violation {
+                        detail: format!(
+                            "non-real ancestor in Git config include: {}",
+                            current.display()
+                        ),
+                    });
+                }
+                nearest = current.clone();
+            }
         }
-        nearest = current.clone();
     }
     Ok(nearest)
 }
 
-#[cfg(unix)]
 fn repository_paths(target: &Path) -> Result<RepositoryPaths, SafetyError> {
     let batched = run_git(
         target,
@@ -1074,6 +1146,7 @@ fn repository_paths(target: &Path) -> Result<RepositoryPaths, SafetyError> {
     }
     let lines: Vec<&[u8]> = batched.stdout[..batched.stdout.len() - 1]
         .split(|&b| b == b'\n')
+        .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
         .collect();
     if !matches!(lines.len(), 5 | 6) {
         return Err(SafetyError::Violation {
@@ -1085,7 +1158,8 @@ fn repository_paths(target: &Path) -> Result<RepositoryPaths, SafetyError> {
     }
     let resolve = |raw: &[u8]| {
         let p = os_bytes_to_path(raw);
-        if p.is_absolute() { p } else { target.join(p) }
+        let full = if p.is_absolute() { p } else { target.join(p) };
+        resolve_abs(&full, "resolve git path").unwrap_or(full)
     };
     let shared_index = lines
         .get(5)
@@ -1101,7 +1175,6 @@ fn repository_paths(target: &Path) -> Result<RepositoryPaths, SafetyError> {
     })
 }
 
-#[cfg(unix)]
 fn config_source_state(target: &Path) -> Result<ConfigSourceState, SafetyError> {
     let (sources, includes, effective_sha256) = config_source_paths(target)?;
     let mut parents = BTreeSet::new();
@@ -1154,40 +1227,48 @@ fn config_source_state(target: &Path) -> Result<ConfigSourceState, SafetyError> 
     })
 }
 
-#[cfg(unix)]
 fn assert_real_ancestors(path: &Path) -> Result<bool, SafetyError> {
     let abs = resolve_abs(path, "resolve visibility path")?;
     let Some(parent) = abs.parent() else {
         return Ok(true);
     };
-    let mut cur = PathBuf::from("/");
-    for comp in parent.components().skip(1) {
-        cur.push(comp.as_os_str());
-        let Ok(meta) = fs::symlink_metadata(&cur) else {
-            return Ok(false);
-        };
-        let ft = meta.file_type();
-        if ft.is_symlink() {
-            return Err(SafetyError::Violation {
-                detail: format!(
-                    "symlink ancestor in Git visibility input: {}",
-                    cur.display()
-                ),
-            });
-        }
-        if !ft.is_dir() {
-            return Err(SafetyError::Violation {
-                detail: format!(
-                    "non-directory ancestor in Git visibility input: {}",
-                    cur.display()
-                ),
-            });
+    let mut cur = PathBuf::new();
+    for comp in parent.components() {
+        match comp {
+            Component::Prefix(p) => {
+                cur.push(p.as_os_str());
+            }
+            Component::RootDir => {
+                cur.push(comp.as_os_str());
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::Normal(_) => {
+                cur.push(comp.as_os_str());
+                let Ok(meta) = fs::symlink_metadata(&cur) else {
+                    return Ok(false);
+                };
+                if is_reparse_or_symlink(&meta) {
+                    return Err(SafetyError::Violation {
+                        detail: format!(
+                            "symlink ancestor in Git visibility input: {}",
+                            cur.display()
+                        ),
+                    });
+                }
+                if !meta.file_type().is_dir() {
+                    return Err(SafetyError::Violation {
+                        detail: format!(
+                            "non-directory ancestor in Git visibility input: {}",
+                            cur.display()
+                        ),
+                    });
+                }
+            }
         }
     }
     Ok(true)
 }
 
-#[cfg(unix)]
 fn fingerprint_visibility(
     origin: VisibilityOrigin,
     path: &Path,
@@ -1229,6 +1310,15 @@ fn fingerprint_visibility(
             sha256: None,
         });
     }
+    if is_reparse_or_symlink(&meta) {
+        return Ok(VisibilityInput {
+            origin,
+            path: abs,
+            kind: WorktreeKind::Other,
+            sha256: None,
+            link_text: None,
+        });
+    }
     if ft.is_dir() {
         return Ok(VisibilityInput {
             origin,
@@ -1257,7 +1347,6 @@ fn fingerprint_visibility(
     })
 }
 
-#[cfg(unix)]
 fn visibility_inputs(
     target: &Path,
     entries: &[SurfaceEntry],
@@ -1300,7 +1389,6 @@ fn visibility_inputs(
     })
 }
 
-#[cfg(unix)]
 fn valid_git_directory_marker(target: &Path, marker: &Path) -> bool {
     let Some(marker_str) = marker.to_str() else {
         return false;
@@ -1316,7 +1404,6 @@ fn valid_git_directory_marker(target: &Path, marker: &Path) -> bool {
     .is_ok_and(|out| out.status.success())
 }
 
-#[cfg(unix)]
 fn validate_embedded_repository_entries(
     target: &Path,
     entries: &[SurfaceEntry],
@@ -1388,7 +1475,6 @@ fn validate_embedded_repository_entries(
     Ok(())
 }
 
-#[cfg(unix)]
 fn enumerate_entries(
     target: &Path,
     core_excludes: Option<&Path>,
@@ -1424,7 +1510,6 @@ fn enumerate_entries(
         .collect())
 }
 
-#[cfg(unix)]
 fn capture_candidate(
     target: &Path,
     seed_entries: Option<&[SurfaceEntry]>,
@@ -1490,9 +1575,8 @@ fn capture_candidate(
 }
 
 /// Capture two equal surface snapshots back-to-back or refuse a mutating target.
-#[cfg(unix)]
 pub fn capture_surface_snapshot(target: &Path) -> Result<SurfaceSnapshot, SafetyError> {
-    let abs = resolve_abs(target, "resolve target")?;
+    let abs = resolve_path_non_strict(target)?;
     let first = capture_candidate(&abs, None)?;
     let second = capture_candidate(&abs, Some(&first.entries))?;
     if first != second {
@@ -1668,7 +1752,6 @@ pub fn select_symlink_entries(snapshot: &SurfaceSnapshot) -> Vec<SurfaceEntry> {
 }
 
 /// Collect `(path, where, text)` rows across the path, symlink, and UTF-8 content rewrite surface.
-#[cfg(unix)]
 pub fn rewrite_surface_texts(
     target: &Path,
     exclude_files: &BTreeSet<String>,
@@ -1687,7 +1770,6 @@ pub fn rewrite_surface_texts(
 }
 
 /// Snapshot-reusing, parallelized variant of [`rewrite_surface_texts`].
-#[cfg(unix)]
 pub(crate) fn rewrite_surface_texts_with_snapshot(
     target: &Path,
     exclude_files: &BTreeSet<String>,
@@ -1773,29 +1855,32 @@ pub(crate) fn rewrite_surface_texts_with_snapshot(
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
+    #[cfg(unix)]
     use std::ffi::OsStr;
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::ffi::OsStrExt;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
     use tempfile::TempDir;
 
+    #[cfg(unix)]
+    use super::path_to_os_bytes;
     use super::{
         IndexKind, SurfaceEntry, VisibilityOrigin, WorktreeKind, capture_surface_snapshot,
         core_excludes_from_snapshot, gitlink_path_strings, listed_paths, parse_ls_files,
-        path_to_os_bytes, rewrite_surface_texts, select_content_rewrite_entries,
-        select_copy_entries, select_inline_doctor_entries, select_rename_entries,
-        select_symlink_entries, select_verifier_entries, tracked_path_strings,
+        rewrite_surface_texts, select_content_rewrite_entries, select_copy_entries,
+        select_inline_doctor_entries, select_rename_entries, select_symlink_entries,
+        select_verifier_entries, tracked_path_strings,
     };
-    use crate::rebrand::safety::{git_hardening_args, scrubbed_git_env};
+    use crate::rebrand::safety::{
+        create_symlink_auto, git_hardening_args, resolve_target_path, scrubbed_git_env,
+    };
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("create tempdir");
-        let path = fs::canonicalize(td.path()).expect("canonicalize tempdir");
+        let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
     }
 
@@ -1828,11 +1913,13 @@ mod tests {
         git(dir, &["commit", "-q", "-m", "init"]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn parse_ls_files_handles_combined_non_utf8_embedded_and_refusals() {
         let mut raw = Vec::new();
+        #[cfg(unix)]
         raw.extend_from_slice(b"? visible\xff.txt\0");
+        #[cfg(not(unix))]
+        raw.extend_from_slice(b"? visible.txt\0");
         raw.extend_from_slice(b"? nested/\0");
         raw.extend_from_slice(b"H 100644 ");
         raw.extend_from_slice(&[b'0'; 40]);
@@ -1846,11 +1933,21 @@ mod tests {
 
         let parsed = parse_ls_files(&raw).expect("parse ls-files");
         assert_eq!(parsed.len(), 5);
+        #[cfg(unix)]
         assert!(
             parsed.iter().any(|(p, t, k)| {
                 path_to_os_bytes(p) == b"visible\xff.txt" && !*t && k.is_none()
             })
         );
+        #[cfg(not(unix))]
+        {
+            assert!(
+                parsed
+                    .iter()
+                    .any(|(p, t, k)| p == Path::new("visible.txt") && !*t && k.is_none())
+            );
+            assert!(parse_ls_files(b"? visible\xff.txt\0").is_err());
+        }
         assert!(
             parsed
                 .iter()
@@ -1885,7 +1982,6 @@ mod tests {
         assert!(parse_ls_files(b"bad\0").is_err(), "malformed refused");
     }
 
-    #[cfg(unix)]
     #[test]
     fn snapshot_classifies_tracked_untracked_symlinks_gitlinks_excludes_and_selectors() {
         let (_td, base) = canonical_tempdir();
@@ -1896,7 +1992,7 @@ mod tests {
         fs::write(repo.join("visible.txt"), "visible\n").expect("write visible");
         fs::write(repo.join("ignored.txt"), "ignored\n").expect("write ignored");
         fs::write(repo.join("deleted.txt"), "gone\n").expect("write deleted");
-        symlink("README.md", repo.join("linked")).expect("symlink");
+        create_symlink_auto("README.md", &repo.join("linked"), false).expect("symlink");
         git(&repo, &["add", "deleted.txt", "linked"]);
         git(&repo, &["commit", "-q", "-m", "add tracked"]);
         fs::remove_file(repo.join("deleted.txt")).expect("unlink deleted");
@@ -2008,10 +2104,10 @@ mod tests {
         assert!(!rows.is_empty());
 
         // Non-UTF-8 filename preservation check via OsStrExt.
+        #[cfg(unix)]
         assert_eq!(OsStr::from_bytes(b"a\\b").as_bytes(), b"a\\b");
     }
 
-    #[cfg(unix)]
     #[test]
     fn edge_cases_worktree_visibility_includes_split_index_and_errors() {
         let (_td, base) = canonical_tempdir();
@@ -2051,7 +2147,8 @@ mod tests {
         fs::write(repo.join("ignored_dir/deep/.gitignore"), "*\n")
             .expect("write ignored .gitignore");
         fs::create_dir_all(repo.join("sub_link")).expect("mkdir sub_link");
-        symlink("target_ignore", repo.join("sub_link/.gitignore")).expect("symlink .gitignore");
+        create_symlink_auto("target_ignore", &repo.join("sub_link/.gitignore"), false)
+            .expect("symlink .gitignore");
         fs::create_dir_all(repo.join("sub_missing")).expect("mkdir sub_missing");
         fs::write(repo.join("sub_missing/.gitignore"), "*.tmp\n")
             .expect("write sub_missing .gitignore");
@@ -2129,7 +2226,7 @@ mod tests {
         // config_source_stamp, real_directory_chain, and validate_embedded_repository_entries.
         let real_dir = base.join("real_dir");
         fs::create_dir_all(&real_dir).expect("mkdir real_dir");
-        symlink(&real_dir, repo.join("sym_dir")).expect("symlink sym_dir");
+        create_symlink_auto(&real_dir, &repo.join("sym_dir"), true).expect("symlink sym_dir");
         assert_eq!(
             super::worktree_kind(&repo, Path::new("sym_dir/child")),
             WorktreeKind::Other
@@ -2138,14 +2235,23 @@ mod tests {
             super::worktree_kind(&repo, Path::new("no_such_dir/child")),
             WorktreeKind::Missing
         );
-        let fifo = repo.join("pipe_node");
-        let fifo_status = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
-        assert!(fifo_status.success());
-        assert_eq!(
-            super::worktree_kind(&repo, Path::new("pipe_node")),
-            WorktreeKind::Other
-        );
-        assert_eq!(super::node_stamp(&fifo).kind, WorktreeKind::Other);
+        #[cfg(unix)]
+        {
+            let fifo = repo.join("pipe_node");
+            let fifo_status = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
+            assert!(fifo_status.success());
+            assert_eq!(
+                super::worktree_kind(&repo, Path::new("pipe_node")),
+                WorktreeKind::Other
+            );
+            assert_eq!(super::node_stamp(&fifo).kind, WorktreeKind::Other);
+            assert_eq!(
+                super::fingerprint_visibility(VisibilityOrigin::Gitignore, &fifo)
+                    .expect("fifo")
+                    .kind,
+                WorktreeKind::Other
+            );
+        }
         assert_eq!(
             super::node_stamp(&repo.join("sub_link/.gitignore")).kind,
             WorktreeKind::Symlink
@@ -2162,7 +2268,7 @@ mod tests {
         assert!(super::resolve_config_include_path("~/x", &cfg_origin, &repo).is_ok());
         assert!(super::resolve_config_include_path("~", &cfg_origin, &repo).is_ok());
 
-        // fingerprint_visibility branches: dir, other (fifo), missing parent, symlink ancestor, symlink info/exclude.
+        // fingerprint_visibility branches: dir, missing parent, symlink ancestor, symlink info/exclude.
         let dir_ignore = base.join("dir_ignore");
         fs::create_dir_all(&dir_ignore).expect("mkdir");
         assert_eq!(
@@ -2170,12 +2276,6 @@ mod tests {
                 .expect("dir")
                 .kind,
             WorktreeKind::Directory
-        );
-        assert_eq!(
-            super::fingerprint_visibility(VisibilityOrigin::Gitignore, &fifo)
-                .expect("fifo")
-                .kind,
-            WorktreeKind::Other
         );
         assert_eq!(
             super::fingerprint_visibility(VisibilityOrigin::Gitignore, &base.join("no_parent/x"))

@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -936,8 +937,11 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
     assert_eq!(exit, Exit::Runtime);
     assert!(String::from_utf8_lossy(&err).contains("RSLB000"));
     assert!(crash_path.exists());
-    let mode = fs::metadata(&crash_path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600, "R67: crash log must be 0600, got {mode:o}");
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(&crash_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "R67: crash log must be 0600, got {mode:o}");
+    }
     let line = fs::read_to_string(&crash_path).unwrap();
     let rec: CrashRecord = serde_json::from_str(line.trim()).expect("valid crash NDJSON");
     assert_eq!(rec.code, "RSLB000");
@@ -1984,22 +1988,27 @@ fn r67_binary_boundary_precedence_and_crash_sink_0600_contract() {
         );
 
         // Pager with LESS & LV already set (preserves user overrides) and broken-pipe pager exit.
-        let pager_env = MapEnv::from_pairs([
-            ("PAGER", "sh -c 'cat >/dev/null'"),
-            ("LESS", "R"),
-            ("LV", "-u"),
-        ]);
-        let _ = PagerWriter::try_spawn(
-            &[
-                "sh".to_owned(),
-                "-c".to_owned(),
-                "cat >/dev/null".to_owned(),
-            ],
-            &pager_env,
-        )
-        .map(PagerWriter::finish);
+        let (sink_cmd, sink_argv, epipe_cmd): (&str, Vec<String>, &str) = if cfg!(windows) {
+            (
+                "cmd /C exit 0",
+                vec!["cmd".to_owned(), "/C".to_owned(), "exit 0".to_owned()],
+                "cmd /C exit 0",
+            )
+        } else {
+            (
+                "sh -c 'cat >/dev/null'",
+                vec![
+                    "sh".to_owned(),
+                    "-c".to_owned(),
+                    "cat >/dev/null".to_owned(),
+                ],
+                "sh -c 'exit 0'",
+            )
+        };
+        let pager_env = MapEnv::from_pairs([("PAGER", sink_cmd), ("LESS", "R"), ("LV", "-u")]);
+        let _ = PagerWriter::try_spawn(&sink_argv, &pager_env).map(PagerWriter::finish);
 
-        let epipe_pager_env = MapEnv::from_pairs([("PAGER", "sh -c 'exit 0'")]);
+        let epipe_pager_env = MapEnv::from_pairs([("PAGER", epipe_cmd)]);
         let (epipe_res, _, _) = run_with(
             &epipe_pager_env,
             &prompter,

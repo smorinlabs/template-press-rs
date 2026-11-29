@@ -4,10 +4,12 @@
 # and the Cargo workspace without building or publishing artifacts.
 # On `v*` release tags (created by `release-please` alongside a draft GitHub Release):
 #   1. `plan` validates the tag and initializes the `dist` host plan.
-#   2. `build-local-artifacts` builds `tpress` archives and SHA-256 checksums for all three
-#      R68 targets (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`).
-#   3. `build-global-artifacts` generates `template-press-rs-installer.sh`, `source.tar.gz`,
-#      `sha256.sum`, and `dist-manifest.json`.
+#   2. `build-local-artifacts` builds `tpress` archives and SHA-256 checksums for all four
+#      targets (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`,
+#      `x86_64-pc-windows-msvc`).
+#   3. `build-global-artifacts` generates `template-press-rs-cli-installer.sh`,
+#      `template-press-rs-cli-installer.ps1`, `source.tar.gz`, `sha256.sum`, and
+#      `dist-manifest.json`.
 #   4. `host` verifies tag ancestry on `origin/main`, uploads all assets to the draft GitHub
 #      Release, and undrafts it (`--draft=false`). When `RELEASE_PLEASE_CLIENT_ID` +
 #      `RELEASE_PLEASE_PRIVATE_KEY` (or `RELEASE_PLEASE_APP_TOKEN`) is configured, undrafting
@@ -109,6 +111,8 @@ jobs:
             target: x86_64-apple-darwin
           - os: macos-latest
             target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -131,6 +135,7 @@ jobs:
           set -euo pipefail
           os=$(uname -s)
           arch=$(uname -m)
+          bin_name="dist"
           case "${os}.${arch}" in
             Linux.x86_64)
               asset="cargo-dist-x86_64-unknown-linux-gnu.tar.xz"
@@ -143,6 +148,11 @@ jobs:
             Darwin.x86_64)
               asset="cargo-dist-x86_64-apple-darwin.tar.xz"
               sha="6a49bfb61bd86770d79c27f3d2b40c6b2e71cde940d3d31a6ccaaffc124d7a29"
+              ;;
+            MINGW*.x86_64|MSYS*.x86_64|CYGWIN*.x86_64)
+              asset="cargo-dist-x86_64-pc-windows-msvc.zip"
+              sha="9a36d70795e14326a5ec4bf17aee085df00ab85a322739291ea5d4b1b5f693cd"
+              bin_name="dist.exe"
               ;;
             *)
               echo "unsupported runner: ${os}.${arch}" >&2
@@ -159,9 +169,21 @@ jobs:
             printf '%s  %s\n' "${sha}" "${tmpdir}/${asset}" | shasum -a 256 -c -
           fi
           mkdir -p "${tmpdir}/extract" "${HOME}/.local/bin"
-          tar -xJf "${tmpdir}/${asset}" -C "${tmpdir}/extract" --strip-components=1
-          install -m 755 "${tmpdir}/extract/dist" "${HOME}/.local/bin/dist"
-          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          if [ "${asset##*.}" = "zip" ]; then
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -q "${tmpdir}/${asset}" -d "${tmpdir}/extract"
+            else
+              tar -xf "${tmpdir}/${asset}" -C "${tmpdir}/extract"
+            fi
+          else
+            tar -xJf "${tmpdir}/${asset}" -C "${tmpdir}/extract" --strip-components=1
+          fi
+          install -m 755 "${tmpdir}/extract/${bin_name}" "${HOME}/.local/bin/${bin_name}"
+          if command -v cygpath >/dev/null 2>&1; then
+            cygpath -w "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          else
+            echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          fi
       - name: Fetch plan manifest
         uses: actions/download-artifact@v8
         with:

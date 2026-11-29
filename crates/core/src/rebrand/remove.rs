@@ -4,29 +4,24 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::clean::py_repr;
 use super::identity::Identity;
-#[cfg(unix)]
-use super::inventory::capture_surface_snapshot;
-use super::inventory::{IndexKind, SurfaceSnapshot};
+use super::inventory::{IndexKind, SurfaceSnapshot, capture_surface_snapshot};
 use super::pathing::{posix_normpath, translate_path};
-#[cfg(unix)]
-use super::receipt::read_receipt;
 use super::receipt::{
-    REMOVE_HISTORY_MAX_BYTES, removed_files_from_receipt, selected_directory_history,
+    REMOVE_HISTORY_MAX_BYTES, read_receipt, removed_files_from_receipt, selected_directory_history,
     validate_directory_history,
 };
 use super::regen::{has_uncommitted_changes, tracked_paths};
 use super::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
 use super::rules::{RemoveDirRule, RemoveRule, Rules, control_alias_key, reject_reserved};
 use super::safety::{
-    SafetyError, assert_ancestors_real, assert_under_root, git_hardening_args, is_regular_lstat,
-    lstat_io, read_dir_entries_io, remove_file_io, scrubbed_git_env,
+    SafetyError, assert_ancestors_real, assert_under_root, file_identity_follow,
+    file_identity_nofollow, git_hardening_args, is_regular_lstat, is_reparse_or_symlink, lstat_io,
+    read_dir_entries_io, remove_file_io, scrubbed_git_env,
 };
 use super::substitutions::SubstitutionError;
 
@@ -157,18 +152,23 @@ fn directory_status_problems(
     Ok(problems)
 }
 
-#[cfg(unix)]
 fn same_existing_directory(left: &Path, right: &Path) -> bool {
     let (Ok(lm), Ok(rm)) = (fs::symlink_metadata(left), fs::symlink_metadata(right)) else {
         return false;
     };
-    lm.file_type().is_dir()
-        && rm.file_type().is_dir()
-        && lm.dev() == rm.dev()
-        && lm.ino() == rm.ino()
+    if is_reparse_or_symlink(&lm)
+        || is_reparse_or_symlink(&rm)
+        || !lm.file_type().is_dir()
+        || !rm.file_type().is_dir()
+    {
+        return false;
+    }
+    let (Ok(li), Ok(ri)) = (file_identity_nofollow(left), file_identity_nofollow(right)) else {
+        return false;
+    };
+    li.dev == ri.dev && li.ino == ri.ino
 }
 
-#[cfg(unix)]
 fn require_exact_stored_directory_spelling(
     target: &Path,
     current_dir: &str,
@@ -208,7 +208,6 @@ fn require_exact_stored_directory_spelling(
     Ok(())
 }
 
-#[cfg(unix)]
 fn guard_directory_inputs(
     target: &Path,
     current_dir: &str,
@@ -229,7 +228,7 @@ fn guard_directory_inputs(
 
     let resolved_root = fs::canonicalize(&root)
         .unwrap_or_else(|_| std::path::absolute(&root).unwrap_or_else(|_| root.clone()));
-    let root_stat = fs::metadata(&root).ok();
+    let root_stat = file_identity_follow(&root).ok();
 
     for &(origin, input_path) in &protected_inputs {
         if fs::symlink_metadata(input_path).is_err() {
@@ -240,14 +239,14 @@ fn guard_directory_inputs(
         });
         let mut under_root = resolved_input.starts_with(&resolved_root);
         if !under_root
-            && let Some(ref rstat) = root_stat
-            && rstat.dev() != 0
-            && rstat.ino() != 0
+            && let Some(rstat) = root_stat
+            && rstat.dev != 0
+            && rstat.ino != 0
         {
             for parent in resolved_input.ancestors().skip(1) {
-                if let Ok(pstat) = fs::metadata(parent)
-                    && pstat.dev() == rstat.dev()
-                    && pstat.ino() == rstat.ino()
+                if let Ok(pstat) = file_identity_follow(parent)
+                    && pstat.dev == rstat.dev
+                    && pstat.ino == rstat.ino
                 {
                     under_root = true;
                     break;
@@ -274,17 +273,19 @@ fn guard_directory_inputs(
             if fs::symlink_metadata(input_path).is_err() {
                 continue;
             }
-            let (Ok(mstat), Ok(istat)) = (fs::metadata(&member_path), fs::metadata(input_path))
-            else {
+            let (Ok(mstat), Ok(istat)) = (
+                file_identity_follow(&member_path),
+                file_identity_follow(input_path),
+            ) else {
                 continue;
             };
             let same_resolved = fs::canonicalize(&member_path).ok()
                 == fs::canonicalize(input_path).ok()
                 && fs::canonicalize(&member_path).is_ok();
-            let same_node = mstat.dev() == istat.dev()
-                && mstat.ino() == istat.ino()
-                && mstat.dev() != 0
-                && mstat.ino() != 0;
+            let same_node = mstat.dev == istat.dev
+                && mstat.ino == istat.ino
+                && mstat.dev != 0
+                && mstat.ino != 0;
             if same_resolved || same_node {
                 return Err(SafetyError::Violation {
                     detail: format!(
@@ -309,7 +310,6 @@ fn format_capped_problems(problems: &[String]) -> String {
     out
 }
 
-#[cfg(unix)]
 fn ensure_surface_snapshot<'a>(
     target: &Path,
     provided: Option<&'a SurfaceSnapshot>,
@@ -326,7 +326,6 @@ fn ensure_surface_snapshot<'a>(
     })
 }
 
-#[cfg(unix)]
 fn freeze_directory(
     target: &Path,
     declaration: &RemoveDirRule,
@@ -702,7 +701,6 @@ fn guard_directory_history(target: &Path, prior: &DirectoryRemoval) -> Result<()
 }
 
 /// Freeze active file/directory removals and retain validated inactive directory history.
-#[cfg(unix)]
 pub fn plan_removals(
     target: &Path,
     rules: &Rules,
@@ -723,7 +721,6 @@ pub fn plan_removals(
 }
 
 /// Snapshot-reusing variant of [`plan_removals`].
-#[cfg(unix)]
 pub fn plan_removals_with_snapshot(
     target: &Path,
     rules: &Rules,
@@ -1132,7 +1129,6 @@ pub fn frozen_remove_command_conflicts(
 }
 
 /// Plan-time preflight for declared `[[remove]]` file targets.
-#[cfg(unix)]
 pub fn preflight_remove_targets(
     target: &Path,
     rules: &Rules,
@@ -1219,7 +1215,6 @@ pub fn apply_removals(
 }
 
 /// Read `press/press-receipt.toml`, bounding allocation whenever `[[remove_dir]]` rules are active.
-#[cfg(unix)]
 pub fn removal_receipt_text(
     target: &Path,
     rules: &Rules,
@@ -1438,8 +1433,6 @@ pub fn apply_removal_plan(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -1455,11 +1448,13 @@ mod tests {
     use crate::rebrand::identity::Identity;
     use crate::rebrand::receipt::{ReceiptData, write_receipt};
     use crate::rebrand::rules::{EditRule, RemoveDirRule, RemoveRule, Rules};
-    use crate::rebrand::safety::{git_hardening_args, scrubbed_git_env};
+    use crate::rebrand::safety::{
+        create_symlink_auto, git_hardening_args, resolve_target_path, scrubbed_git_env,
+    };
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("tempdir");
-        let path = fs::canonicalize(td.path()).expect("canon");
+        let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
     }
 
@@ -1519,7 +1514,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn frozen_directory_and_file_removal_plan_conflicts_and_apply() {
         let (_td, base) = canonical_tempdir();
@@ -1648,7 +1642,7 @@ mod tests {
         let repo_sym = base.join("rem_sym");
         init_repo(&repo_sym);
         write(&repo_sym.join("bad/a.txt"), "x\n");
-        symlink("a.txt", repo_sym.join("bad/link")).expect("symlink");
+        create_symlink_auto("a.txt", &repo_sym.join("bad/link"), false).expect("symlink");
         git(&repo_sym, &["add", "-A"]);
         git(&repo_sym, &["commit", "-q", "-m", "init"]);
         let mut sym_rules = Rules::default();
@@ -1664,7 +1658,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn remove_edge_cases_dirty_git_visibility_conflicts_and_apply_guards() {
         use crate::rebrand::removal_types::RemovalMember;
@@ -1682,7 +1675,7 @@ mod tests {
         write(&repo.join("dirtydir/a.txt"), "a\n");
         write(&repo.join("plain.txt"), "file\n");
         write(&repo.join("clean_file.txt"), "ok\n");
-        symlink("clean_file.txt", repo.join("sym_file.txt")).expect("sym");
+        create_symlink_auto("clean_file.txt", &repo.join("sym_file.txt"), false).expect("sym");
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
         write(&repo.join("dirtydir/a.txt"), "modified\n");
@@ -1859,7 +1852,7 @@ mod tests {
         // apply_removal_plan refuses missing member when missing_ok = false, and refuses symlink member.
         fs::remove_file(repo_conf.join("hist/a.txt")).expect("rm");
         assert!(apply_removal_plan(&repo_conf, &plan, &BTreeMap::new()).is_err());
-        symlink("sub/b.txt", repo_conf.join("hist/a.txt")).expect("sym");
+        create_symlink_auto("sub/b.txt", &repo_conf.join("hist/a.txt"), false).expect("sym");
         assert!(apply_removal_plan(&repo_conf, &plan, &BTreeMap::new()).is_err());
 
         // Validate file/dir overlap + duplicate current paths + missing_ok skip + DirectoryNotEmpty cleanup.
@@ -2160,9 +2153,8 @@ mod tests {
         let repo_tlink = base.join("rem_tlink");
         init_repo(&repo_tlink);
         write(&repo_tlink.join("ok.txt"), "ok\n");
-        symlink("../ok.txt", repo_tlink.join("bad_dir/link.txt")).ok();
         fs::create_dir_all(repo_tlink.join("bad_dir")).expect("mk");
-        symlink("../ok.txt", repo_tlink.join("bad_dir/link.txt")).expect("sym");
+        create_symlink_auto("../ok.txt", &repo_tlink.join("bad_dir/link.txt"), false).expect("sym");
         git(&repo_tlink, &["add", "-A"]);
         git(&repo_tlink, &["commit", "-q", "-m", "init"]);
         let mut r_bad = Rules::default();

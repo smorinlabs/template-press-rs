@@ -190,7 +190,11 @@ the press engine itself finishes in ~1–2s.
 
 ## 7. Windows Support Recommendation
 
-**Recommendation: Defer native Windows until a concrete Windows user or consumer repo requests it;
+> **Update (M8 / PR #10):** Full native Windows support (`x86_64-pc-windows-msvc`, zero `unsafe`
+> via `winapi-util` + `winsafe::MoveFileEx`), `windows-latest` CI coverage, and `cargo-dist`
+> Windows release archives + PowerShell installer have since been implemented and merged.
+
+**Original M7 assessment:** Defer native Windows until a concrete Windows user or consumer repo requests it;
 when requested, implement it as an incremental follow-on PR (~3–5 days), keeping Windows CI
 scoped to a fast targeted job.**
 

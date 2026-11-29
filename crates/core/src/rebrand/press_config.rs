@@ -209,9 +209,7 @@ pub fn load_answers(path: &Path) -> Result<Identity, ValidationError> {
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use tempfile::TempDir;
 
@@ -220,11 +218,11 @@ mod tests {
         load_source_config, render_source_config, toml_string,
     };
     use crate::rebrand::identity::Identity;
-    use crate::rebrand::safety::SafetyError;
+    use crate::rebrand::safety::{SafetyError, create_symlink_auto, resolve_target_path};
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("create tempdir");
-        let path = fs::canonicalize(td.path()).expect("canonicalize tempdir");
+        let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
     }
 
@@ -387,7 +385,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn assert_control_real_rejects_symlinked_press_dir_and_artifacts() {
         let (_td, dir) = canonical_tempdir();
@@ -397,7 +394,7 @@ mod tests {
         let t1 = dir.join("t1");
         fs::create_dir_all(&t1).expect("mkdir t1");
         assert_control_real(&t1).expect("absent press dir ok");
-        symlink(&outside, t1.join("press")).expect("symlink press");
+        create_symlink_auto(&outside, &t1.join("press"), true).expect("symlink press");
         assert!(matches!(
             assert_control_real(&t1),
             Err(SafetyError::Containment { .. })
@@ -411,7 +408,7 @@ mod tests {
         fs::create_dir_all(t2.join("press")).expect("mkdir press");
         let evil = outside.join("evil.toml");
         fs::write(&evil, "[identity]\n").expect("write evil");
-        symlink(&evil, t2.join(SOURCE_CONFIG_REL)).expect("symlink source");
+        create_symlink_auto(&evil, &t2.join(SOURCE_CONFIG_REL), false).expect("symlink source");
         assert!(matches!(
             assert_control_real(&t2),
             Err(SafetyError::Containment { .. })

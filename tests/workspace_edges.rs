@@ -601,6 +601,8 @@ fn core_external_dependencies_within_allowlist() {
         "toml_edit",
         "tracing",
         "unicode-normalization",
+        "winapi-util",
+        "winsafe",
         "zeroize",
     ];
     const FORBIDDEN_FRAMEWORKS: &[&str] = &[

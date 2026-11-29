@@ -10,6 +10,7 @@ use std::path::Path;
 
 use super::regen::{command_env, resolve_executable};
 use super::rules::load_selected_rules;
+use super::safety::resolve_path_non_strict;
 
 /// Result of running `check-tools` against a target directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +29,7 @@ pub fn check_tools_report(
     target: &Path,
     ambient_env: Option<&BTreeMap<String, String>>,
 ) -> CheckToolsReport {
-    let resolved_target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let resolved_target = resolve_path_non_strict(target).unwrap_or_else(|_| target.to_path_buf());
     if !resolved_target.is_dir() {
         return CheckToolsReport {
             exit_code: 2,
@@ -132,7 +133,6 @@ mod tests {
 
     use super::check_tools_report;
 
-    #[cfg(unix)]
     #[test]
     fn check_tools_report_covers_ok_missing_clean_edit_regen_and_config_errors() {
         let td = TempDir::new().expect("tempdir");
@@ -158,12 +158,23 @@ mod tests {
         let ok = td.path().join("ok");
         fs::create_dir_all(ok.join("press")).expect("mkdir");
         fs::create_dir_all(ok.join("scripts")).expect("mkdir");
-        fs::write(ok.join("scripts/ed.sh"), "#!/bin/sh\n").expect("write");
-        fs::set_permissions(ok.join("scripts/ed.sh"), fs::Permissions::from_mode(0o755))
-            .expect("chmod");
+        let script_rel = if cfg!(windows) {
+            "scripts/ed.cmd"
+        } else {
+            "scripts/ed.sh"
+        };
+        let script_body = if cfg!(windows) {
+            "@echo off\r\n"
+        } else {
+            "#!/bin/sh\n"
+        };
+        fs::write(ok.join(script_rel), script_body).expect("write");
+        #[cfg(unix)]
+        fs::set_permissions(ok.join(script_rel), fs::Permissions::from_mode(0o755)).expect("chmod");
         fs::write(
             ok.join("press/press-rules.toml"),
-            r#"
+            format!(
+                r#"
 [rules]
 extra_exclude_files = ["Cargo.lock"]
 
@@ -172,13 +183,14 @@ paths = ["dist"]
 
 [[edit]]
 file = "Cargo.toml"
-command = ["scripts/ed.sh"]
+command = ["{script_rel}"]
 expect = "ok"
 
 [[regenerate]]
 file = "Cargo.lock"
 command = ["git", "--version"]
-"#,
+"#
+            ),
         )
         .expect("write rules");
         let r_ok = check_tools_report(&ok, None);

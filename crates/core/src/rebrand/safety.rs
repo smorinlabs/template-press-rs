@@ -1,13 +1,20 @@
 //! Safe-I/O primitives — the Defensive-Hardening foundation.
 //!
-//! Ported from `template_press.rebrand.safety` using `rustix::fs` for zero-`unsafe`
-//! POSIX no-follow descriptor traversal (`openat`, `statat`, `fstat`, `readlinkat`,
-//! `fchmod`) and atomic no-replace renames (`renameat2` on Linux, `renameatx_np` on macOS).
+//! Ported from `template_press.rebrand.safety` using `rustix::fs` on Unix for zero-`unsafe`
+//! POSIX no-follow descriptor traversal (`openat`, `statat`, `fstat`, `readlinkat`, `fchmod`)
+//! and atomic no-replace renames (`renameat2` on Linux, `renameatx_np` on macOS), and
+//! `winapi-util` + `winsafe` on Windows for zero-`unsafe` handle-identity verification
+//! (`GetFileInformationByHandle` + `FILE_FLAG_OPEN_REPARSE_POINT`) and atomic no-replace
+//! renames (`MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`).
 //!
 //! Overriding invariant: nothing is written, renamed, or deleted outside the intended root.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+#[cfg(unix)]
+use std::collections::HashMap;
 use std::env;
+#[cfg(unix)]
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -16,7 +23,11 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 #[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt as WindowsMetadataExt, OpenOptionsExt};
 
 #[cfg(unix)]
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, RenameFlags};
@@ -25,6 +36,43 @@ use rustix::io::Errno;
 
 use tempfile::Builder;
 use thiserror::Error;
+
+/// Platform null-device path (`/dev/null` on Unix, `NUL` on Windows).
+#[cfg(windows)]
+pub const DEVNULL: &str = "NUL";
+/// Platform null-device path (`/dev/null` on Unix, `NUL` on Windows).
+#[cfg(not(windows))]
+pub const DEVNULL: &str = "/dev/null";
+
+#[cfg(windows)]
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_DIRECTORY: u64 = 0x0000_0010;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u64 = 0x0000_0400;
+
+/// Cross-platform low-level filesystem node identity and metadata snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileIdentity {
+    /// Volume or device identifier (`st_dev` on Unix, volume serial number on Windows).
+    pub dev: u64,
+    /// Inode or NTFS file index (`st_ino` on Unix, 64-bit file index on Windows).
+    pub ino: u64,
+    /// Hardlink count (`st_nlink` on Unix, `nNumberOfLinks` on Windows).
+    pub nlink: u64,
+    /// Platform mode bits (`st_mode` on Unix, Win32 file attributes on Windows).
+    pub mode: u32,
+    /// File size in bytes.
+    pub size: u64,
+    /// Modification time seconds since Unix epoch.
+    pub mtime_sec: i64,
+    /// Modification time sub-second nanoseconds.
+    pub mtime_nsec: i64,
+    /// Metadata-change (Unix `ctime`) or creation (Windows) timestamp in nanoseconds since epoch.
+    pub ctime_ns: i128,
+}
 
 /// Maximum findings rendered inline by [`SafetyError::RenameClosureUnauthorized`].
 const CLOSURE_FINDING_CAP: usize = 20;
@@ -174,6 +222,284 @@ pub(crate) fn remove_file_io(path: &Path, op: &str) -> Result<(), SafetyError> {
         context: format!("{op} {}", path.display()),
         source,
     })
+}
+
+/// Remove a symlink leaf on both Unix and Windows (where directory symlinks require `remove_dir`).
+#[cfg(any(feature = "config", test))]
+pub(crate) fn remove_symlink_io(path: &Path, op: &str) -> Result<(), SafetyError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        #[cfg(windows)]
+        Err(err) => {
+            if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+                && fs::remove_dir(path).is_ok()
+            {
+                return Ok(());
+            }
+            Err(SafetyError::Io {
+                context: format!("{op} {}", path.display()),
+                source: err,
+            })
+        }
+        #[cfg(not(windows))]
+        Err(source) => Err(SafetyError::Io {
+            context: format!("{op} {}", path.display()),
+            source,
+        }),
+    }
+}
+
+/// Create a symlink at `link_path` targeting `link_target` on Unix or Windows.
+#[cfg(any(feature = "config", test))]
+pub(crate) fn create_symlink_auto(
+    link_target: impl AsRef<Path>,
+    link_path: &Path,
+    target_is_dir: bool,
+) -> io::Result<()> {
+    let target = link_target.as_ref();
+    #[cfg(unix)]
+    {
+        let _ = target_is_dir;
+        std::os::unix::fs::symlink(target, link_path)
+    }
+    #[cfg(windows)]
+    {
+        if target_is_dir {
+            std::os::windows::fs::symlink_dir(target, link_path)
+        } else {
+            std::os::windows::fs::symlink_file(target, link_path)
+        }
+    }
+}
+
+/// Whether `meta` represents a symlink (Unix) or any symlink/junction reparse point (Windows).
+#[must_use]
+pub fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        meta.file_type().is_symlink()
+            || (u64::from(meta.file_attributes()) & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+/// Extract permission bits suitable for passing back into [`chmod_nofollow`].
+#[cfg(feature = "config")]
+#[must_use]
+pub(crate) fn file_mode_for_restore(meta: &fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        meta.permissions().mode() & 0o7777
+    }
+    #[cfg(not(unix))]
+    {
+        if meta.permissions().readonly() {
+            0o444
+        } else {
+            0o666
+        }
+    }
+}
+
+/// Encode a relative path as Git raw POSIX bytes (lossless on Unix, UTF-8 `/` on Windows).
+#[must_use]
+pub(crate) fn path_to_git_bytes(path: &Path) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        path.as_os_str().as_bytes().to_vec()
+    }
+    #[cfg(not(unix))]
+    {
+        path.to_string_lossy().replace('\\', "/").into_bytes()
+    }
+}
+
+/// Decode raw Git path bytes into a [`PathBuf`] (lossless on Unix, UTF-8 on Windows).
+#[must_use]
+pub(crate) fn git_bytes_to_path(raw: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        PathBuf::from(OsStr::from_bytes(raw))
+    }
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(raw).into_owned())
+    }
+}
+
+#[cfg(windows)]
+fn system_time_to_epoch_parts(time: io::Result<std::time::SystemTime>) -> (i64, i64) {
+    match time {
+        Ok(st) => match st.duration_since(std::time::UNIX_EPOCH) {
+            Ok(d) => (
+                i64::try_from(d.as_secs()).unwrap_or(0),
+                i64::from(d.subsec_nanos()),
+            ),
+            Err(err) => {
+                let d = err.duration();
+                (
+                    -i64::try_from(d.as_secs()).unwrap_or(0),
+                    -i64::from(d.subsec_nanos()),
+                )
+            }
+        },
+        Err(_) => (0, 0),
+    }
+}
+
+#[cfg(windows)]
+fn open_windows_info_handle(path: &Path, nofollow: bool) -> io::Result<File> {
+    let mut flags = FILE_FLAG_BACKUP_SEMANTICS;
+    if nofollow {
+        flags |= FILE_FLAG_OPEN_REPARSE_POINT;
+    }
+    fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(flags)
+        .open(path)
+}
+
+#[cfg(windows)]
+fn file_identity_from_handle(
+    file: &File,
+    meta: &fs::Metadata,
+    path: &Path,
+) -> Result<FileIdentity, SafetyError> {
+    let info = winapi_util::file::information(file).io_ctx("GetFileInformationByHandle", path)?;
+    let (mtime_sec, mtime_nsec) = system_time_to_epoch_parts(meta.modified());
+    let (ctime_sec, ctime_sub) = system_time_to_epoch_parts(meta.created());
+    let ctime_ns = i128::from(ctime_sec) * 1_000_000_000 + i128::from(ctime_sub);
+    Ok(FileIdentity {
+        dev: info.volume_serial_number(),
+        ino: info.file_index(),
+        nlink: info.number_of_links(),
+        mode: u32::try_from(info.file_attributes()).unwrap_or(meta.file_attributes()),
+        size: info.file_size(),
+        mtime_sec,
+        mtime_nsec,
+        ctime_ns,
+    })
+}
+
+/// Inspect low-level filesystem identity (`dev`, `ino`, `nlink`, `mode`, timestamps) without
+/// following a symlink or Windows reparse point at `path`.
+pub fn file_identity_nofollow(path: &Path) -> Result<FileIdentity, SafetyError> {
+    #[cfg(unix)]
+    {
+        let meta = fs::symlink_metadata(path).map_err(|source| {
+            if source.kind() == io::ErrorKind::NotFound {
+                SafetyError::NotFound {
+                    path: path.to_path_buf(),
+                }
+            } else {
+                SafetyError::Io {
+                    context: format!("lstat {}", path.display()),
+                    source,
+                }
+            }
+        })?;
+        let ctime_ns = i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec());
+        Ok(FileIdentity {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            nlink: meta.nlink(),
+            mode: meta.mode(),
+            size: meta.size(),
+            mtime_sec: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime_ns,
+        })
+    }
+    #[cfg(windows)]
+    {
+        let meta = fs::symlink_metadata(path).map_err(|source| {
+            if source.kind() == io::ErrorKind::NotFound {
+                SafetyError::NotFound {
+                    path: path.to_path_buf(),
+                }
+            } else {
+                SafetyError::Io {
+                    context: format!("lstat {}", path.display()),
+                    source,
+                }
+            }
+        })?;
+        let handle = open_windows_info_handle(path, true).map_err(|source| {
+            if source.kind() == io::ErrorKind::NotFound {
+                SafetyError::NotFound {
+                    path: path.to_path_buf(),
+                }
+            } else {
+                SafetyError::Io {
+                    context: format!("open nofollow handle {}", path.display()),
+                    source,
+                }
+            }
+        })?;
+        file_identity_from_handle(&handle, &meta, path)
+    }
+}
+
+/// Inspect low-level filesystem identity (`dev`, `ino`, `nlink`, `mode`, timestamps) following
+/// symlinks at `path`.
+pub fn file_identity_follow(path: &Path) -> Result<FileIdentity, SafetyError> {
+    #[cfg(unix)]
+    {
+        let meta = fs::metadata(path).map_err(|source| {
+            if source.kind() == io::ErrorKind::NotFound {
+                SafetyError::NotFound {
+                    path: path.to_path_buf(),
+                }
+            } else {
+                SafetyError::Io {
+                    context: format!("stat {}", path.display()),
+                    source,
+                }
+            }
+        })?;
+        let ctime_ns = i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec());
+        Ok(FileIdentity {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            nlink: meta.nlink(),
+            mode: meta.mode(),
+            size: meta.size(),
+            mtime_sec: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime_ns,
+        })
+    }
+    #[cfg(windows)]
+    {
+        let meta = fs::metadata(path).map_err(|source| {
+            if source.kind() == io::ErrorKind::NotFound {
+                SafetyError::NotFound {
+                    path: path.to_path_buf(),
+                }
+            } else {
+                SafetyError::Io {
+                    context: format!("stat {}", path.display()),
+                    source,
+                }
+            }
+        })?;
+        let handle = open_windows_info_handle(path, false).map_err(|source| {
+            if source.kind() == io::ErrorKind::NotFound {
+                SafetyError::NotFound {
+                    path: path.to_path_buf(),
+                }
+            } else {
+                SafetyError::Io {
+                    context: format!("open handle {}", path.display()),
+                    source,
+                }
+            }
+        })?;
+        file_identity_from_handle(&handle, &meta, path)
+    }
 }
 
 #[cfg(feature = "config")]
@@ -386,12 +712,52 @@ impl AsRef<str> for SafeRelPath {
     }
 }
 
+#[cfg(windows)]
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(s) = path.to_str() else {
+        return path;
+    };
+    let Some(rest) = s.strip_prefix(r"\\?\") else {
+        return path;
+    };
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && bytes[2] == b'\\'
+        && rest.len() < 240
+        && !rest
+            .split('\\')
+            .any(|part| part.ends_with(' ') || part.ends_with('.'))
+    {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
+#[cfg(not(windows))]
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    path
+}
+
+/// Resolve a CLI target path relative to `cwd` and strip Windows `\\?\` verbatim prefixes.
+#[must_use]
+pub fn resolve_target_path(cwd: &Path, raw: &Path) -> PathBuf {
+    let joined = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        cwd.join(raw)
+    };
+    resolve_path_non_strict(&joined)
+        .unwrap_or_else(|_| strip_verbatim_prefix(fs::canonicalize(&joined).unwrap_or(joined)))
+}
+
 /// Resolve `path` like Python's `Path.resolve(strict=False)`: canonicalize the deepest existing
 /// prefix (following symlinks) and lexically normalize any non-existent trailing components.
 pub(crate) fn resolve_path_non_strict(path: &Path) -> Result<PathBuf, SafetyError> {
     let abs = std::path::absolute(path).io_ctx("resolve absolute path", path)?;
     if let Ok(canon) = fs::canonicalize(&abs) {
-        return Ok(canon);
+        return Ok(strip_verbatim_prefix(canon));
     }
 
     // Walk up until we find an existing ancestor to canonicalize, remembering remaining components.
@@ -410,7 +776,9 @@ pub(crate) fn resolve_path_non_strict(path: &Path) -> Result<PathBuf, SafetyErro
         existing = parent;
     }
 
-    let mut resolved = fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf());
+    let mut resolved = strip_verbatim_prefix(
+        fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf()),
+    );
     for comp in tail.into_iter().rev() {
         match comp {
             Component::Normal(part) => resolved.push(part),
@@ -423,13 +791,56 @@ pub(crate) fn resolve_path_non_strict(path: &Path) -> Result<PathBuf, SafetyErro
     Ok(resolved)
 }
 
+#[cfg(windows)]
+fn normalize_drive_letter_case(path: &Path) -> PathBuf {
+    let stripped = strip_verbatim_prefix(path.to_path_buf());
+    let Some(s) = stripped.to_str() else {
+        return stripped;
+    };
+    let bytes = s.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_lowercase() && bytes[1] == b':' {
+        let mut owned = String::with_capacity(s.len());
+        owned.push(bytes[0].to_ascii_uppercase() as char);
+        owned.push_str(&s[1..]);
+        return PathBuf::from(owned);
+    }
+    stripped
+}
+
 fn is_within(path: &Path, root: &Path) -> bool {
-    path == root || path.starts_with(root)
+    #[cfg(windows)]
+    {
+        let p = normalize_drive_letter_case(path);
+        let r = normalize_drive_letter_case(root);
+        p == r || p.starts_with(&r)
+    }
+    #[cfg(not(windows))]
+    {
+        path == root || path.starts_with(root)
+    }
 }
 
 fn literal_rel_parts(path: &Path, root: &Path, root_r: &Path) -> Result<Vec<PathBuf>, SafetyError> {
-    for base in [root_r, root] {
+    #[cfg(windows)]
+    let norm_path = normalize_drive_letter_case(path);
+    #[cfg(windows)]
+    let norm_root_r = normalize_drive_letter_case(root_r);
+    #[cfg(windows)]
+    let norm_root = normalize_drive_letter_case(root);
+    #[cfg(windows)]
+    let bases: [&Path; 4] = [root_r, root, &norm_root_r, &norm_root];
+    #[cfg(not(windows))]
+    let bases: [&Path; 2] = [root_r, root];
+
+    for base in bases {
         if let Ok(rel) = path.strip_prefix(base) {
+            return Ok(rel
+                .components()
+                .map(|c| PathBuf::from(c.as_os_str()))
+                .collect());
+        }
+        #[cfg(windows)]
+        if let Ok(rel) = norm_path.strip_prefix(base) {
             return Ok(rel
                 .components()
                 .map(|c| PathBuf::from(c.as_os_str()))
@@ -477,7 +888,7 @@ fn check_root_containment(
     for part in rel_parts.into_iter().take(check_count) {
         cur.push(&part);
         match fs::symlink_metadata(&cur) {
-            Ok(meta) if meta.file_type().is_symlink() => {
+            Ok(meta) if is_reparse_or_symlink(&meta) => {
                 let kind = match leaf_policy {
                     LeafSymlinkPolicy::RejectLeafSymlink => "component",
                     LeafSymlinkPolicy::AllowLeafSymlink => "ancestor",
@@ -504,16 +915,14 @@ pub fn assert_ancestors_real(path: &Path, root: &Path) -> Result<(), SafetyError
     check_root_containment(path, root, LeafSymlinkPolicy::AllowLeafSymlink)
 }
 
-#[cfg(unix)]
 fn reject_hardlink(path: &Path) -> Result<(), SafetyError> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.nlink() > 1 => Err(SafetyError::Hardlink {
+    match file_identity_nofollow(path) {
+        Ok(id) if id.nlink > 1 => Err(SafetyError::Hardlink {
             path: path.to_path_buf(),
-            nlink: meta.nlink(),
+            nlink: id.nlink,
         }),
-        Ok(_) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(source).io_ctx("lstat", path),
+        Ok(_) | Err(SafetyError::NotFound { .. }) => Ok(()),
+        Err(err) => Err(err),
     }
 }
 
@@ -668,11 +1077,248 @@ pub fn readlink_nofollow(path: &Path) -> Result<String, SafetyError> {
     Ok(link)
 }
 
-#[cfg(unix)]
+#[cfg(windows)]
+fn assert_absolute_ancestors_real_windows(absolute: &Path) -> Result<(), SafetyError> {
+    let comps: Vec<Component<'_>> = absolute.components().collect();
+    if comps.len() < 2 {
+        return Err(SafetyError::Violation {
+            detail: format!(
+                "no-follow read requires a leaf path: {}",
+                absolute.display()
+            ),
+        });
+    }
+    let mut cur = PathBuf::new();
+    for comp in &comps[..comps.len() - 1] {
+        match comp {
+            Component::Prefix(p) => {
+                cur.push(p.as_os_str());
+            }
+            Component::RootDir => {
+                cur.push(comp.as_os_str());
+            }
+            Component::Normal(part) => {
+                cur.push(part);
+                let meta = match fs::symlink_metadata(&cur) {
+                    Ok(m) => m,
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                        return Err(SafetyError::NotFound {
+                            path: absolute.to_path_buf(),
+                        });
+                    }
+                    Err(source) => return Err(source).io_ctx("lstat ancestor", &cur),
+                };
+                if is_reparse_or_symlink(&meta) || !meta.file_type().is_dir() {
+                    return Err(SafetyError::Violation {
+                        detail: format!("non-real ancestor in read source: {}", cur.display()),
+                    });
+                }
+            }
+            other => {
+                return Err(SafetyError::Violation {
+                    detail: format!(
+                        "non-normal path component {other:?} in {}",
+                        absolute.display()
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn read_regular_nofollow_windows_bounded(
+    path: &Path,
+    max_bytes: Option<usize>,
+) -> Result<Vec<u8>, SafetyError> {
+    let absolute =
+        strip_verbatim_prefix(std::path::absolute(path).io_ctx("resolve absolute path", path)?);
+    assert_absolute_ancestors_real_windows(&absolute)?;
+    let before = match fs::symlink_metadata(&absolute) {
+        Ok(m) => m,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Err(SafetyError::NotFound { path: absolute });
+        }
+        Err(source) => return Err(source).io_ctx("lstat", &absolute),
+    };
+    if is_reparse_or_symlink(&before) || !before.file_type().is_file() {
+        return Err(SafetyError::NonRegularFile { path: absolute });
+    }
+    let mut file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&absolute)
+    {
+        Ok(f) => f,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Err(SafetyError::NotFound { path: absolute });
+        }
+        Err(source) => return Err(source).io_ctx("open nofollow leaf", &absolute),
+    };
+    let opened = winapi_util::file::information(&file).io_ctx("fstat leaf", &absolute)?;
+    let attrs = opened.file_attributes();
+    if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+        return Err(SafetyError::NonRegularFile { path: absolute });
+    }
+
+    let mut data = Vec::new();
+    if let Some(limit) = max_bytes {
+        let cap = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+        std::io::Read::by_ref(&mut file)
+            .take(cap)
+            .read_to_end(&mut data)
+            .io_ctx("read", &absolute)?;
+    } else {
+        file.read_to_end(&mut data).io_ctx("read", &absolute)?;
+    }
+
+    assert_absolute_ancestors_real_windows(&absolute).map_err(|_| SafetyError::Violation {
+        detail: format!("read source changed while reading: {}", absolute.display()),
+    })?;
+    let unchanged = open_windows_info_handle(&absolute, true)
+        .ok()
+        .and_then(|h| winapi_util::file::information(&h).ok())
+        .is_some_and(|st| {
+            let cur_attrs = st.file_attributes();
+            (cur_attrs & FILE_ATTRIBUTE_REPARSE_POINT) == 0
+                && (cur_attrs & FILE_ATTRIBUTE_DIRECTORY) == 0
+                && st.volume_serial_number() == opened.volume_serial_number()
+                && st.file_index() == opened.file_index()
+        });
+    if !unchanged {
+        return Err(SafetyError::Violation {
+            detail: format!("read source changed while reading: {}", absolute.display()),
+        });
+    }
+    Ok(data)
+}
+
+/// Read one regular file without following any leaf or ancestor symlink (G8).
+#[cfg(windows)]
+pub fn read_regular_nofollow(path: &Path) -> Result<Vec<u8>, SafetyError> {
+    read_regular_nofollow_windows_bounded(path, None)
+}
+
+/// Read one symlink target string without following its leaf or ancestors.
+#[cfg(windows)]
+pub fn readlink_nofollow(path: &Path) -> Result<String, SafetyError> {
+    let absolute =
+        strip_verbatim_prefix(std::path::absolute(path).io_ctx("resolve absolute path", path)?);
+    assert_absolute_ancestors_real_windows(&absolute)?;
+    let before_meta = match fs::symlink_metadata(&absolute) {
+        Ok(m) => m,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Err(SafetyError::NotFound { path: absolute });
+        }
+        Err(source) => return Err(source).io_ctx("lstat", &absolute),
+    };
+    if !before_meta.file_type().is_symlink() {
+        return Err(SafetyError::Violation {
+            detail: format!(
+                "no-follow readlink source is not a symlink: {}",
+                absolute.display()
+            ),
+        });
+    }
+    let before = file_identity_nofollow(&absolute)?;
+    let raw_target = fs::read_link(&absolute).io_ctx("readlink", &absolute)?;
+    let Some(link) = raw_target.to_str() else {
+        return Err(SafetyError::Violation {
+            detail: format!("symlink target is not valid UTF-8: {}", absolute.display()),
+        });
+    };
+    let link = link.to_owned();
+    assert_absolute_ancestors_real_windows(&absolute).map_err(|_| SafetyError::Violation {
+        detail: format!(
+            "readlink source changed while reading: {}",
+            absolute.display()
+        ),
+    })?;
+    let after_meta = fs::symlink_metadata(&absolute).ok();
+    let after_id = file_identity_nofollow(&absolute).ok();
+    let unchanged = after_meta.is_some_and(|m| m.file_type().is_symlink())
+        && after_id.is_some_and(|st| st.dev == before.dev && st.ino == before.ino);
+    if !unchanged {
+        return Err(SafetyError::Violation {
+            detail: format!(
+                "readlink source changed while reading: {}",
+                absolute.display()
+            ),
+        });
+    }
+    Ok(link)
+}
+
+/// Read up to `max_bytes + 1` bytes from a regular file at `path` without following symlinks,
+/// verifying `(dev, ino)` before and after reading. Returns `Ok(None)` when absent.
+#[cfg(feature = "config")]
+pub(crate) fn read_bounded_regular_nofollow(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>, SafetyError> {
+    #[cfg(unix)]
+    {
+        let before = match rustix::fs::statat(CWD, path, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(st) => st,
+            Err(Errno::NOENT) => return Ok(None),
+            Err(err) => return Err(err).errno_ctx("lstat bounded file", path),
+        };
+        if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile {
+            return Err(SafetyError::NonRegularFile {
+                path: path.to_path_buf(),
+            });
+        }
+        let fd = rustix::fs::openat(
+            CWD,
+            path,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .errno_ctx("open bounded file", path)?;
+        let opened = rustix::fs::fstat(&fd).errno_ctx("fstat bounded file", path)?;
+        if FileType::from_raw_mode(opened.st_mode) != FileType::RegularFile
+            || opened.st_dev != before.st_dev
+            || opened.st_ino != before.st_ino
+        {
+            return Err(SafetyError::Violation {
+                detail: format!("read source changed before reading: {}", path.display()),
+            });
+        }
+        let file = File::from(fd);
+        let mut data = Vec::new();
+        let limit = u64::try_from(max_bytes)
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        file.take(limit)
+            .read_to_end(&mut data)
+            .io_ctx("read bounded file", path)?;
+        let after = rustix::fs::statat(CWD, path, AtFlags::SYMLINK_NOFOLLOW)
+            .errno_ctx("post-read lstat bounded file", path)?;
+        if FileType::from_raw_mode(after.st_mode) != FileType::RegularFile
+            || after.st_dev != opened.st_dev
+            || after.st_ino != opened.st_ino
+        {
+            return Err(SafetyError::Violation {
+                detail: format!("read source changed while reading: {}", path.display()),
+            });
+        }
+        Ok(Some(data))
+    }
+    #[cfg(windows)]
+    {
+        match read_regular_nofollow_windows_bounded(path, Some(max_bytes)) {
+            Ok(data) => Ok(Some(data)),
+            Err(SafetyError::NotFound { .. }) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+#[cfg(any(unix, test))]
 const DIR_FD_CACHE_LIMIT: usize = 96;
 
 /// Bounded worker count for zero-dependency `std::thread::scope` read/copy fan-out.
-#[cfg(unix)]
 pub(crate) fn parallel_worker_count(len: usize) -> usize {
     if len < 64 {
         return 1;
@@ -1003,6 +1649,165 @@ impl DirFdCache {
     }
 }
 
+/// Root-pinned no-follow filesystem helper matching Unix `DirFdCache`'s API on Windows.
+#[cfg(windows)]
+pub(crate) struct DirFdCache {
+    root_abs: PathBuf,
+}
+
+#[cfg(windows)]
+impl DirFdCache {
+    pub(crate) fn open(root: &Path) -> Result<Self, SafetyError> {
+        let root_abs = resolve_path_non_strict(root)?;
+        let meta = match fs::symlink_metadata(&root_abs) {
+            Ok(m) => m,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(SafetyError::NotFound { path: root_abs });
+            }
+            Err(source) => return Err(source).io_ctx("lstat root directory", &root_abs),
+        };
+        if is_reparse_or_symlink(&meta) || !meta.file_type().is_dir() {
+            return Err(SafetyError::Containment {
+                detail: format!("non-real directory in root path: {}", root_abs.display()),
+            });
+        }
+        Ok(Self { root_abs })
+    }
+
+    fn split_rel<'a>(
+        &self,
+        rel: &'a Path,
+    ) -> Result<(Vec<&'a std::ffi::OsStr>, &'a std::ffi::OsStr), SafetyError> {
+        let mut parts = Vec::new();
+        for comp in rel.components() {
+            match comp {
+                Component::Normal(part) => parts.push(part),
+                Component::CurDir => {}
+                other => {
+                    return Err(SafetyError::Containment {
+                        detail: format!(
+                            "non-normal path component {other:?} under {}",
+                            self.root_abs.display()
+                        ),
+                    });
+                }
+            }
+        }
+        let Some((&leaf, ancestors)) = parts.split_last() else {
+            return Err(SafetyError::Violation {
+                detail: format!(
+                    "relative leaf path is empty under {}",
+                    self.root_abs.display()
+                ),
+            });
+        };
+        Ok((ancestors.to_vec(), leaf))
+    }
+
+    fn verify_or_create_ancestors(
+        &self,
+        ancestors: &[&std::ffi::OsStr],
+        create: bool,
+    ) -> Result<PathBuf, SafetyError> {
+        let mut cur = self.root_abs.clone();
+        for part in ancestors {
+            cur.push(part);
+            match fs::symlink_metadata(&cur) {
+                Ok(meta) => {
+                    if is_reparse_or_symlink(&meta) || !meta.file_type().is_dir() {
+                        return Err(SafetyError::Containment {
+                            detail: format!("non-real ancestor directory: {}", cur.display()),
+                        });
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound && create => {
+                    match fs::create_dir(&cur) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                        Err(source) => return Err(source).io_ctx("create dir", &cur),
+                    }
+                    let meta = fs::symlink_metadata(&cur).io_ctx("lstat created dir", &cur)?;
+                    if is_reparse_or_symlink(&meta) || !meta.file_type().is_dir() {
+                        return Err(SafetyError::Containment {
+                            detail: format!("non-real ancestor directory: {}", cur.display()),
+                        });
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    return Err(SafetyError::NotFound { path: cur });
+                }
+                Err(source) => return Err(source).io_ctx("lstat ancestor", &cur),
+            }
+        }
+        Ok(cur)
+    }
+
+    #[cfg(any(feature = "config", test))]
+    pub(crate) fn ensure_dir(&self, rel_dir: &Path) -> Result<PathBuf, SafetyError> {
+        let mut parts = Vec::new();
+        for comp in rel_dir.components() {
+            match comp {
+                Component::Normal(part) => parts.push(part),
+                Component::CurDir => {}
+                other => {
+                    return Err(SafetyError::Containment {
+                        detail: format!(
+                            "non-normal dir component {other:?} under {}",
+                            self.root_abs.display()
+                        ),
+                    });
+                }
+            }
+        }
+        self.verify_or_create_ancestors(&parts, true)
+    }
+
+    pub(crate) fn read_regular_nofollow(&self, rel: &Path) -> Result<Vec<u8>, SafetyError> {
+        let (ancestors, leaf) = self.split_rel(rel)?;
+        let parent = self.verify_or_create_ancestors(&ancestors, false)?;
+        read_regular_nofollow(&parent.join(leaf))
+    }
+
+    pub(crate) fn readlink_nofollow(&self, rel: &Path) -> Result<String, SafetyError> {
+        let (ancestors, leaf) = self.split_rel(rel)?;
+        let parent = self.verify_or_create_ancestors(&ancestors, false)?;
+        readlink_nofollow(&parent.join(leaf))
+    }
+
+    #[cfg(any(feature = "config", test))]
+    pub(crate) fn create_exclusive_file(
+        &self,
+        rel: &Path,
+        data: &[u8],
+        sync: FsyncPolicy,
+    ) -> Result<(), SafetyError> {
+        let (ancestors, leaf) = self.split_rel(rel)?;
+        let parent = self.verify_or_create_ancestors(&ancestors, true)?;
+        let full = parent.join(leaf);
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&full)
+            .io_ctx("exclusive create", &full)?;
+        file.write_all(data).io_ctx("write sandbox file", &full)?;
+        if sync == FsyncPolicy::Sync {
+            file.sync_all().io_ctx("fsync sandbox file", &full)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(any(feature = "config", test))]
+    pub(crate) fn create_symlink(&self, rel: &Path, link_target: &str) -> Result<(), SafetyError> {
+        let (ancestors, leaf) = self.split_rel(rel)?;
+        let parent = self.verify_or_create_ancestors(&ancestors, true)?;
+        let full = parent.join(leaf);
+        let target_is_dir = parent.join(link_target).is_dir();
+        create_symlink_auto(link_target, &full, target_is_dir)
+            .io_ctx("create sandbox symlink", &full)
+    }
+}
+
 fn atomic_write_bytes(path: &Path, data: &[u8], sync: FsyncPolicy) -> Result<(), SafetyError> {
     let Some(parent) = path.parent() else {
         return Err(SafetyError::Containment {
@@ -1053,7 +1858,6 @@ pub fn safe_write_with_sync(
     let root_r = resolve_path_non_strict(root)?;
     let path = root_r.join(rel.to_path_buf());
     assert_under_root(&path, &root_r)?;
-    #[cfg(unix)]
     if hardlink_policy == HardlinkPolicy::RefuseHardlinks {
         reject_hardlink(&path)?;
     }
@@ -1062,20 +1866,34 @@ pub fn safe_write_with_sync(
 }
 
 /// Restore permission bits without following a symlink swapped in at `path`.
-#[cfg(unix)]
 pub fn chmod_nofollow(path: &Path, mode: u32) -> Result<(), SafetyError> {
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = match rustix::fs::openat(CWD, path, flags, Mode::empty()) {
-        Ok(fd) => fd,
-        Err(Errno::LOOP) => {
+    #[cfg(unix)]
+    {
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let fd = match rustix::fs::openat(CWD, path, flags, Mode::empty()) {
+            Ok(fd) => fd,
+            Err(Errno::LOOP) => {
+                return Err(SafetyError::Containment {
+                    detail: format!("refusing chmod on symlink: {}", path.display()),
+                });
+            }
+            Err(other) => return Err(other).errno_ctx("openat nofollow for chmod", path),
+        };
+        let unix_mode = Mode::from_bits_truncate(mode as _);
+        rustix::fs::fchmod(&fd, unix_mode).errno_ctx("fchmod", path)
+    }
+    #[cfg(windows)]
+    {
+        let meta = fs::symlink_metadata(path).io_ctx("lstat for chmod", path)?;
+        if is_reparse_or_symlink(&meta) {
             return Err(SafetyError::Containment {
                 detail: format!("refusing chmod on symlink: {}", path.display()),
             });
         }
-        Err(other) => return Err(other).errno_ctx("openat nofollow for chmod", path),
-    };
-    let unix_mode = Mode::from_bits_truncate(mode as _);
-    rustix::fs::fchmod(&fd, unix_mode).errno_ctx("fchmod", path)
+        let mut perms = meta.permissions();
+        perms.set_readonly((mode & 0o200) == 0);
+        fs::set_permissions(path, perms).io_ctx("set permissions", path)
+    }
 }
 
 /// Write one control artifact, re-checking containment at the sink and creating a fresh inode (G4).
@@ -1111,11 +1929,21 @@ pub fn safe_rename(
 
 /// Check whether this host OS exposes an atomic no-replace rename primitive without touching disk.
 pub fn require_rename_noreplace_host_support() -> Result<(), SafetyError> {
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "windows"
+    ))]
     {
         Ok(())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "windows"
+    )))]
     {
         Err(SafetyError::AtomicRenameUnavailable {
             detail: format!(
@@ -1143,8 +1971,41 @@ pub fn rename_noreplace(src: &Path, dst: &Path) -> Result<(), SafetyError> {
     }
 }
 
+/// Atomically rename `src` to an absent `dst` without overwriting an existing destination.
+#[cfg(windows)]
+pub fn rename_noreplace(src: &Path, dst: &Path) -> Result<(), SafetyError> {
+    let src_str = src.to_str().ok_or_else(|| SafetyError::Violation {
+        detail: format!("non-UTF-8 rename source path: {}", src.display()),
+    })?;
+    let dst_str = dst.to_str().ok_or_else(|| SafetyError::Violation {
+        detail: format!("non-UTF-8 rename destination path: {}", dst.display()),
+    })?;
+    match winsafe::MoveFileEx(src_str, Some(dst_str), winsafe::co::MOVEFILE::default()) {
+        Ok(()) => Ok(()),
+        Err(winsafe::co::ERROR::ALREADY_EXISTS | winsafe::co::ERROR::FILE_EXISTS) => {
+            Err(SafetyError::FileExists {
+                path: dst.to_path_buf(),
+            })
+        }
+        Err(winsafe::co::ERROR::NOT_SUPPORTED | winsafe::co::ERROR::INVALID_FUNCTION) => {
+            Err(SafetyError::AtomicRenameUnavailable {
+                detail: format!("atomic no-replace rename unavailable for {}", dst.display()),
+            })
+        }
+        Err(other) => Err(SafetyError::Io {
+            context: format!("rename_noreplace {}", dst.display()),
+            source: io::Error::from_raw_os_error(other.raw().cast_signed()),
+        }),
+    }
+}
+
 /// Probe atomic no-replace rename support on the filesystem hosting `source` and clean up.
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows"
+))]
 pub fn require_rename_noreplace_support(source: &Path) -> Result<(), SafetyError> {
     let Some(parent) = source.parent() else {
         return Err(SafetyError::Violation {
@@ -1229,13 +2090,24 @@ pub fn scrubbed_git_env(
         Some(map) => map.clone(),
         None => env::vars().collect(),
     };
-    for key in GIT_ENV_UNSET {
-        env.remove(*key);
+    #[cfg(windows)]
+    {
+        env.retain(|k, _| {
+            let upper = k.to_ascii_uppercase();
+            !GIT_ENV_UNSET.contains(&upper.as_str())
+                && !upper.starts_with("GIT_CONFIG_KEY_")
+                && !upper.starts_with("GIT_CONFIG_VALUE_")
+        });
     }
-    env.retain(|k, _| !k.starts_with("GIT_CONFIG_KEY_") && !k.starts_with("GIT_CONFIG_VALUE_"));
-    let devnull = "/dev/null";
-    env.insert("GIT_CONFIG_GLOBAL".to_owned(), devnull.to_owned());
-    env.insert("GIT_CONFIG_SYSTEM".to_owned(), devnull.to_owned());
+    #[cfg(not(windows))]
+    {
+        for key in GIT_ENV_UNSET {
+            env.remove(*key);
+        }
+        env.retain(|k, _| !k.starts_with("GIT_CONFIG_KEY_") && !k.starts_with("GIT_CONFIG_VALUE_"));
+    }
+    env.insert("GIT_CONFIG_GLOBAL".to_owned(), DEVNULL.to_owned());
+    env.insert("GIT_CONFIG_SYSTEM".to_owned(), DEVNULL.to_owned());
     env.insert("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned());
     env.insert("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned());
     if let Some(extra_map) = extra {
@@ -1253,7 +2125,7 @@ pub fn git_hardening_args() -> Vec<String> {
         "-c".to_owned(),
         "core.fsmonitor=".to_owned(),
         "-c".to_owned(),
-        "core.hooksPath=/dev/null".to_owned(),
+        format!("core.hooksPath={DEVNULL}"),
         "-c".to_owned(),
         "protocol.ext.allow=never".to_owned(),
         "-c".to_owned(),
@@ -1262,7 +2134,24 @@ pub fn git_hardening_args() -> Vec<String> {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    env::var_os("HOME").map(PathBuf::from)
+    #[cfg(windows)]
+    {
+        if let Some(profile) = env::var_os("USERPROFILE")
+            && !profile.is_empty()
+        {
+            return Some(PathBuf::from(profile));
+        }
+        if let (Some(drive), Some(path)) = (env::var_os("HOMEDRIVE"), env::var_os("HOMEPATH")) {
+            let mut combined = PathBuf::from(drive);
+            combined.push(path);
+            return Some(combined);
+        }
+        env::var_os("HOME").map(PathBuf::from)
+    }
+    #[cfg(not(windows))]
+    {
+        env::var_os("HOME").map(PathBuf::from)
+    }
 }
 
 /// Refuse a sandbox root that is dangerous to own or clean up (G6).
@@ -1271,20 +2160,19 @@ fn home_dir() -> Option<PathBuf> {
 /// or a root that is not disjoint from `target`.
 pub fn refuse_unsafe_root(root: &Path, target: Option<&Path>) -> Result<(), SafetyError> {
     if let Ok(meta) = fs::symlink_metadata(root)
-        && meta.file_type().is_symlink()
+        && is_reparse_or_symlink(&meta)
     {
         return Err(SafetyError::Violation {
             detail: format!("sandbox root must not be a symlink: {}", root.display()),
         });
     }
     let root_r = resolve_path_non_strict(root)?;
-    let fs_root = PathBuf::from("/");
     let cwd_r = env::current_dir()
         .ok()
         .and_then(|p| resolve_path_non_strict(&p).ok());
     let home_r = home_dir().and_then(|p| resolve_path_non_strict(&p).ok());
 
-    if root_r == fs_root
+    if root_r.parent().is_none()
         || cwd_r.as_deref() == Some(root_r.as_path())
         || home_r.as_deref() == Some(root_r.as_path())
     {
@@ -1326,12 +2214,29 @@ fn make_tree_writable_and_remove(path: &Path) -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err),
     };
-    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+    if is_reparse_or_symlink(&meta) || !meta.file_type().is_dir() {
         if let Err(err) = fs::remove_file(path) {
             #[cfg(unix)]
             if err.kind() == io::ErrorKind::PermissionDenied && !meta.file_type().is_symlink() {
                 let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
                 return fs::remove_file(path);
+            }
+            #[cfg(windows)]
+            {
+                if is_reparse_or_symlink(&meta) {
+                    if fs::remove_dir(path).is_ok() {
+                        return Ok(());
+                    }
+                } else if err.kind() == io::ErrorKind::PermissionDenied {
+                    let mut perms = meta.permissions();
+                    #[expect(
+                        clippy::permissions_set_readonly_false,
+                        reason = "Windows-only cleanup clears NTFS read-only bit before deleting owned sandbox files"
+                    )]
+                    perms.set_readonly(false);
+                    let _ = fs::set_permissions(path, perms);
+                    return fs::remove_file(path);
+                }
             }
             return Err(err);
         }
@@ -1341,6 +2246,16 @@ fn make_tree_writable_and_remove(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     if (meta.permissions().mode() & 0o700) != 0o700 {
         let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(windows)]
+    if meta.permissions().readonly() {
+        let mut perms = meta.permissions();
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "Windows-only cleanup clears NTFS read-only bit before removing owned sandbox directories"
+        )]
+        perms.set_readonly(false);
+        let _ = fs::set_permissions(path, perms);
     }
     for entry in fs::read_dir(path)? {
         let entry = entry?;
@@ -1424,7 +2339,8 @@ impl Drop for OwnedSandbox {
 /// True only for a regular file, using `lstat` (no follow, no open) (G8).
 #[must_use]
 pub fn is_regular_lstat(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_type().is_file() && !is_reparse_or_symlink(&meta))
 }
 
 #[cfg(test)]
@@ -1433,25 +2349,26 @@ mod tests {
     use std::env;
     use std::fs;
     #[cfg(unix)]
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
+    #[cfg(unix)]
     use std::process::Command;
 
     use tempfile::TempDir;
 
     use super::{
-        FsyncPolicy, HardlinkPolicy, OwnedSandbox, SafeRelPath, SafetyError, assert_ancestors_real,
-        assert_under_root, chmod_nofollow, closure_remedy_argv, git_hardening_args,
-        is_regular_lstat, owned_rmtree, read_regular_nofollow, readlink_nofollow,
-        refuse_unsafe_root, rename_noreplace, rename_noreplace_best_effort,
-        require_rename_noreplace_host_support, require_rename_noreplace_support,
-        resolve_path_non_strict, safe_mkdir, safe_rename, safe_write, safe_write_with_sync,
-        scrubbed_git_env, write_control,
+        DEVNULL, FsyncPolicy, HardlinkPolicy, OwnedSandbox, SafeRelPath, SafetyError,
+        assert_ancestors_real, assert_under_root, chmod_nofollow, closure_remedy_argv,
+        create_symlink_auto, file_identity_nofollow, git_hardening_args, is_regular_lstat,
+        owned_rmtree, read_regular_nofollow, readlink_nofollow, refuse_unsafe_root,
+        rename_noreplace, rename_noreplace_best_effort, require_rename_noreplace_host_support,
+        require_rename_noreplace_support, resolve_path_non_strict, resolve_target_path, safe_mkdir,
+        safe_rename, safe_write, safe_write_with_sync, scrubbed_git_env, write_control,
     };
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("create tempdir");
-        let path = fs::canonicalize(td.path()).expect("canonicalize tempdir");
+        let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
     }
 
@@ -1546,88 +2463,87 @@ mod tests {
         .expect("write nosync");
         assert_eq!(fs::read_to_string(&written_nosync).expect("read"), "nosync");
 
+        create_symlink_auto(&outside, &root.join("link"), true).expect("symlink outside");
+        let escape = SafeRelPath::new("link/victim.txt").expect("rel");
+        let err = safe_write(&root, &escape, b"escaped", HardlinkPolicy::RefuseHardlinks);
+        assert!(
+            matches!(err, Err(SafetyError::Containment { .. })),
+            "safe_write must refuse symlinked ancestor: {err:?}"
+        );
+        assert!(
+            !outside.join("victim.txt").exists(),
+            "outside victim must never be created"
+        );
+
+        // Symlink staying inside root must still be rejected by assert_under_root.
+        fs::create_dir_all(root.join("real")).expect("mkdir real");
+        create_symlink_auto(root.join("real"), &root.join("inner_link"), true)
+            .expect("symlink inner");
+        assert!(
+            matches!(
+                assert_under_root(&root.join("inner_link/f.txt"), &root),
+                Err(SafetyError::Containment { .. })
+            ),
+            "assert_under_root must reject in-root symlink ancestor"
+        );
+        assert!(
+            matches!(
+                assert_ancestors_real(&root.join("inner_link/f.txt"), &root),
+                Err(SafetyError::Containment { .. })
+            ),
+            "assert_ancestors_real must reject symlink ancestor"
+        );
+        // Symlink leaf itself is tolerated by assert_ancestors_real.
+        assert!(
+            assert_ancestors_real(&root.join("inner_link"), &root).is_ok(),
+            "assert_ancestors_real must tolerate symlink leaf"
+        );
+
+        // Hardlink refusal on safe_write vs new-inode safety on write_control.
+        let tracked = root.join("tracked.txt");
+        fs::write(&tracked, "OLD").expect("write tracked");
+        let victim = outside.join("victim");
+        fs::hard_link(&tracked, &victim).expect("hardlink");
+        let tracked_rel = SafeRelPath::new("tracked.txt").expect("rel");
+        assert!(
+            matches!(
+                safe_write(&root, &tracked_rel, b"NEW", HardlinkPolicy::RefuseHardlinks),
+                Err(SafetyError::Hardlink { .. })
+            ),
+            "safe_write must refuse hardlinked target"
+        );
+        assert_eq!(fs::read_to_string(&victim).expect("read"), "OLD");
+
+        let control_rel = SafeRelPath::new("press/press-source.toml").expect("rel");
+        let control = root.join("press/press-source.toml");
+        fs::create_dir_all(control.parent().expect("parent")).expect("mkdir press");
+        fs::write(&control, "OLD").expect("write control");
+        let ctrl_victim = outside.join("ctrl_victim");
+        fs::hard_link(&control, &ctrl_victim).expect("hardlink control");
+        let old_ino = file_identity_nofollow(&control).expect("meta").ino;
+        write_control(&root, &control_rel, "NEW").expect("write_control");
+        assert_eq!(fs::read_to_string(&control).expect("read"), "NEW");
+        assert_eq!(fs::read_to_string(&ctrl_victim).expect("read"), "OLD");
+        assert_ne!(
+            file_identity_nofollow(&control).expect("meta").ino,
+            old_ino,
+            "write_control must allocate a new inode"
+        );
+
+        // chmod_nofollow updates regular file and rejects symlink.
+        chmod_nofollow(&control, 0o640).expect("chmod regular");
         #[cfg(unix)]
-        {
-            symlink(&outside, root.join("link")).expect("symlink outside");
-            let escape = SafeRelPath::new("link/victim.txt").expect("rel");
-            let err = safe_write(&root, &escape, b"escaped", HardlinkPolicy::RefuseHardlinks);
-            assert!(
-                matches!(err, Err(SafetyError::Containment { .. })),
-                "safe_write must refuse symlinked ancestor: {err:?}"
-            );
-            assert!(
-                !outside.join("victim.txt").exists(),
-                "outside victim must never be created"
-            );
-
-            // Symlink staying inside root must still be rejected by assert_under_root.
-            fs::create_dir_all(root.join("real")).expect("mkdir real");
-            symlink(root.join("real"), root.join("inner_link")).expect("symlink inner");
-            assert!(
-                matches!(
-                    assert_under_root(&root.join("inner_link/f.txt"), &root),
-                    Err(SafetyError::Containment { .. })
-                ),
-                "assert_under_root must reject in-root symlink ancestor"
-            );
-            assert!(
-                matches!(
-                    assert_ancestors_real(&root.join("inner_link/f.txt"), &root),
-                    Err(SafetyError::Containment { .. })
-                ),
-                "assert_ancestors_real must reject symlink ancestor"
-            );
-            // Symlink leaf itself is tolerated by assert_ancestors_real.
-            assert!(
-                assert_ancestors_real(&root.join("inner_link"), &root).is_ok(),
-                "assert_ancestors_real must tolerate symlink leaf"
-            );
-
-            // Hardlink refusal on safe_write vs new-inode safety on write_control.
-            let tracked = root.join("tracked.txt");
-            fs::write(&tracked, "OLD").expect("write tracked");
-            let victim = outside.join("victim");
-            fs::hard_link(&tracked, &victim).expect("hardlink");
-            let tracked_rel = SafeRelPath::new("tracked.txt").expect("rel");
-            assert!(
-                matches!(
-                    safe_write(&root, &tracked_rel, b"NEW", HardlinkPolicy::RefuseHardlinks),
-                    Err(SafetyError::Hardlink { .. })
-                ),
-                "safe_write must refuse hardlinked target"
-            );
-            assert_eq!(fs::read_to_string(&victim).expect("read"), "OLD");
-
-            let control_rel = SafeRelPath::new("press/press-source.toml").expect("rel");
-            let control = root.join("press/press-source.toml");
-            fs::create_dir_all(control.parent().expect("parent")).expect("mkdir press");
-            fs::write(&control, "OLD").expect("write control");
-            let ctrl_victim = outside.join("ctrl_victim");
-            fs::hard_link(&control, &ctrl_victim).expect("hardlink control");
-            let old_ino = fs::metadata(&control).expect("meta").ino();
-            write_control(&root, &control_rel, "NEW").expect("write_control");
-            assert_eq!(fs::read_to_string(&control).expect("read"), "NEW");
-            assert_eq!(fs::read_to_string(&ctrl_victim).expect("read"), "OLD");
-            assert_ne!(
-                fs::metadata(&control).expect("meta").ino(),
-                old_ino,
-                "write_control must allocate a new inode"
-            );
-
-            // chmod_nofollow updates regular file and rejects symlink.
-            chmod_nofollow(&control, 0o640).expect("chmod regular");
-            assert_eq!(
-                fs::metadata(&control).expect("meta").permissions().mode() & 0o777,
-                0o640
-            );
-            assert!(
-                matches!(
-                    chmod_nofollow(&root.join("inner_link"), 0o600),
-                    Err(SafetyError::Containment { .. })
-                ),
-                "chmod_nofollow must reject symlink"
-            );
-        }
+        assert_eq!(
+            fs::metadata(&control).expect("meta").permissions().mode() & 0o777,
+            0o640
+        );
+        assert!(
+            matches!(
+                chmod_nofollow(&root.join("inner_link"), 0o600),
+                Err(SafetyError::Containment { .. })
+            ),
+            "chmod_nofollow must reject symlink"
+        );
     }
 
     #[test]
@@ -1653,21 +2569,18 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("dst/f")).expect("read"), "x");
         assert!(!root.join("src").exists(), "old src must be gone");
 
-        #[cfg(unix)]
-        {
-            symlink(&outside, root.join("link")).expect("symlink");
-            fs::create_dir_all(root.join("real")).expect("mkdir real");
-            let err = safe_rename(
-                &root,
-                &SafeRelPath::new("real").expect("real"),
-                &SafeRelPath::new("link/moved").expect("moved"),
-            );
-            assert!(
-                matches!(err, Err(SafetyError::Containment { .. })),
-                "safe_rename must refuse symlinked destination ancestor: {err:?}"
-            );
-            assert!(!outside.join("moved").exists(), "outside must be untouched");
-        }
+        create_symlink_auto(&outside, &root.join("link"), true).expect("symlink");
+        fs::create_dir_all(root.join("real")).expect("mkdir real");
+        let err = safe_rename(
+            &root,
+            &SafeRelPath::new("real").expect("real"),
+            &SafeRelPath::new("link/moved").expect("moved"),
+        );
+        assert!(
+            matches!(err, Err(SafetyError::Containment { .. })),
+            "safe_rename must refuse symlinked destination ancestor: {err:?}"
+        );
+        assert!(!outside.join("moved").exists(), "outside must be untouched");
     }
 
     #[test]
@@ -1746,11 +2659,11 @@ mod tests {
         );
         assert_eq!(
             env.get("GIT_CONFIG_GLOBAL").map(String::as_str),
-            Some("/dev/null")
+            Some(DEVNULL)
         );
         assert_eq!(
             env.get("GIT_CONFIG_SYSTEM").map(String::as_str),
-            Some("/dev/null")
+            Some(DEVNULL)
         );
         assert_eq!(
             env.get("GIT_CONFIG_NOSYSTEM").map(String::as_str),
@@ -1772,7 +2685,7 @@ mod tests {
             "must neutralize fsmonitor"
         );
         assert!(
-            joined.contains("core.hooksPath=/dev/null"),
+            joined.contains(&format!("core.hooksPath={DEVNULL}")),
             "must neutralize hooksPath"
         );
         assert!(
@@ -1821,6 +2734,12 @@ mod tests {
             fs::write(&obj, "loose object").expect("write object");
             #[cfg(unix)]
             fs::set_permissions(&obj, fs::Permissions::from_mode(0o444)).expect("chmod 0444");
+            #[cfg(windows)]
+            {
+                let mut perms = fs::metadata(&obj).expect("meta").permissions();
+                perms.set_readonly(true);
+                fs::set_permissions(&obj, perms).expect("set readonly");
+            }
         }
         assert!(!saved_path.exists(), "sandbox must be removed on Drop");
         assert_eq!(fs::read_to_string(&keep).expect("read keep"), "keep");
@@ -1829,7 +2748,7 @@ mod tests {
             refuse_unsafe_root(Path::new("/"), None).is_err(),
             "filesystem root must be refused"
         );
-        if let Some(home) = env::var_os("HOME") {
+        if let Some(home) = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")) {
             assert!(
                 refuse_unsafe_root(Path::new(&home), None).is_err(),
                 "HOME must be refused"
@@ -1850,12 +2769,11 @@ mod tests {
             refuse_unsafe_root(&base.join("sb"), Some(&base)).is_err(),
             "non-disjoint root under target must be refused"
         );
-        #[cfg(unix)]
         {
             let real = base.join("real_sb");
             fs::create_dir_all(&real).expect("mkdir");
             let link = base.join("link_sb");
-            symlink(&real, &link).expect("symlink");
+            create_symlink_auto(&real, &link, true).expect("symlink");
             assert!(
                 refuse_unsafe_root(&link, None).is_err(),
                 "symlinked sandbox root must be refused"
@@ -1901,36 +2819,36 @@ mod tests {
             "read_regular_nofollow must return NotFound for missing file"
         );
 
+        let link = base.join("l");
+        create_symlink_auto(&reg, &link, false).expect("symlink");
+        assert!(!is_regular_lstat(&link), "symlink must return false");
+        assert!(
+            matches!(
+                read_regular_nofollow(&link),
+                Err(SafetyError::NonRegularFile { .. })
+            ),
+            "read_regular_nofollow must refuse symlink leaf"
+        );
+        assert_eq!(
+            readlink_nofollow(&link).expect("readlink"),
+            reg.to_string_lossy()
+        );
+        assert!(
+            readlink_nofollow(&reg).is_err(),
+            "readlink_nofollow must reject regular file"
+        );
+
+        // Symlink ancestor refusal on read_regular_nofollow and readlink_nofollow.
+        let dir_link = base.join("dir_link");
+        create_symlink_auto(&dir, &dir_link, true).expect("dir symlink");
+        fs::write(dir.join("inner.txt"), "x").expect("write inner");
+        assert!(
+            read_regular_nofollow(&dir_link.join("inner.txt")).is_err(),
+            "read_regular_nofollow must refuse symlink ancestor"
+        );
+
         #[cfg(unix)]
         {
-            let link = base.join("l");
-            symlink(&reg, &link).expect("symlink");
-            assert!(!is_regular_lstat(&link), "symlink must return false");
-            assert!(
-                matches!(
-                    read_regular_nofollow(&link),
-                    Err(SafetyError::NonRegularFile { .. })
-                ),
-                "read_regular_nofollow must refuse symlink leaf"
-            );
-            assert_eq!(
-                readlink_nofollow(&link).expect("readlink"),
-                reg.to_string_lossy()
-            );
-            assert!(
-                readlink_nofollow(&reg).is_err(),
-                "readlink_nofollow must reject regular file"
-            );
-
-            // Symlink ancestor refusal on read_regular_nofollow and readlink_nofollow.
-            let dir_link = base.join("dir_link");
-            symlink(&dir, &dir_link).expect("dir symlink");
-            fs::write(dir.join("inner.txt"), "x").expect("write inner");
-            assert!(
-                read_regular_nofollow(&dir_link.join("inner.txt")).is_err(),
-                "read_regular_nofollow must refuse symlink ancestor"
-            );
-
             // FIFO test via mkfifo command (no unsafe libc call needed in tests).
             let fifo = base.join("pipe");
             if Command::new("mkfifo")
@@ -2222,11 +3140,9 @@ mod tests {
         assert!(super::read_dir_entries_io(&missing).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn dir_fd_cache_enforces_nofollow_containment_and_eviction() {
-        let td = TempDir::new().expect("tempdir");
-        let root = fs::canonicalize(td.path()).expect("canon");
+        let (_td, root) = canonical_tempdir();
         let cache = super::DirFdCache::open(&root).expect("open cache");
 
         assert_eq!(super::parallel_worker_count(10), 1);
@@ -2274,7 +3190,7 @@ mod tests {
         assert!(cache.ensure_dir(Path::new("../bad")).is_err());
 
         // Symlink ancestor refused on both read and ensure_dir.
-        symlink(root.join("a"), root.join("sym_dir")).expect("sym_dir");
+        create_symlink_auto(root.join("a"), &root.join("sym_dir"), true).expect("sym_dir");
         assert!(
             cache
                 .read_regular_nofollow(Path::new("sym_dir/b/one.txt"))
@@ -2324,5 +3240,108 @@ mod tests {
                 .expect("read after evict"),
             b"world"
         );
+    }
+
+    #[test]
+    fn cross_platform_identity_symlink_and_teardown_helpers() {
+        let td = TempDir::new().expect("td");
+        let root = resolve_target_path(Path::new("."), td.path());
+
+        let file = root.join("regular.txt");
+        fs::write(&file, b"hello").expect("write");
+        let hard = root.join("hard.txt");
+        fs::hard_link(&file, &hard).expect("hard_link");
+
+        let id_file = super::file_identity_nofollow(&file).expect("id_file");
+        let id_hard = super::file_identity_follow(&hard).expect("id_hard");
+        assert_eq!(id_file.dev, id_hard.dev);
+        assert_eq!(id_file.ino, id_hard.ino);
+        assert!(id_file.nlink >= 2);
+        assert_eq!(id_file.size, 5);
+
+        let missing = root.join("missing.txt");
+        assert!(matches!(
+            super::file_identity_nofollow(&missing),
+            Err(SafetyError::NotFound { .. })
+        ));
+        assert!(matches!(
+            super::file_identity_follow(&missing),
+            Err(SafetyError::NotFound { .. })
+        ));
+
+        // remove_symlink_io succeeds on symlink and returns SafetyError::Io on missing path.
+        let link = root.join("sym.txt");
+        create_symlink_auto(&file, &link, false).expect("symlink");
+        assert!(super::is_reparse_or_symlink(
+            &fs::symlink_metadata(&link).expect("meta")
+        ));
+        let id_link_nofollow = super::file_identity_nofollow(&link).expect("nofollow link");
+        let id_link_follow = super::file_identity_follow(&link).expect("follow link");
+        assert_eq!(id_link_follow.ino, id_file.ino);
+        assert_ne!(id_link_nofollow.ino, id_file.ino);
+        super::remove_symlink_io(&link, "remove link").expect("remove symlink");
+        assert!(!link.exists());
+        assert!(matches!(
+            super::remove_symlink_io(&missing, "remove missing"),
+            Err(SafetyError::Io { .. })
+        ));
+
+        // resolve_target_path resolves relative targets and non-existent tails cleanly.
+        assert_eq!(
+            resolve_target_path(&root, Path::new("sub/../nested/future.txt")),
+            root.join("nested/future.txt")
+        );
+
+        // make_tree_writable_and_remove handles missing paths, read-only files/dirs, and symlinks.
+        super::make_tree_writable_and_remove(&missing).expect("missing tree noop");
+        let tree = root.join("readonly_tree");
+        let sub = tree.join("inner");
+        fs::create_dir_all(&sub).expect("mkdir");
+        let ro_file = sub.join("locked.txt");
+        fs::write(&ro_file, b"ro").expect("write ro");
+        let ro_link = tree.join("link_to_file");
+        create_symlink_auto(&file, &ro_link, false).expect("ro_link");
+        #[cfg(unix)]
+        {
+            fs::set_permissions(&ro_file, fs::Permissions::from_mode(0o400)).expect("chmod file");
+            fs::set_permissions(&sub, fs::Permissions::from_mode(0o500)).expect("chmod dir");
+        }
+        #[cfg(windows)]
+        {
+            let mut perms = fs::metadata(&ro_file).expect("meta").permissions();
+            perms.set_readonly(true);
+            fs::set_permissions(&ro_file, perms).expect("set readonly");
+        }
+        super::make_tree_writable_and_remove(&tree).expect("teardown readonly tree");
+        assert!(!tree.exists());
+
+        // Containment refusal when path is not literally under root.
+        let other_td = TempDir::new().expect("other td");
+        let other = resolve_target_path(Path::new("."), other_td.path());
+        assert!(matches!(
+            assert_under_root(&other.join("x.txt"), &root),
+            Err(SafetyError::Containment { .. })
+        ));
+        assert!(matches!(
+            super::literal_rel_parts(&other.join("x.txt"), &root, &root),
+            Err(SafetyError::Containment { .. })
+        ));
+
+        #[cfg(unix)]
+        {
+            // open_parent_nofollow rejects relative paths, `..` components, and root-only paths.
+            assert!(matches!(
+                super::open_parent_nofollow(Path::new("relative/file.txt")),
+                Err(SafetyError::Violation { .. })
+            ));
+            assert!(matches!(
+                super::open_parent_nofollow(Path::new("/tmp/../etc/hosts")),
+                Err(SafetyError::Violation { .. })
+            ));
+            assert!(matches!(
+                super::open_parent_nofollow(Path::new("/")),
+                Err(SafetyError::Violation { .. })
+            ));
+        }
     }
 }

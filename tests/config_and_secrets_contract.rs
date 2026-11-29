@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::num::NonZeroU32;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -545,8 +546,11 @@ color = \"auto\"
     assert!(updated.contains("format = \"json\""), "{updated}");
 
     // Verify 0600 mode (R52 AC5).
-    let mode = fs::metadata(&cfg_path).expect("stat").permissions().mode() & 0o7777;
-    assert_eq!(mode, 0o600, "config file must be written at mode 0600");
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(&cfg_path).expect("stat").permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o600, "config file must be written at mode 0600");
+    }
 
     // Verify re-read through typed loader (R52 AC4).
     let parsed: toml::Table = toml::from_str(&updated).expect("re-parse");
@@ -582,8 +586,11 @@ fn secret_policy_precedence_redaction_and_0600_permissions() {
         inspect_file_permissions(&cred_path).expect("inspect"),
         PermissionCheck::Secure
     );
-    let mode = fs::metadata(&cred_path).expect("stat").permissions().mode() & 0o7777;
-    assert_eq!(mode, 0o600);
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(&cred_path).expect("stat").permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o600);
+    }
 
     // Stored tier works cleanly when neither token-file nor env is set.
     let res_stored = resolve_token(&TokenResolutionInputs {
@@ -609,31 +616,34 @@ fn secret_policy_precedence_redaction_and_0600_permissions() {
     assert_eq!(disp_str, "***9876");
 
     // 0644 triggers loose permission warning naming path and chmod 600, never secret (R56 AC2/AC10).
-    fs::set_permissions(&cred_path, fs::Permissions::from_mode(0o644)).expect("chmod 0644");
-    let res_loose = resolve_token(&TokenResolutionInputs {
-        token_file: None,
-        stdin_token: None,
-        env_token: None,
-        store: Some(&store),
-    })
-    .expect("loose permissions must warn, not fail");
-    assert_eq!(res_loose.warnings.len(), 1);
-    let warn_text = res_loose.warnings[0].to_string();
-    assert!(warn_text.contains("credentials.toml"), "{warn_text}");
-    assert!(warn_text.contains("chmod 600"), "{warn_text}");
-    assert!(!warn_text.contains(secret_stored), "{warn_text}");
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&cred_path, fs::Permissions::from_mode(0o644)).expect("chmod 0644");
+        let res_loose = resolve_token(&TokenResolutionInputs {
+            token_file: None,
+            stdin_token: None,
+            env_token: None,
+            store: Some(&store),
+        })
+        .expect("loose permissions must warn, not fail");
+        assert_eq!(res_loose.warnings.len(), 1);
+        let warn_text = res_loose.warnings[0].to_string();
+        assert!(warn_text.contains("credentials.toml"), "{warn_text}");
+        assert!(warn_text.contains("chmod 600"), "{warn_text}");
+        assert!(!warn_text.contains(secret_stored), "{warn_text}");
 
-    // 0700 triggers NO warning (mask is 0o077, not == 0o600).
-    fs::set_permissions(&cred_path, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
-    let res_700 = resolve_token(&TokenResolutionInputs {
-        token_file: None,
-        stdin_token: None,
-        env_token: None,
-        store: Some(&store),
-    })
-    .expect("0700 resolve");
-    assert!(res_700.warnings.is_empty());
-    fs::set_permissions(&cred_path, fs::Permissions::from_mode(0o600)).expect("chmod 0600");
+        // 0700 triggers NO warning (mask is 0o077, not == 0o600).
+        fs::set_permissions(&cred_path, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+        let res_700 = resolve_token(&TokenResolutionInputs {
+            token_file: None,
+            stdin_token: None,
+            env_token: None,
+            store: Some(&store),
+        })
+        .expect("0700 resolve");
+        assert!(res_700.warnings.is_empty());
+        fs::set_permissions(&cred_path, fs::Permissions::from_mode(0o600)).expect("chmod 0600");
+    }
 
     // Middle rung: TPRESS_TOKEN outranks stored credential (R56 AC4).
     let res_env = resolve_token(&TokenResolutionInputs {
@@ -650,6 +660,7 @@ fn secret_policy_precedence_redaction_and_0600_permissions() {
     // Top rung: --token-file outranks TPRESS_TOKEN and stored credential (R56 AC4).
     let tok_file = tmp.path().join("my.tok");
     write_file(&tok_file, &format!("{secret_file}\n"));
+    #[cfg(unix)]
     fs::set_permissions(&tok_file, fs::Permissions::from_mode(0o600)).expect("chmod 0600");
     let res_file = resolve_token(&TokenResolutionInputs {
         token_file: Some(&tok_file),

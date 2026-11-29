@@ -6,7 +6,6 @@
 //! -> post-press language guard -> private-sandbox `verify` gate -> source-config + receipt.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -33,10 +32,11 @@ use template_press_rs::{
     removal_receipt_text, removal_rules_view, removed_files_from_receipt, render_edit_plan,
     render_frozen_remove_plan, render_ignored_languages, render_leak_report,
     render_regenerate_plan, render_reset_plan, render_source_config, render_stale,
-    render_undeclared, restore_control_files, revalidate_substitution_table, scrubbed_git_env,
-    shell_join, snapshot_control_files, snapshot_visibility_state, translate_removal_plan,
-    validate_control_files, validate_keep_names, validate_removal_conflicts, validate_removal_plan,
-    validate_reset_visibility, validate_visibility_state, write_control, write_receipt,
+    render_undeclared, resolve_target_path, restore_control_files, revalidate_substitution_table,
+    scrubbed_git_env, shell_join, snapshot_control_files, snapshot_visibility_state,
+    translate_removal_plan, validate_control_files, validate_keep_names,
+    validate_removal_conflicts, validate_removal_plan, validate_reset_visibility,
+    validate_visibility_state, write_control, write_receipt,
 };
 
 use crate::exit::Exit;
@@ -65,12 +65,7 @@ pub(crate) struct RebrandOptions<'a> {
 }
 
 fn resolve_path(cwd: &Path, raw: &Path) -> PathBuf {
-    let joined = if raw.is_absolute() {
-        raw.to_path_buf()
-    } else {
-        cwd.join(raw)
-    };
-    fs::canonicalize(&joined).unwrap_or(joined)
+    resolve_target_path(cwd, raw)
 }
 
 fn fail(stderr: &mut dyn Write, msg: &str) -> Exit {
@@ -435,14 +430,12 @@ enum ResolveOutcome {
     EarlyExit(Exit),
 }
 
-#[cfg(unix)]
 struct ClosureRefusal<'a> {
     source_prefix: &'a str,
     findings: &'a [(String, String)],
     phase: &'a str,
 }
 
-#[cfg(unix)]
 fn extract_closure_refusal(err: &anyhow::Error) -> Option<ClosureRefusal<'_>> {
     if let Some(SubstitutionError::Safety(SafetyError::RenameClosureUnauthorized {
         source_prefix,
@@ -471,7 +464,6 @@ fn extract_closure_refusal(err: &anyhow::Error) -> Option<ClosureRefusal<'_>> {
     None
 }
 
-#[cfg(unix)]
 #[expect(
     clippy::too_many_arguments,
     reason = "mirrors Python cli._resolve_source parameters directly"
@@ -806,7 +798,6 @@ pub(crate) fn display_name_problem(source: &Identity, dest: &Identity) -> Option
     None
 }
 
-#[cfg(unix)]
 fn load_rules_and_removal_receipt(target: &Path) -> Result<(SelectedRules, Option<String>)> {
     let selected = load_selected_rules(target, None)?;
     let receipt_text = removal_receipt_text(target, &selected.rules)?;
@@ -912,7 +903,6 @@ fn preflight_directory_receipt(
     Ok(())
 }
 
-#[cfg(unix)]
 fn pressed_tree_fails_verify(
     target: &Path,
     dest: &Identity,
@@ -974,7 +964,6 @@ fn pressed_tree_fails_verify(
     true
 }
 
-#[cfg(unix)]
 #[expect(
     clippy::too_many_arguments,
     reason = "mirrors Python cli._press orchestration boundary directly"
@@ -1267,7 +1256,6 @@ fn run_press_apply(
 }
 
 /// Execute `tpress rebrand`.
-#[cfg(unix)]
 pub(crate) fn run_rebrand(
     cwd: &Path,
     opts: &RebrandOptions<'_>,
@@ -1803,9 +1791,7 @@ mod tests {
 
         // Exercise execute_apply error rollback path via a failing [[regenerate]] command.
         let tmp = tempfile::tempdir().expect("tempdir");
-        let repo = std::fs::canonicalize(tmp.path())
-            .expect("canon")
-            .join("repo");
+        let repo = super::resolve_path(Path::new("."), tmp.path()).join("repo");
         std::fs::create_dir_all(repo.join("press")).expect("press dir");
         std::fs::write(
             repo.join("press/press-source.toml"),
@@ -1820,14 +1806,15 @@ mod tests {
             ),
         )
         .expect("source");
+        let fail_cmd = if cfg!(windows) {
+            "[\"cmd\", \"/C\", \"exit /b 7\"]"
+        } else {
+            "[\"sh\", \"-c\", \"exit 7\"]"
+        };
         std::fs::write(
             repo.join("press/press-rules.toml"),
-            concat!(
-                "[rules]\n",
-                "extra_exclude_files = [\"gen.txt\"]\n\n",
-                "[[regenerate]]\n",
-                "file = \"gen.txt\"\n",
-                "command = [\"sh\", \"-c\", \"exit 7\"]\n",
+            format!(
+                "[rules]\nextra_exclude_files = [\"gen.txt\"]\n\n[[regenerate]]\nfile = \"gen.txt\"\ncommand = {fail_cmd}\n"
             ),
         )
         .expect("rules");
@@ -1889,6 +1876,107 @@ mod tests {
         assert!(
             err_text.contains("lockfile regeneration failed"),
             "got: {err_text}"
+        );
+
+        // Exercise execute_apply Err(...) rollback path (restoring control files + incomplete hint)
+        // by having [[regenerate]] drop an undeclared manifest that triggers check_target_languages.
+        let tmp2 = tempfile::tempdir().expect("tempdir 2");
+        let repo2 = super::resolve_path(Path::new("."), tmp2.path()).join("repo2");
+        std::fs::create_dir_all(repo2.join("press")).expect("press dir");
+        std::fs::write(
+            repo2.join("press/press-source.toml"),
+            concat!(
+                "[identity]\n",
+                "owner = \"demolabs\"\n",
+                "repo_name = \"demo-pkg\"\n",
+                "package_name = \"demo_pkg\"\n",
+                "app_name = \"dp\"\n",
+                "author = \"Demo Labs\"\n",
+                "email = \"demo@example.com\"\n",
+            ),
+        )
+        .expect("source");
+        let drop_pkg_cmd = if cfg!(windows) {
+            "[\"cmd\", \"/C\", \"echo not-json > package.json\"]"
+        } else {
+            "[\"sh\", \"-c\", \"echo not-json > package.json\"]"
+        };
+        std::fs::write(
+            repo2.join("press/press-rules.toml"),
+            format!(
+                "[rules]\nlanguages = [\"python\"]\nextra_exclude_files = [\"gen.txt\"]\n\n[[regenerate]]\nfile = \"gen.txt\"\ncommand = {drop_pkg_cmd}\n"
+            ),
+        )
+        .expect("rules");
+        std::fs::write(
+            repo2.join("pyproject.toml"),
+            "[project]\nname = \"demo-pkg\"\n",
+        )
+        .expect("pyproject");
+        std::fs::create_dir_all(repo2.join("src/demo_pkg")).expect("pkg dir");
+        std::fs::write(repo2.join("src/demo_pkg/__init__.py"), "# demo_pkg\n").expect("init py");
+        std::fs::write(repo2.join("gen.txt"), "acme-tool\n").expect("gen");
+        for args in [
+            vec!["init", "-q"],
+            vec!["config", "user.email", "t@example.com"],
+            vec!["config", "user.name", "Test"],
+            vec!["add", "."],
+            vec!["commit", "-q", "-m", "init"],
+        ] {
+            let st = std::process::Command::new("git")
+                .env_clear()
+                .envs(scrubbed_git_env(None, None))
+                .args(git_hardening_args())
+                .args(&args)
+                .current_dir(&repo2)
+                .status()
+                .expect("git");
+            assert!(st.success(), "git {args:?}");
+        }
+        let parent2 = repo2.parent().expect("parent2");
+        let answers2 = parent2.join("answers.toml");
+        std::fs::write(
+            &answers2,
+            concat!(
+                "[answers]\n",
+                "owner = \"acmelabs\"\n",
+                "repo_name = \"acme-tool\"\n",
+                "package_name = \"acme_tool\"\n",
+                "app_name = \"at\"\n",
+                "author = \"Acme Labs\"\n",
+                "email = \"acme@example.com\"\n",
+            ),
+        )
+        .expect("answers2");
+        let mut out2 = Vec::new();
+        let mut err2 = Vec::new();
+        let exit2 = run_rebrand(
+            parent2,
+            &RebrandOptions {
+                target: Path::new("repo2"),
+                answers_config: Some(Path::new("answers.toml")),
+                source_config: None,
+                accept_discovery: false,
+                accept_origin_mismatch: false,
+                dry_run: false,
+                force: false,
+                allow_dirty: false,
+                diagnostics_json: false,
+                verbose: false,
+            },
+            &mut out2,
+            &mut err2,
+        );
+        let out2_text = String::from_utf8(out2).expect("utf8 out2");
+        let err2_text = String::from_utf8(err2).expect("utf8 err2");
+        assert_eq!(
+            exit2,
+            Exit::Runtime,
+            "stdout2: {out2_text}\nstderr2: {err2_text}"
+        );
+        assert!(
+            err2_text.contains("PARTIALLY rewritten"),
+            "expected partial rewrite hint, got: {err2_text}"
         );
     }
 }

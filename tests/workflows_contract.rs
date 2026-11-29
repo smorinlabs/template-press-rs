@@ -13,18 +13,24 @@
 //! - R18/R86/1b-A: credential-preflight gating with positive predicates and security guards on all
 //!   Claude, Codex, and Muse audit-triage workflows
 
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(unix)]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(unix)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
 struct TempDir {
     path: PathBuf,
 }
 
+#[cfg(unix)]
 impl TempDir {
     fn new(prefix: &str) -> Self {
         let nanos = SystemTime::now()
@@ -41,6 +47,7 @@ impl TempDir {
     }
 }
 
+#[cfg(unix)]
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
@@ -181,6 +188,7 @@ fn parse_job_needs(yaml: &str, target_job: &str) -> Vec<String> {
     needs
 }
 
+#[cfg(unix)]
 fn extract_marked_block(text: &str, begin: &str, end: &str) -> String {
     let mut collecting = false;
     let mut lines = Vec::new();
@@ -219,6 +227,7 @@ fn extract_marked_block(text: &str, begin: &str, end: &str) -> String {
         .join("\n")
 }
 
+#[cfg(unix)]
 const INHERITED_GIT_ENV_VARS: &[&str] = &[
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -229,6 +238,7 @@ const INHERITED_GIT_ENV_VARS: &[&str] = &[
     "GIT_PREFIX",
 ];
 
+#[cfg(unix)]
 fn git_cmd(dir: &Path, args: &[&str]) -> String {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "commit.gpgSign=false"])
@@ -251,6 +261,7 @@ fn git_cmd(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+#[cfg(unix)]
 fn run_plan_detector(
     detector_body: &str,
     repo_dir: &Path,
@@ -348,6 +359,7 @@ fn expected_p10_workflows_and_supporting_files_exist_and_shellcheck_retired() {
         );
     }
 
+    #[cfg(unix)]
     for exec_script in [
         "scripts/check-workflow-permissions.sh",
         "scripts/check-action-pin-comments.sh",
@@ -366,20 +378,23 @@ fn expected_p10_workflows_and_supporting_files_exist_and_shellcheck_retired() {
 #[test]
 fn workflow_permissions_hardening_r08_and_script_controls() {
     let root = repo_root();
-    let script = root.join("scripts/check-workflow-permissions.sh");
 
     // 1. Live repository tree must pass R08 permissions guard.
-    let live = Command::new("bash")
-        .arg(&script)
-        .current_dir(&root)
-        .output()
-        .expect("run scripts/check-workflow-permissions.sh");
-    assert!(
-        live.status.success(),
-        "check-workflow-permissions.sh failed on repo:\nstdout={}\nstderr={}",
-        String::from_utf8_lossy(&live.stdout),
-        String::from_utf8_lossy(&live.stderr)
-    );
+    #[cfg(unix)]
+    {
+        let script = root.join("scripts/check-workflow-permissions.sh");
+        let live = Command::new("bash")
+            .arg(&script)
+            .current_dir(&root)
+            .output()
+            .expect("run scripts/check-workflow-permissions.sh");
+        assert!(
+            live.status.success(),
+            "check-workflow-permissions.sh failed on repo:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&live.stdout),
+            String::from_utf8_lossy(&live.stderr)
+        );
+    }
 
     // 2. Every non-exempt workflow declares column-0 `permissions: {}` and sets
     //    `persist-credentials: false` on every `actions/checkout` step.
@@ -420,104 +435,108 @@ fn workflow_permissions_hardening_r08_and_script_controls() {
     }
 
     // 3. Negative and exemption controls on check-workflow-permissions.sh.
-    let tmp = TempDir::new("r08-perm-controls");
-    let wf_dir = tmp.path().join(".github/workflows");
-    fs::create_dir_all(&wf_dir).unwrap();
+    #[cfg(unix)]
+    {
+        let script = root.join("scripts/check-workflow-permissions.sh");
+        let tmp = TempDir::new("r08-perm-controls");
+        let wf_dir = tmp.path().join(".github/workflows");
+        fs::create_dir_all(&wf_dir).unwrap();
 
-    // Missing top-level permissions: {}
-    fs::write(
-        wf_dir.join("bad-top.yml"),
-        "name: Bad\non: push\npermissions:\n  contents: read\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
-    )
-    .unwrap();
-    let bad_top = Command::new("bash")
-        .args([script.to_str().unwrap(), wf_dir.to_str().unwrap()])
-        .output()
+        // Missing top-level permissions: {}
+        fs::write(
+            wf_dir.join("bad-top.yml"),
+            "name: Bad\non: push\npermissions:\n  contents: read\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
+        )
         .unwrap();
-    assert!(
-        !bad_top.status.success(),
-        "top-level non-empty permissions must fail check-workflow-permissions.sh"
-    );
-    fs::remove_file(wf_dir.join("bad-top.yml")).unwrap();
-
-    // Uncommented persist-credentials: true, 'true', True, expression, and flow-style map
-    for (case_name, with_block) in [
-        (
-            "bare-true",
-            "        with:\n          persist-credentials: true",
-        ),
-        (
-            "quoted-true",
-            "        with:\n          persist-credentials: 'true'",
-        ),
-        (
-            "cap-true",
-            "        with:\n          persist-credentials: True",
-        ),
-        (
-            "expr",
-            "        with:\n          persist-credentials: ${{ inputs.persist }}",
-        ),
-        ("flow-map", "        with: { persist-credentials: false }"),
-    ] {
-        let body = format!(
-            "name: Bad\non: push\npermissions: {{}}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n{with_block}\n"
-        );
-        let p = wf_dir.join(format!("{case_name}.yml"));
-        fs::write(&p, body).unwrap();
-        let res = Command::new("bash")
+        let bad_top = Command::new("bash")
             .args([script.to_str().unwrap(), wf_dir.to_str().unwrap()])
             .output()
             .unwrap();
         assert!(
-            !res.status.success(),
-            "R08 negative case `{case_name}` must fail check-workflow-permissions.sh"
+            !bad_top.status.success(),
+            "top-level non-empty permissions must fail check-workflow-permissions.sh"
         );
-        fs::remove_file(&p).unwrap();
+        fs::remove_file(wf_dir.join("bad-top.yml")).unwrap();
+
+        // Uncommented persist-credentials: true, 'true', True, expression, and flow-style map
+        for (case_name, with_block) in [
+            (
+                "bare-true",
+                "        with:\n          persist-credentials: true",
+            ),
+            (
+                "quoted-true",
+                "        with:\n          persist-credentials: 'true'",
+            ),
+            (
+                "cap-true",
+                "        with:\n          persist-credentials: True",
+            ),
+            (
+                "expr",
+                "        with:\n          persist-credentials: ${{ inputs.persist }}",
+            ),
+            ("flow-map", "        with: { persist-credentials: false }"),
+        ] {
+            let body = format!(
+                "name: Bad\non: push\npermissions: {{}}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n{with_block}\n"
+            );
+            let p = wf_dir.join(format!("{case_name}.yml"));
+            fs::write(&p, body).unwrap();
+            let res = Command::new("bash")
+                .args([script.to_str().unwrap(), wf_dir.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(
+                !res.status.success(),
+                "R08 negative case `{case_name}` must fail check-workflow-permissions.sh"
+            );
+            fs::remove_file(&p).unwrap();
+        }
+
+        // Commented exception `persist-credentials: true # needed for push` passes.
+        fs::write(
+            wf_dir.join("good-exception.yml"),
+            "name: Good\non: push\npermissions: {}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          persist-credentials: true # needed for git push step\n",
+        )
+        .unwrap();
+        let good_ex = Command::new("bash")
+            .args([script.to_str().unwrap(), wf_dir.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            good_ex.status.success(),
+            "commented persist-credentials exception must pass: stderr={}",
+            String::from_utf8_lossy(&good_ex.stderr)
+        );
+        fs::remove_file(wf_dir.join("good-exception.yml")).unwrap();
+
+        // Exact-name exemption for difftree-pr-comment.yml only.
+        let difftree = fs::read_to_string(root.join(".github/workflows/difftree-pr-comment.yml"))
+            .expect("read difftree");
+        fs::write(wf_dir.join("difftree-pr-comment.yml"), &difftree).unwrap();
+        let exempt_ok = Command::new("bash")
+            .args([script.to_str().unwrap(), wf_dir.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            exempt_ok.status.success(),
+            "difftree-pr-comment.yml must be exempt by exact basename"
+        );
+        fs::rename(
+            wf_dir.join("difftree-pr-comment.yml"),
+            wf_dir.join("not-difftree.yml"),
+        )
+        .unwrap();
+        let renamed_fail = Command::new("bash")
+            .args([script.to_str().unwrap(), wf_dir.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            !renamed_fail.status.success(),
+            "same bytes under another basename must NOT be exempt"
+        );
     }
-
-    // Commented exception `persist-credentials: true # needed for push` passes.
-    fs::write(
-        wf_dir.join("good-exception.yml"),
-        "name: Good\non: push\npermissions: {}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          persist-credentials: true # needed for git push step\n",
-    )
-    .unwrap();
-    let good_ex = Command::new("bash")
-        .args([script.to_str().unwrap(), wf_dir.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(
-        good_ex.status.success(),
-        "commented persist-credentials exception must pass: stderr={}",
-        String::from_utf8_lossy(&good_ex.stderr)
-    );
-    fs::remove_file(wf_dir.join("good-exception.yml")).unwrap();
-
-    // Exact-name exemption for difftree-pr-comment.yml only.
-    let difftree = fs::read_to_string(root.join(".github/workflows/difftree-pr-comment.yml"))
-        .expect("read difftree");
-    fs::write(wf_dir.join("difftree-pr-comment.yml"), &difftree).unwrap();
-    let exempt_ok = Command::new("bash")
-        .args([script.to_str().unwrap(), wf_dir.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(
-        exempt_ok.status.success(),
-        "difftree-pr-comment.yml must be exempt by exact basename"
-    );
-    fs::rename(
-        wf_dir.join("difftree-pr-comment.yml"),
-        wf_dir.join("not-difftree.yml"),
-    )
-    .unwrap();
-    let renamed_fail = Command::new("bash")
-        .args([script.to_str().unwrap(), wf_dir.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(
-        !renamed_fail.status.success(),
-        "same bytes under another basename must NOT be exempt"
-    );
 }
 
 #[test]
@@ -540,18 +559,21 @@ fn third_party_action_pinning_r20_and_comment_script_controls() {
     }
 
     // 2. Live repo passes check-action-pin-comments.sh.
-    let script = root.join("scripts/check-action-pin-comments.sh");
-    let live = Command::new("bash")
-        .arg(&script)
-        .current_dir(&root)
-        .output()
-        .expect("run scripts/check-action-pin-comments.sh");
-    assert!(
-        live.status.success(),
-        "check-action-pin-comments.sh failed on repo:\nstdout={}\nstderr={}",
-        String::from_utf8_lossy(&live.stdout),
-        String::from_utf8_lossy(&live.stderr)
-    );
+    #[cfg(unix)]
+    {
+        let script = root.join("scripts/check-action-pin-comments.sh");
+        let live = Command::new("bash")
+            .arg(&script)
+            .current_dir(&root)
+            .output()
+            .expect("run scripts/check-action-pin-comments.sh");
+        assert!(
+            live.status.success(),
+            "check-action-pin-comments.sh failed on repo:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&live.stdout),
+            String::from_utf8_lossy(&live.stderr)
+        );
+    }
 
     // 3. Every active non-actions/non-github `uses:` across all workflows is full-SHA pinned
     //    with a `# v?[0-9]+(\.[0-9]+)*` release comment (except exempt difftree-pr-comment.yml).
@@ -618,66 +640,70 @@ fn third_party_action_pinning_r20_and_comment_script_controls() {
     }
 
     // 4. Positive and negative controls on check-action-pin-comments.sh.
-    let tmp = TempDir::new("r20-pin-controls");
-    let wf_dir = tmp.path().join(".github/workflows");
-    fs::create_dir_all(&wf_dir).unwrap();
+    #[cfg(unix)]
+    {
+        let script = root.join("scripts/check-action-pin-comments.sh");
+        let tmp = TempDir::new("r20-pin-controls");
+        let wf_dir = tmp.path().join(".github/workflows");
+        fs::create_dir_all(&wf_dir).unwrap();
 
-    for (case_name, uses_line, expect_ok) in [
-        (
-            "valid-semver",
-            "      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2",
-            true,
-        ),
-        (
-            "valid-major",
-            "      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1",
-            true,
-        ),
-        (
-            "valid-no-v",
-            "      - uses: foo/bar@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # 2.7.0",
-            true,
-        ),
-        (
-            "missing-comment",
-            "      - uses: foo/bar@6323deb102c322ba6fcbdcafc7e3dddab59af2b6",
-            false,
-        ),
-        (
-            "prose-comment",
-            "      - uses: foo/bar@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # pinned by hand",
-            false,
-        ),
-        (
-            "extra-suffix",
-            "      - uses: foo/bar@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v1; CLI 2.1",
-            false,
-        ),
-        (
-            "no-space-after-hash",
-            "      - uses: foo/bar@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 #v1.0.0",
-            false,
-        ),
-    ] {
-        let p = wf_dir.join(format!("{case_name}.yml"));
-        fs::write(
-            &p,
-            format!("name: Test\non: push\npermissions: {{}}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n{uses_line}\n"),
-        )
-        .unwrap();
-        let res = Command::new("bash")
-            .args([script.to_str().unwrap(), wf_dir.to_str().unwrap()])
-            .output()
+        for (case_name, uses_line, expect_ok) in [
+            (
+                "valid-semver",
+                "      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2",
+                true,
+            ),
+            (
+                "valid-major",
+                "      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1",
+                true,
+            ),
+            (
+                "valid-no-v",
+                "      - uses: foo/bar@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # 2.7.0",
+                true,
+            ),
+            (
+                "missing-comment",
+                "      - uses: foo/bar@6323deb102c322ba6fcbdcafc7e3dddab59af2b6",
+                false,
+            ),
+            (
+                "prose-comment",
+                "      - uses: foo/bar@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # pinned by hand",
+                false,
+            ),
+            (
+                "extra-suffix",
+                "      - uses: foo/bar@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v1; CLI 2.1",
+                false,
+            ),
+            (
+                "no-space-after-hash",
+                "      - uses: foo/bar@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 #v1.0.0",
+                false,
+            ),
+        ] {
+            let p = wf_dir.join(format!("{case_name}.yml"));
+            fs::write(
+                &p,
+                format!("name: Test\non: push\npermissions: {{}}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n{uses_line}\n"),
+            )
             .unwrap();
-        assert_eq!(
-            res.status.success(),
-            expect_ok,
-            "R20 pin comment control `{case_name}` expected ok={expect_ok}, got {:?}\nstdout={}\nstderr={}",
-            res.status.code(),
-            String::from_utf8_lossy(&res.stdout),
-            String::from_utf8_lossy(&res.stderr)
-        );
-        fs::remove_file(&p).unwrap();
+            let res = Command::new("bash")
+                .args([script.to_str().unwrap(), wf_dir.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert_eq!(
+                res.status.success(),
+                expect_ok,
+                "R20 pin comment control `{case_name}` expected ok={expect_ok}, got {:?}\nstdout={}\nstderr={}",
+                res.status.code(),
+                String::from_utf8_lossy(&res.stdout),
+                String::from_utf8_lossy(&res.stderr)
+            );
+            fs::remove_file(&p).unwrap();
+        }
     }
 }
 
@@ -699,8 +725,11 @@ fn runner_labels_follow_r09_hosted_literals() {
             if let Some(rest) = trimmed.strip_prefix("runs-on:") {
                 let value = rest.split('#').next().unwrap_or("").trim();
                 assert!(
-                    matches!(value, "ubuntu-latest" | "macos-latest" | "${{ matrix.os }}"),
-                    "{name}:{} disallowed runs-on label `{value}` (R09 allows only ubuntu-latest, macos-latest, or `${{{{ matrix.os }}}}`)",
+                    matches!(
+                        value,
+                        "ubuntu-latest" | "macos-latest" | "windows-latest" | "${{ matrix.os }}"
+                    ),
+                    "{name}:{} disallowed runs-on label `{value}` (R09 allows only ubuntu-latest, macos-latest, windows-latest, or `${{{{ matrix.os }}}}`)",
                     idx + 1
                 );
             }
@@ -708,6 +737,7 @@ fn runner_labels_follow_r09_hosted_literals() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
     let root = repo_root();

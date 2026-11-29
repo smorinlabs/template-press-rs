@@ -110,26 +110,18 @@ pub use rebrand::clean::{
 };
 #[cfg(feature = "config")]
 pub use rebrand::discovery::{
-    Discovered, cargo_proposal, cargo_role_table, cargo_table_hint, manifest_warnings, mismatches,
-    node_proposal,
+    Discovered, cargo_problems, cargo_proposal, cargo_role_table, cargo_table_hint, cargo_warnings,
+    discover, manifest_warnings, mismatches, node_proposal,
 };
-#[cfg(all(feature = "config", unix))]
-pub use rebrand::discovery::{cargo_problems, cargo_warnings, discover};
-#[cfg(all(feature = "config", unix))]
-pub use rebrand::doctor::find_leaks;
 #[cfg(feature = "config")]
-pub use rebrand::doctor::{FindLeaksOptions, Leak, render_leak_report};
+pub use rebrand::doctor::{FindLeaksOptions, Leak, find_leaks, render_leak_report};
 #[cfg(feature = "config")]
 pub use rebrand::engine::{
     ApplyOptions, ApplyReport, CONTROL_MARKERS, PathEntry, PathEntryKind, Plan, PlanItem,
-    PlanItemKind, PrefixCounts, RenamePreflight, prefix_only_warnings, removal_coverage_warnings,
-    rendered_replace_rules, replacement_pairs,
-};
-#[cfg(all(feature = "config", unix))]
-pub use rebrand::engine::{
-    apply, apply_with_options, build_plan, build_plan_with_snapshot, copy_paths, iter_target_files,
-    preflight_rename_noreplace, preflight_rename_noreplace_map, rewrite_paths, scan_paths,
-    stray_press_dirs,
+    PlanItemKind, PrefixCounts, RenamePreflight, apply, apply_with_options, build_plan,
+    build_plan_with_snapshot, copy_paths, iter_target_files, prefix_only_warnings,
+    preflight_rename_noreplace, preflight_rename_noreplace_map, removal_coverage_warnings,
+    rendered_replace_rules, replacement_pairs, rewrite_paths, scan_paths, stray_press_dirs,
 };
 pub use rebrand::identity::{
     CARGO_BIN_ENV_TAG, CARGO_BIN_EXE_PREFIX, CARGO_EXACT_PREFIX, CARGO_IDENT_PREFIX,
@@ -146,13 +138,10 @@ pub use rebrand::identity::{
 pub use rebrand::ignores::{Ignore, apply_ignores, build_forward_map};
 pub use rebrand::inventory::{
     GitConfigInput, IndexKind, SurfaceEntry, SurfaceSnapshot, VisibilityInput, VisibilityOrigin,
-    WorktreeKind, core_excludes_from_snapshot, gitlink_path_strings, listed_paths,
+    WorktreeKind, capture_surface_snapshot, core_excludes_from_snapshot, gitlink_path_strings,
+    ignored_directories, listed_paths, parse_ls_files, rewrite_surface_texts,
     select_content_rewrite_entries, select_copy_entries, select_inline_doctor_entries,
     select_rename_entries, select_symlink_entries, select_verifier_entries, tracked_path_strings,
-};
-#[cfg(unix)]
-pub use rebrand::inventory::{
-    capture_surface_snapshot, ignored_directories, parse_ls_files, rewrite_surface_texts,
 };
 pub use rebrand::keep_names::{
     DestOrigin, KeepCheck, RewrittenForms, RowTokenMatcher, Span, UndeclaredName,
@@ -187,49 +176,39 @@ pub use rebrand::press_config::{
     PressConfigError, SOURCE_CONFIG_REL, assert_control_real, cargo_names_lines, load_answers,
     load_identity_toml, load_source_config, render_source_config, toml_string,
 };
-#[cfg(all(feature = "config", unix))]
-pub use rebrand::receipt::read_receipt;
 #[cfg(feature = "config")]
 pub use rebrand::receipt::{
     OriginDecision, RECEIPT_REL, REMOVE_HISTORY_MAX_BYTES, REMOVE_HISTORY_MAX_DIRS,
     REMOVE_HISTORY_MAX_MEMBERS, REMOVE_HISTORY_MAX_TEXT_BYTES, ReceiptData,
     accepted_origin_from_receipt, directory_history_from_receipt, invalidate_receipt,
-    preflight_receipt, receipt_binding_problem, receipt_present, removed_files_from_receipt,
-    selected_directory_history, validate_directory_history, write_receipt,
+    preflight_receipt, read_receipt, receipt_binding_problem, receipt_present,
+    removed_files_from_receipt, selected_directory_history, validate_directory_history,
+    write_receipt,
 };
 #[cfg(feature = "config")]
 pub use rebrand::regen::{
     COMMAND_ENV_BASE, EditPlan, GitVisibilityState, RegenerationPlan, ScanContext,
-    changed_identity_pairs, command_env, final_validation_pass, has_uncommitted_changes,
-    plan_edits, plan_regenerate_commands, render_edit_plan, render_regenerate_plan,
-    resolve_executable, restore_control_files, scan_regenerated_output, snapshot_control_files,
-    stale_argv_elements, validate_control_files,
-};
-#[cfg(all(feature = "config", unix))]
-pub use rebrand::regen::{
-    execute_edits, execute_regenerations, preflight_edit_targets, preflight_excluded_files,
-    preflight_regenerate_outputs, snapshot_visibility_state, tracked_paths,
-    validate_visibility_state,
+    changed_identity_pairs, command_env, execute_edits, execute_regenerations,
+    final_validation_pass, has_uncommitted_changes, plan_edits, plan_regenerate_commands,
+    preflight_edit_targets, preflight_excluded_files, preflight_regenerate_outputs,
+    render_edit_plan, render_regenerate_plan, resolve_executable, restore_control_files,
+    scan_regenerated_output, snapshot_control_files, snapshot_visibility_state,
+    stale_argv_elements, tracked_paths, validate_control_files, validate_visibility_state,
 };
 pub use rebrand::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
 #[cfg(feature = "config")]
 pub use rebrand::remove::{
     RemovalReceiptMetadata, RemoveMode, RemovePreview, apply_removal_plan, apply_removals,
-    frozen_remove_command_conflicts, removal_receipt_metadata, removal_rules_view,
+    frozen_remove_command_conflicts, plan_removals, plan_removals_with_snapshot,
+    preflight_remove_targets, removal_receipt_metadata, removal_receipt_text, removal_rules_view,
     remove_command_conflicts, render_frozen_remove_plan, render_remove_plan,
     translate_removal_plan, validate_removal_conflicts, validate_removal_plan,
 };
-#[cfg(all(feature = "config", unix))]
-pub use rebrand::remove::{
-    plan_removals, plan_removals_with_snapshot, preflight_remove_targets, removal_receipt_text,
-};
 #[cfg(feature = "config")]
 pub use rebrand::reset::{
-    ResetPreview, VERBOSE_PREVIEW_LINES, load_stub_content, read_reset_target_text,
-    render_reset_plan, scan_reset_path, scan_stub_text,
+    ResetPreview, VERBOSE_PREVIEW_LINES, apply_resets, load_stub_content, preflight_reset_targets,
+    read_reset_target_text, render_reset_plan, scan_reset_path, scan_stub_text,
 };
-#[cfg(all(feature = "config", unix))]
-pub use rebrand::reset::{apply_resets, preflight_reset_targets};
 #[cfg(feature = "config")]
 pub use rebrand::rules::{
     ALLOWED_PLACEHOLDERS, CargoSplit, CleanRule, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_FILES,
@@ -244,43 +223,41 @@ pub use rebrand::rust_text::{
     span_within, split_rust_replacements, string_at, string_role,
 };
 pub use rebrand::safety::{
-    FsyncPolicy, GIT_ENV_UNSET, HardlinkPolicy, OwnedSandbox, SafeRelPath, SafetyError,
-    assert_ancestors_real, assert_under_root, closure_remedy_argv, git_hardening_args,
-    is_regular_lstat, refuse_unsafe_root, rename_noreplace_best_effort,
-    require_rename_noreplace_host_support, safe_mkdir, safe_rename, safe_write,
-    safe_write_with_sync, scrubbed_git_env, write_control,
+    DEVNULL, FileIdentity, FsyncPolicy, GIT_ENV_UNSET, HardlinkPolicy, OwnedSandbox, SafeRelPath,
+    SafetyError, assert_ancestors_real, assert_under_root, chmod_nofollow, closure_remedy_argv,
+    file_identity_follow, file_identity_nofollow, git_hardening_args, is_regular_lstat,
+    is_reparse_or_symlink, read_regular_nofollow, readlink_nofollow, refuse_unsafe_root,
+    rename_noreplace_best_effort, require_rename_noreplace_host_support, resolve_target_path,
+    safe_mkdir, safe_rename, safe_write, safe_write_with_sync, scrubbed_git_env, write_control,
 };
-#[cfg(unix)]
-pub use rebrand::safety::{chmod_nofollow, read_regular_nofollow, readlink_nofollow};
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows"
+))]
 pub use rebrand::safety::{rename_noreplace, require_rename_noreplace_support};
 #[cfg(feature = "config")]
-pub use rebrand::sandbox::Sandbox;
-#[cfg(all(feature = "config", unix))]
-pub use rebrand::sandbox::{make_sandbox, make_sandbox_with_options, make_sandbox_with_sync};
+pub use rebrand::sandbox::{
+    Sandbox, make_sandbox, make_sandbox_with_options, make_sandbox_with_sync,
+};
 #[cfg(feature = "config")]
 pub use rebrand::substitutions::{
     HuntConsumer, HuntPolicy, Provenance, ProvenanceKind, RenamePlan, RenameStep,
     RenderedSubstitution, SPLIT_PATH_ROW_SUFFIX, SPLIT_RUST_ROW_SUFFIX, Scope, ScopeCoordinates,
     SplitSpelling, SubstitutionError, SubstitutionTable, Surface, active_cargo_splits,
-    compile_substitution_table, declared_rule_triples, hunt_occurs, identity_row_rewriter,
-    matching_hunts, revalidate_rename_plan, rewrite_file, rewrite_with_row, row_matches_scope,
-    split_spelling, validate_reset_visibility,
-};
-#[cfg(all(feature = "config", unix))]
-pub use rebrand::substitutions::{
     cargo_path_splits, cargo_split_target_problems, check_target_keep_names,
-    check_target_keep_names_with_snapshot, revalidate_substitution_table,
-    revalidate_visibility_inputs,
+    check_target_keep_names_with_snapshot, compile_substitution_table, declared_rule_triples,
+    hunt_occurs, identity_row_rewriter, matching_hunts, revalidate_rename_plan,
+    revalidate_substitution_table, revalidate_visibility_inputs, rewrite_file, rewrite_with_row,
+    row_matches_scope, split_spelling, validate_reset_visibility,
 };
 #[cfg(feature = "config")]
 pub use rebrand::synthesize::synthesize_dest;
 #[cfg(feature = "config")]
-pub use rebrand::verifier::{Finding, ScanOptions};
-#[cfg(all(feature = "config", unix))]
 pub use rebrand::verifier::{
-    attach_ignore_hints, find_absent_values, find_absent_values_with_snapshot, ignore_near_miss,
-    scan,
+    Finding, ScanOptions, attach_ignore_hints, find_absent_values,
+    find_absent_values_with_snapshot, ignore_near_miss, scan,
 };
 #[cfg(feature = "config")]
 pub use rebrand::verify_config::{

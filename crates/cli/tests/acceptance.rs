@@ -4,8 +4,6 @@
 //! Every fixture is hermetic and network-free so the suite runs reliably in CI without
 //! crates.io, PyPI, or npm access.
 
-#![cfg(unix)]
-
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +11,7 @@ use std::process::Command;
 
 use serde_json::Value;
 use tempfile::TempDir;
-use template_press_rs::{Paths, git_hardening_args, scrubbed_git_env};
+use template_press_rs::{Paths, git_hardening_args, resolve_target_path, scrubbed_git_env};
 use template_press_rs_cli::{
     CliRuntime, Exit, MapEnv, RecordingClipboard, ScriptedPrompter, TerminalState, execute_cli,
 };
@@ -64,7 +62,7 @@ fn run_tpress(cwd: &Path, args: &[&str]) -> RunOut {
 
 fn canonical_tempdir() -> (TempDir, PathBuf) {
     let td = TempDir::new().expect("tempdir");
-    let p = fs::canonicalize(td.path()).expect("canon");
+    let p = resolve_target_path(Path::new("."), td.path());
     (td, p)
 }
 
@@ -235,13 +233,24 @@ owner = "demolabs"
 display_name = "Demo Widget"
 "#,
     );
+    let edit_cmd = if cfg!(windows) {
+        r#"["cmd", "/C", "echo 0.1.0>version.txt"]"#
+    } else {
+        r#"["sh", "-c", "printf '0.1.0\\n' > version.txt"]"#
+    };
+    let regen_cmd = if cfg!(windows) {
+        r#"["cmd", "/C", "echo name = \"acme-tool\">uv.lock"]"#
+    } else {
+        r#"["sh", "-c", "printf 'name = \"acme-tool\"\\n' > uv.lock"]"#
+    };
     write_file(
         &repo.join("press/press-rules.toml"),
-        r##"[rules]
+        &format!(
+            r##"[rules]
 keep_names = ["demo_widget_keep"]
 
 [[replace]]
-pattern = "PREFIX_{app_name}"
+pattern = "PREFIX_{{app_name}}"
 reason = "rewrite custom prefix"
 
 [[reset]]
@@ -258,18 +267,19 @@ reason = "template-only docs"
 
 [[edit]]
 file = "version.txt"
-command = ["sh", "-c", "printf '0.1.0\\n' > version.txt"]
+command = {edit_cmd}
 expect = "0.1.0"
 
 [[regenerate]]
 file = "uv.lock"
-command = ["sh", "-c", "printf 'name = \"acme-tool\"\\n' > uv.lock"]
+command = {regen_cmd}
 verify_exempt = true
 reason = "lockfile rebuilt at press time"
 
 [[clean]]
 paths = ["dist_cache"]
-"##,
+"##
+        ),
     );
     commit_all(&repo, "init r1b");
 

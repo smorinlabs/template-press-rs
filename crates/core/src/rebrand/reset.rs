@@ -4,8 +4,6 @@
 //! as UTF-8 fail-closed and writes stubs at position zero (SOURCE coordinates) before apply.
 
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::clean::py_repr;
@@ -16,11 +14,9 @@ use super::matcher::MatchMode;
 use super::pathing::translate_path;
 use super::regen::{ScanContext, changed_identity_pairs, has_uncommitted_changes, tracked_paths};
 use super::rules::{ReplaceRule, ResetRule, ResetStub, rule_matches_path};
-#[cfg(unix)]
-use super::safety::chmod_nofollow;
 use super::safety::{
     HardlinkPolicy, SafeRelPath, SafetyError, assert_ancestors_real, assert_under_root,
-    is_regular_lstat, lstat_io, safe_write,
+    chmod_nofollow, file_mode_for_restore, is_regular_lstat, lstat_io, safe_write,
 };
 use super::substitutions::{
     HuntConsumer, ProvenanceKind, SubstitutionError, Surface, matching_hunts,
@@ -252,7 +248,6 @@ pub fn scan_reset_path(
 }
 
 /// Validate every `[[reset]]` target at plan time and build bounded previews.
-#[cfg(unix)]
 pub fn preflight_reset_targets(
     target: &Path,
     ctx: &ScanContext<'_>,
@@ -330,7 +325,6 @@ pub fn preflight_reset_targets(
 }
 
 /// Write each declared stub at position zero (SOURCE coordinates) while preserving file mode.
-#[cfg(unix)]
 pub fn apply_resets(
     target: &Path,
     resets: &[(ResetRule, String)],
@@ -348,7 +342,7 @@ pub fn apply_resets(
                 ),
             });
         }
-        let mode = lstat_io(&path, "lstat reset target")?.permissions().mode() & 0o7777;
+        let mode = file_mode_for_restore(&lstat_io(&path, "lstat reset target")?);
         let safe_rel = SafeRelPath::new(&rule.file)?;
         safe_write(
             target,
@@ -420,11 +414,13 @@ mod tests {
     use crate::rebrand::identity::Identity;
     use crate::rebrand::regen::ScanContext;
     use crate::rebrand::rules::{ResetRule, ResetStub, Rules};
-    use crate::rebrand::safety::{git_hardening_args, scrubbed_git_env};
+    use crate::rebrand::safety::{
+        create_symlink_auto, git_hardening_args, resolve_target_path, scrubbed_git_env,
+    };
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("tempdir");
-        let path = fs::canonicalize(td.path()).expect("canon");
+        let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
     }
 
@@ -484,7 +480,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn reset_preflight_scans_apply_and_rendering() {
         assert_eq!(format_with_commas(0), "0");
@@ -495,6 +490,7 @@ mod tests {
         let repo = base.join("reset_repo");
         init_repo(&repo);
         write(&repo.join("CHANGELOG.md"), "# old history\nline2\n");
+        #[cfg(unix)]
         fs::set_permissions(repo.join("CHANGELOG.md"), fs::Permissions::from_mode(0o644))
             .expect("chmod");
         write(&repo.join("press/stub.md"), "# fresh\n");
@@ -583,11 +579,8 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn reset_table_hunts_replace_rules_substring_and_error_guards() {
-        use std::os::unix::fs::symlink;
-
         use crate::rebrand::inventory::capture_surface_snapshot;
         use crate::rebrand::rules::ReplaceRule;
         use crate::rebrand::substitutions::compile_substitution_table;
@@ -598,7 +591,7 @@ mod tests {
         write(&repo.join("CHANGELOG.md"), "# demo_widget history\n");
         write(&repo.join("docs/demo_widget_notes.md"), "notes\n");
         write(&repo.join("press/stub.md"), "# clean\n");
-        symlink("CHANGELOG.md", repo.join("link.md")).expect("symlink");
+        create_symlink_auto("CHANGELOG.md", &repo.join("link.md"), false).expect("symlink");
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
 

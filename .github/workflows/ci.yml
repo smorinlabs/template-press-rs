@@ -333,7 +333,7 @@ jobs:
         run: |
           set -euo pipefail
           bad=$(grep -rnE '^[[:space:]]*runs-on:' .github/workflows/ \
-            | grep -vE 'runs-on:[[:space:]]*(ubuntu-latest|macos-latest|\$\{\{[[:space:]]*matrix\.os[[:space:]]*\}\})[[:space:]]*(#.*)?$' || true)
+            | grep -vE 'runs-on:[[:space:]]*(ubuntu-latest|macos-latest|windows-latest|\$\{\{[[:space:]]*matrix\.os[[:space:]]*\}\})[[:space:]]*(#.*)?$' || true)
           if [ -n "$bad" ]; then
             printf 'FAIL [R09 runner labels]:\n%s\n' "$bad" >&2
             exit 1
@@ -354,7 +354,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -381,6 +381,7 @@ jobs:
           set -euo pipefail
           os=$(uname -s)
           arch=$(uname -m)
+          bin_name="lefthook"
           case "${os}.${arch}" in
             Linux.x86_64)
               asset="lefthook_2.1.14_Linux_x86_64.gz"
@@ -391,6 +392,10 @@ jobs:
             Darwin.x86_64)
               asset="lefthook_2.1.14_MacOS_x86_64.gz"
               sha="9e304cad12b3785bf45ba6085fa6a91ed45f6ff6e7dabd50cb6834959caef06a" ;;
+            MINGW*.x86_64|MSYS*.x86_64|CYGWIN*.x86_64)
+              asset="lefthook_2.1.14_Windows_x86_64.gz"
+              sha="61a0f47c75c741fa2788aff55f85dfa0a34307257b176cb6b20fd821ae030454"
+              bin_name="lefthook.exe" ;;
             *) echo "unsupported runner: ${os}.${arch}" >&2; exit 1 ;;
           esac
           tmpdir=$(mktemp -d)
@@ -401,12 +406,17 @@ jobs:
           else
             printf '%s  %s\n' "$sha" "$tmpdir/$asset" | shasum -a 256 -c -
           fi
-          gunzip -c "$tmpdir/$asset" > "$tmpdir/lefthook"
+          gunzip -c "$tmpdir/$asset" > "$tmpdir/${bin_name}"
           mkdir -p "${HOME}/.local/bin"
-          install -m 755 "$tmpdir/lefthook" "${HOME}/.local/bin/lefthook"
-          echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          install -m 755 "$tmpdir/${bin_name}" "${HOME}/.local/bin/${bin_name}"
+          if command -v cygpath >/dev/null 2>&1; then
+            cygpath -w "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          else
+            echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          fi
       - name: Record runner image generation (R10 criterion A7)
         if: ${{ !cancelled() }}
+        shell: bash
         run: echo "ImageOS=${ImageOS:-unknown}"
       - name: Enforce workspace bans, advisories, licenses, and sources (R02)
         if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.tools.outcome == 'success' }}
@@ -416,9 +426,9 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Clippy, minimal standalone library crates (--no-default-features) (OV-18)
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: |
+        run: >-
           cargo clippy --locked -p template-press-rs-core --no-default-features -- -D warnings
-          cargo clippy --locked -p template-press-rs --no-default-features -- -D warnings
+          && cargo clippy --locked -p template-press-rs --no-default-features -- -D warnings
       - name: Clippy, all features (http, config, mock, keychain, clipboard)
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -435,11 +445,11 @@ jobs:
         run: cargo nextest run --locked --profile ci --workspace --all-features
       - name: Doc tests, minimal, default, and all features (R32, OV-18)
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: |
+        run: >-
           cargo test --doc --locked -p template-press-rs-core --no-default-features
-          cargo test --doc --locked -p template-press-rs --no-default-features
-          cargo test --doc --locked --workspace
-          cargo test --doc --locked --workspace --all-features
+          && cargo test --doc --locked -p template-press-rs --no-default-features
+          && cargo test --doc --locked --workspace
+          && cargo test --doc --locked --workspace --all-features
       - name: Rustdoc build (warnings denied) (R82)
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         env:

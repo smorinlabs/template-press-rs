@@ -296,9 +296,7 @@ pub fn render_ignored_languages(decision: &LanguageDecision) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use tempfile::TempDir;
 
@@ -306,10 +304,11 @@ mod tests {
         DetectedLanguage, Language, LanguageDecision, check_target_languages, detect_languages,
         render_ignored_languages,
     };
+    use crate::rebrand::safety::{create_symlink_auto, resolve_target_path};
 
     fn canonical_tempdir() -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("create tempdir");
-        let path = fs::canonicalize(td.path()).expect("canonicalize tempdir");
+        let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
     }
 
@@ -432,12 +431,11 @@ mod tests {
         );
 
         // Symlink manifest refused.
-        #[cfg(unix)]
         {
             let (_td_sym, sym_case) = canonical_tempdir();
             let real = sym_case.join("real.toml");
             fs::write(&real, "[project]\nname = \"a\"\n").expect("write real");
-            symlink(&real, sym_case.join("pyproject.toml")).expect("symlink");
+            create_symlink_auto(&real, &sym_case.join("pyproject.toml"), false).expect("symlink");
             assert!(
                 detect_languages(&sym_case)
                     .unwrap_err()

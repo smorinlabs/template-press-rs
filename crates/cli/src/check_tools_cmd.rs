@@ -2,22 +2,12 @@
 //!
 //! Ported from `template_press.rebrand.check_tools` and `template_press.press_cli`.
 
-use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use template_press_rs::check_tools_report;
+use template_press_rs::{check_tools_report, resolve_target_path};
 
 use crate::exit::Exit;
-
-fn resolve_target(cwd: &Path, raw: &Path) -> std::path::PathBuf {
-    let joined = if raw.is_absolute() {
-        raw.to_path_buf()
-    } else {
-        cwd.join(raw)
-    };
-    fs::canonicalize(&joined).unwrap_or(joined)
-}
 
 /// Execute `tpress check-tools --target <PATH>`.
 pub(crate) fn run_check_tools(
@@ -26,7 +16,7 @@ pub(crate) fn run_check_tools(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Exit {
-    let resolved = resolve_target(cwd, target);
+    let resolved = resolve_target_path(cwd, target);
     let report = check_tools_report(&resolved, None);
     if let Some(ref err) = report.stderr_error {
         let _ = writeln!(stderr, "{err}");

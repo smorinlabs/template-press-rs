@@ -6,12 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-#[cfg(unix)]
-use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, fstat, openat, statat};
 
 use super::clean::is_printable_char;
 use super::engine::ApplyReport;
@@ -21,8 +17,8 @@ use super::press_config::{cargo_names_lines, toml_string};
 use super::removal_types::{DirectoryRemoval, RemovalMember};
 use super::rules::{control_alias_key, declared_rel_path_str, reject_reserved};
 use super::safety::{
-    SafeRelPath, SafetyError, assert_ancestors_real, assert_under_root, read_bytes_io,
-    remove_file_io, write_control,
+    SafeRelPath, SafetyError, assert_ancestors_real, assert_under_root,
+    read_bounded_regular_nofollow, read_bytes_io, remove_file_io, write_control,
 };
 use super::substitutions::SubstitutionError;
 
@@ -110,7 +106,6 @@ fn format_utc_seconds(unix_secs: u64) -> String {
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}+00:00")
 }
 
-#[cfg(unix)]
 fn read_bounded_receipt(
     target: &Path,
     max_bytes: usize,
@@ -118,72 +113,19 @@ fn read_bounded_receipt(
     let path = target.join(RECEIPT_REL);
     assert_under_root(&path, target)?;
     assert_ancestors_real(&path, target)?;
-    let before = match statat(CWD, &path, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(st) => st,
-        Err(err) if err == rustix::io::Errno::NOENT => return Ok(None),
-        Err(err) => {
-            return Err(SafetyError::Io {
-                context: format!("lstat receipt {}", path.display()),
-                source: err.into(),
+    let data = match read_bounded_regular_nofollow(&path, max_bytes) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
+        Err(SafetyError::NonRegularFile { .. }) => {
+            return Err(SafetyError::Violation {
+                detail: "directory receipt must be a regular file (no-follow check)".to_owned(),
             }
             .into());
         }
+        Err(err) => return Err(err.into()),
     };
-    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile {
-        return Err(SafetyError::Violation {
-            detail: "directory receipt must be a regular file (no-follow check)".to_owned(),
-        }
-        .into());
-    }
-    let fd = openat(
-        CWD,
-        &path,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|err| SafetyError::Io {
-        context: format!("open receipt {}", path.display()),
-        source: err.into(),
-    })?;
-    let opened = fstat(&fd).map_err(|err| SafetyError::Io {
-        context: format!("fstat receipt {}", path.display()),
-        source: err.into(),
-    })?;
-    if FileType::from_raw_mode(opened.st_mode) != FileType::RegularFile
-        || opened.st_dev != before.st_dev
-        || opened.st_ino != before.st_ino
-    {
-        return Err(SafetyError::Violation {
-            detail: "directory receipt changed before reading".to_owned(),
-        }
-        .into());
-    }
-    let file = fs::File::from(fd);
-    let mut data = Vec::new();
-    let limit = u64::try_from(max_bytes)
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    file.take(limit)
-        .read_to_end(&mut data)
-        .map_err(|err| SafetyError::Io {
-            context: format!("read receipt {}", path.display()),
-            source: err,
-        })?;
     assert_under_root(&path, target)?;
     assert_ancestors_real(&path, target)?;
-    let after = statat(CWD, &path, AtFlags::SYMLINK_NOFOLLOW).map_err(|err| SafetyError::Io {
-        context: format!("post-read lstat receipt {}", path.display()),
-        source: err.into(),
-    })?;
-    if FileType::from_raw_mode(after.st_mode) != FileType::RegularFile
-        || after.st_dev != opened.st_dev
-        || after.st_ino != opened.st_ino
-    {
-        return Err(SafetyError::Violation {
-            detail: "directory receipt changed while reading".to_owned(),
-        }
-        .into());
-    }
     if data.len() > max_bytes {
         return Err(ValidationError::new(format!(
             "directory receipt byte limit {max_bytes} exceeded"
@@ -194,7 +136,6 @@ fn read_bounded_receipt(
 }
 
 /// Read `press/press-receipt.toml`, using bounded no-follow I/O when `max_bytes` is `Some`.
-#[cfg(unix)]
 pub fn read_receipt(
     target: &Path,
     max_bytes: Option<usize>,
@@ -1052,8 +993,7 @@ pub fn selected_directory_history(
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
+    use std::path::Path;
 
     use tempfile::TempDir;
 
@@ -1067,6 +1007,7 @@ mod tests {
     use crate::rebrand::engine::ApplyReport;
     use crate::rebrand::identity::Identity;
     use crate::rebrand::removal_types::{DirectoryRemoval, RemovalMember};
+    use crate::rebrand::safety::{create_symlink_auto, resolve_target_path};
 
     fn src_id() -> Identity {
         Identity {
@@ -1115,11 +1056,10 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn receipt_write_read_binding_origin_directory_history_and_invalidation() {
         let td = TempDir::new().expect("tempdir");
-        let target = fs::canonicalize(td.path()).expect("canon");
+        let target = resolve_target_path(Path::new("."), td.path());
         let src = src_id();
         let dst = dst_id();
 
@@ -1250,7 +1190,8 @@ mod tests {
         // Symlinked receipt refused by bounded reader & ignored by invalidate_receipt.
         fs::create_dir_all(target.join("press")).expect("mkdir press");
         fs::write(target.join("other.toml"), "hi").expect("write");
-        symlink(target.join("other.toml"), target.join(RECEIPT_REL)).expect("symlink");
+        create_symlink_auto(target.join("other.toml"), &target.join(RECEIPT_REL), false)
+            .expect("symlink");
         assert!(!invalidate_receipt(&target).expect("symlink not unlinked"));
         assert!(read_receipt(&target, Some(REMOVE_HISTORY_MAX_BYTES)).is_err());
     }
@@ -1347,13 +1288,10 @@ mod tests {
         assert!(preflight_receipt(&src_id(), &dst, &data, Some(&huge_renames)).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn receipt_io_edge_cases_and_malformed_directory_schemas() {
-        use std::os::unix::fs::symlink;
-
         let td = TempDir::new().expect("tempdir");
-        let target = fs::canonicalize(td.path()).expect("canon");
+        let target = resolve_target_path(Path::new("."), td.path());
         let dst = dst_id();
 
         // Missing receipt -> None, invalidate -> false.
@@ -1373,15 +1311,15 @@ mod tests {
 
         // Symlink receipt refused by bounded read and skipped by invalidate.
         fs::remove_file(target.join(RECEIPT_REL)).expect("rm");
-        symlink("elsewhere", target.join(RECEIPT_REL)).expect("sym");
+        create_symlink_auto("elsewhere", &target.join(RECEIPT_REL), false).expect("sym");
         assert!(read_receipt(&target, Some(64)).is_err());
         assert!(!invalidate_receipt(&target).expect("inv sym"));
 
         // Symlinked press/ directory skipped by invalidate.
         let td2 = TempDir::new().expect("td2");
-        let t2 = fs::canonicalize(td2.path()).expect("canon2");
+        let t2 = resolve_target_path(Path::new("."), td2.path());
         fs::create_dir_all(t2.join("real")).expect("mkdir real");
-        symlink("real", t2.join("press")).expect("sym press");
+        create_symlink_auto("real", &t2.join("press"), true).expect("sym press");
         assert!(!invalidate_receipt(&t2).expect("inv sym dir"));
 
         // Tolerant helpers handle absent/malformed entries cleanly.

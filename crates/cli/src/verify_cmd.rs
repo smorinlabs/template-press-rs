@@ -26,19 +26,14 @@ use template_press_rs::{
     load_verify_config, make_sandbox_with_options, manifest_warnings, mismatches,
     plan_removals_with_snapshot, py_repr, receipt_binding_problem, removal_receipt_text,
     removal_rules_view, render_ignored_languages, render_stale, render_undeclared,
-    safe_write_with_sync, scan, scrubbed_git_env, sibling_guidance, synthesize_dest,
-    translate_path, validate_keep_names, validate_removal_conflicts,
+    resolve_target_path, safe_write_with_sync, scan, scrubbed_git_env, sibling_guidance,
+    synthesize_dest, translate_path, validate_keep_names, validate_removal_conflicts,
 };
 
 use crate::exit::Exit;
 
 fn resolve_target(cwd: &Path, raw: &Path) -> PathBuf {
-    let joined = if raw.is_absolute() {
-        raw.to_path_buf()
-    } else {
-        cwd.join(raw)
-    };
-    fs::canonicalize(&joined).unwrap_or(joined)
+    resolve_target_path(cwd, raw)
 }
 
 fn fail(stderr: &mut dyn Write, msg: &str) -> Exit {
@@ -98,7 +93,6 @@ fn honor_accepted_origin(
     (problems, honored)
 }
 
-#[cfg(unix)]
 #[expect(
     clippy::too_many_arguments,
     reason = "mirrors Python verify_cli._preflight parameters directly"
@@ -383,7 +377,6 @@ fn write_report(
 
 /// Execute `tpress verify [--target <PATH>] [--json]` using [`FsyncPolicy::SkipSync`] inside
 /// its ephemeral throwaway sandbox (deleted on return; real `rebrand` always uses `Sync`).
-#[cfg(unix)]
 pub(crate) fn run_verify(
     cwd: &Path,
     target_arg: &Path,
@@ -402,7 +395,6 @@ pub(crate) fn run_verify(
 }
 
 /// Execute `tpress verify` with an explicit [`FsyncPolicy`] for the throwaway sandbox.
-#[cfg(unix)]
 pub fn run_verify_with_sync(
     cwd: &Path,
     target_arg: &Path,
