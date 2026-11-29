@@ -150,8 +150,8 @@ pub fn make_sandbox_with_options(
                 added_bytes.push(path_to_git_bytes(&entry.rel));
             }
             PathEntryKind::Symlink => {
-                let link = src_cache.readlink_nofollow(&entry.rel)?;
-                dst_cache.create_symlink(&entry.rel, &link)?;
+                let (link, target_is_dir) = src_cache.readlink_with_kind_nofollow(&entry.rel)?;
+                dst_cache.create_symlink(&entry.rel, &link, target_is_dir)?;
                 added_bytes.push(path_to_git_bytes(&entry.rel));
             }
             PathEntryKind::Gitlink => {

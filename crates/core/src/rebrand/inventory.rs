@@ -341,6 +341,12 @@ fn validate_git_rel_bytes(raw: &[u8], directory_record: bool) -> Result<PathBuf,
     };
     #[cfg(windows)]
     {
+        if trimmed.contains(&b'\\') {
+            return Err(SafetyError::UnsafePath {
+                path: String::from_utf8_lossy(trimmed).into_owned(),
+                detail: "Git path contains literal backslash on Windows".to_owned(),
+            });
+        }
         let text = std::str::from_utf8(trimmed).map_err(|_| SafetyError::UnsafePath {
             path: String::from_utf8_lossy(trimmed).into_owned(),
             detail: "Git path is not valid UTF-8".to_owned(),
@@ -869,9 +875,18 @@ fn git_exec_prefix(target: &Path) -> Result<PathBuf, SafetyError> {
 fn home_env_dir() -> Option<OsString> {
     #[cfg(windows)]
     {
-        env::var_os("USERPROFILE")
-            .filter(|v| !v.is_empty())
-            .or_else(|| env::var_os("HOME").filter(|v| !v.is_empty()))
+        if let Some(home) = env::var_os("HOME").filter(|v| !v.is_empty()) {
+            return Some(home);
+        }
+        if let (Some(drive), Some(path)) = (
+            env::var_os("HOMEDRIVE").filter(|v| !v.is_empty()),
+            env::var_os("HOMEPATH").filter(|v| !v.is_empty()),
+        ) {
+            let mut combined = drive;
+            combined.push(path);
+            return Some(combined);
+        }
+        env::var_os("USERPROFILE").filter(|v| !v.is_empty())
     }
     #[cfg(not(windows))]
     {

@@ -1588,13 +1588,16 @@ fn retarget_planned_symlinks(
                 .push(format!("retarget {current_rel} (escaping target)"));
             continue;
         }
-        if !fs::symlink_metadata(&path).is_ok_and(|m| is_reparse_or_symlink(&m)) {
+        let Some(meta) = fs::symlink_metadata(&path)
+            .ok()
+            .filter(is_reparse_or_symlink)
+        else {
             report
                 .skipped
                 .push(format!("retarget {current_rel} (no longer a symlink)"));
             continue;
-        }
-        let target_is_dir = sink.is_dir();
+        };
+        let target_is_dir = crate::rebrand::safety::is_dir_symlink(&meta);
         remove_symlink_io(&path, "unlink symlink")?;
         create_symlink_auto(&new_link, &path, target_is_dir).map_err(|err| SafetyError::Io {
             context: format!("recreate symlink {}", path.display()),

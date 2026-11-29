@@ -346,7 +346,7 @@ fn resolve_declared_command(
     let mut env_absent = Vec::new();
     for name in declared_env {
         let present = match ambient {
-            Some(map) => map.contains_key(name),
+            Some(map) => env_map_get(map, name).is_some(),
             None => env::var_os(name).is_some(),
         };
         if present {

@@ -286,6 +286,21 @@ pub fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
     }
 }
 
+/// Whether `meta` (from `symlink_metadata`) records a Windows directory symlink/reparse point.
+#[cfg(any(feature = "config", windows))]
+#[must_use]
+pub(crate) fn is_dir_symlink(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        (u64::from(meta.file_attributes()) & FILE_ATTRIBUTE_DIRECTORY) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
 /// Extract permission bits suitable for passing back into [`chmod_nofollow`].
 #[cfg(feature = "config")]
 #[must_use]
@@ -363,12 +378,9 @@ fn open_windows_info_handle(path: &Path, nofollow: bool) -> io::Result<File> {
 }
 
 #[cfg(windows)]
-fn file_identity_from_handle(
-    file: &File,
-    meta: &fs::Metadata,
-    path: &Path,
-) -> Result<FileIdentity, SafetyError> {
+fn file_identity_from_handle(file: &File, path: &Path) -> Result<FileIdentity, SafetyError> {
     let info = winapi_util::file::information(file).io_ctx("GetFileInformationByHandle", path)?;
+    let meta = file.metadata().io_ctx("fstat handle", path)?;
     let (mtime_sec, mtime_nsec) = system_time_to_epoch_parts(meta.modified());
     let (ctime_sec, ctime_sub) = system_time_to_epoch_parts(meta.created());
     let ctime_ns = i128::from(ctime_sec) * 1_000_000_000 + i128::from(ctime_sub);
@@ -415,18 +427,6 @@ pub fn file_identity_nofollow(path: &Path) -> Result<FileIdentity, SafetyError> 
     }
     #[cfg(windows)]
     {
-        let meta = fs::symlink_metadata(path).map_err(|source| {
-            if source.kind() == io::ErrorKind::NotFound {
-                SafetyError::NotFound {
-                    path: path.to_path_buf(),
-                }
-            } else {
-                SafetyError::Io {
-                    context: format!("lstat {}", path.display()),
-                    source,
-                }
-            }
-        })?;
         let handle = open_windows_info_handle(path, true).map_err(|source| {
             if source.kind() == io::ErrorKind::NotFound {
                 SafetyError::NotFound {
@@ -439,7 +439,7 @@ pub fn file_identity_nofollow(path: &Path) -> Result<FileIdentity, SafetyError> 
                 }
             }
         })?;
-        file_identity_from_handle(&handle, &meta, path)
+        file_identity_from_handle(&handle, path)
     }
 }
 
@@ -474,18 +474,6 @@ pub fn file_identity_follow(path: &Path) -> Result<FileIdentity, SafetyError> {
     }
     #[cfg(windows)]
     {
-        let meta = fs::metadata(path).map_err(|source| {
-            if source.kind() == io::ErrorKind::NotFound {
-                SafetyError::NotFound {
-                    path: path.to_path_buf(),
-                }
-            } else {
-                SafetyError::Io {
-                    context: format!("stat {}", path.display()),
-                    source,
-                }
-            }
-        })?;
         let handle = open_windows_info_handle(path, false).map_err(|source| {
             if source.kind() == io::ErrorKind::NotFound {
                 SafetyError::NotFound {
@@ -498,7 +486,7 @@ pub fn file_identity_follow(path: &Path) -> Result<FileIdentity, SafetyError> {
                 }
             }
         })?;
-        file_identity_from_handle(&handle, &meta, path)
+        file_identity_from_handle(&handle, path)
     }
 }
 
@@ -798,20 +786,29 @@ pub(crate) fn resolve_path_non_strict(path: &Path) -> Result<PathBuf, SafetyErro
     Ok(resolved)
 }
 
+/// Normalize a Windows path for prefix/containment comparisons by unconditionally stripping
+/// `\\?\` / `\\?\UNC\` verbatim prefixes (regardless of 240-byte long-path length) and
+/// uppercasing ASCII drive letters.
 #[cfg(windows)]
 fn normalize_drive_letter_case(path: &Path) -> PathBuf {
-    let stripped = strip_verbatim_prefix(path.to_path_buf());
-    let Some(s) = stripped.to_str() else {
-        return stripped;
+    let Some(s) = path.to_str() else {
+        return path.to_path_buf();
     };
-    let bytes = s.as_bytes();
+    let normalized = if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        s.to_owned()
+    };
+    let bytes = normalized.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_lowercase() && bytes[1] == b':' {
-        let mut owned = String::with_capacity(s.len());
+        let mut owned = String::with_capacity(normalized.len());
         owned.push(bytes[0].to_ascii_uppercase() as char);
-        owned.push_str(&s[1..]);
+        owned.push_str(&normalized[1..]);
         return PathBuf::from(owned);
     }
-    stripped
+    PathBuf::from(normalized)
 }
 
 fn is_within(path: &Path, root: &Path) -> bool {
@@ -1087,7 +1084,7 @@ pub fn readlink_nofollow(path: &Path) -> Result<String, SafetyError> {
 #[cfg(windows)]
 fn assert_absolute_ancestors_real_windows(absolute: &Path) -> Result<(), SafetyError> {
     let comps: Vec<Component<'_>> = absolute.components().collect();
-    if comps.len() < 2 {
+    if !matches!(comps.last(), Some(Component::Normal(_))) {
         return Err(SafetyError::Violation {
             detail: format!(
                 "no-follow read requires a leaf path: {}",
@@ -1215,19 +1212,11 @@ pub fn read_regular_nofollow(path: &Path) -> Result<Vec<u8>, SafetyError> {
     read_regular_nofollow_windows_bounded(path, None)
 }
 
-/// Read one symlink target string without following its leaf or ancestors.
+/// Read one symlink target string and Windows directory-symlink flag without following its leaf or ancestors.
 #[cfg(windows)]
-pub fn readlink_nofollow(path: &Path) -> Result<String, SafetyError> {
+fn readlink_with_kind_nofollow_windows(path: &Path) -> Result<(String, bool), SafetyError> {
     let absolute =
         strip_verbatim_prefix(std::path::absolute(path).io_ctx("resolve absolute path", path)?);
-    if absolute.file_name().is_none() {
-        return Err(SafetyError::Violation {
-            detail: format!(
-                "no-follow read requires a leaf path: {}",
-                absolute.display()
-            ),
-        });
-    }
     assert_absolute_ancestors_real_windows(&absolute)?;
     let before_meta = match fs::symlink_metadata(&absolute) {
         Ok(m) => m,
@@ -1244,6 +1233,7 @@ pub fn readlink_nofollow(path: &Path) -> Result<String, SafetyError> {
             ),
         });
     }
+    let link_is_dir = is_dir_symlink(&before_meta);
     let before = file_identity_nofollow(&absolute)?;
     let raw_target = fs::read_link(&absolute).io_ctx("readlink", &absolute)?;
     let Some(link) = raw_target.to_str() else {
@@ -1260,7 +1250,8 @@ pub fn readlink_nofollow(path: &Path) -> Result<String, SafetyError> {
     })?;
     let after_meta = fs::symlink_metadata(&absolute).ok();
     let after_id = file_identity_nofollow(&absolute).ok();
-    let unchanged = after_meta.is_some_and(|m| m.file_type().is_symlink())
+    let unchanged = after_meta
+        .is_some_and(|m| m.file_type().is_symlink() && is_dir_symlink(&m) == link_is_dir)
         && after_id.is_some_and(|st| st.dev == before.dev && st.ino == before.ino);
     if !unchanged {
         return Err(SafetyError::Violation {
@@ -1270,7 +1261,13 @@ pub fn readlink_nofollow(path: &Path) -> Result<String, SafetyError> {
             ),
         });
     }
-    Ok(link)
+    Ok((link, link_is_dir))
+}
+
+/// Read one symlink target string without following its leaf or ancestors.
+#[cfg(windows)]
+pub fn readlink_nofollow(path: &Path) -> Result<String, SafetyError> {
+    readlink_with_kind_nofollow_windows(path).map(|(link, _)| link)
 }
 
 /// Read up to `max_bytes + 1` bytes from a regular file at `path` without following symlinks,
@@ -1661,9 +1658,24 @@ impl DirFdCache {
         Ok(())
     }
 
+    /// Read one symlink target string plus directory-link hint (always `false` on Unix).
+    #[cfg(feature = "config")]
+    pub(crate) fn readlink_with_kind_nofollow(
+        &self,
+        rel: &Path,
+    ) -> Result<(String, bool), SafetyError> {
+        self.readlink_nofollow(rel).map(|link| (link, false))
+    }
+
     /// Create a symlink at `rel` pinned to its verified parent directory fd.
     #[cfg(any(feature = "config", test))]
-    pub(crate) fn create_symlink(&self, rel: &Path, link_target: &str) -> Result<(), SafetyError> {
+    pub(crate) fn create_symlink(
+        &self,
+        rel: &Path,
+        link_target: &str,
+        target_is_dir: bool,
+    ) -> Result<(), SafetyError> {
+        let _ = target_is_dir;
         let (ancestors, leaf) = self.split_rel(rel)?;
         let parent_fd = self.open_rel_dir(&ancestors, true)?;
         let full = self.root_abs.join(rel);
@@ -1820,12 +1832,26 @@ impl DirFdCache {
         Ok(())
     }
 
+    #[cfg(feature = "config")]
+    pub(crate) fn readlink_with_kind_nofollow(
+        &self,
+        rel: &Path,
+    ) -> Result<(String, bool), SafetyError> {
+        let (ancestors, leaf) = self.split_rel(rel)?;
+        let parent = self.verify_or_create_ancestors(&ancestors, false)?;
+        readlink_with_kind_nofollow_windows(&parent.join(leaf))
+    }
+
     #[cfg(any(feature = "config", test))]
-    pub(crate) fn create_symlink(&self, rel: &Path, link_target: &str) -> Result<(), SafetyError> {
+    pub(crate) fn create_symlink(
+        &self,
+        rel: &Path,
+        link_target: &str,
+        target_is_dir: bool,
+    ) -> Result<(), SafetyError> {
         let (ancestors, leaf) = self.split_rel(rel)?;
         let parent = self.verify_or_create_ancestors(&ancestors, true)?;
         let full = parent.join(leaf);
-        let target_is_dir = parent.join(link_target).is_dir();
         create_symlink_auto(link_target, &full, target_is_dir)
             .io_ctx("create sandbox symlink", &full)
     }
@@ -2115,9 +2141,16 @@ pub fn scrubbed_git_env(
     };
     #[cfg(windows)]
     {
+        const HARDENED_KEYS: &[&str] = &[
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_NOSYSTEM",
+            "GIT_TERMINAL_PROMPT",
+        ];
         env.retain(|k, _| {
             let upper = k.to_ascii_uppercase();
             !GIT_ENV_UNSET.contains(&upper.as_str())
+                && !HARDENED_KEYS.contains(&upper.as_str())
                 && !upper.starts_with("GIT_CONFIG_KEY_")
                 && !upper.starts_with("GIT_CONFIG_VALUE_")
         });
@@ -2135,6 +2168,8 @@ pub fn scrubbed_git_env(
     env.insert("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned());
     if let Some(extra_map) = extra {
         for (k, v) in extra_map {
+            #[cfg(windows)]
+            env.retain(|existing, _| !existing.eq_ignore_ascii_case(k));
             env.insert(k.clone(), v.clone());
         }
     }
@@ -3185,7 +3220,7 @@ mod tests {
             .create_exclusive_file(Path::new("a/b/two.txt"), b"world", FsyncPolicy::SkipSync)
             .expect("create skip");
         cache
-            .create_symlink(Path::new("a/b/link.txt"), "one.txt")
+            .create_symlink(Path::new("a/b/link.txt"), "one.txt", false)
             .expect("create sym");
         assert_eq!(
             cache
@@ -3371,6 +3406,52 @@ mod tests {
                 super::open_parent_nofollow(Path::new("/")),
                 Err(SafetyError::Violation { .. })
             ));
+        }
+
+        #[cfg(windows)]
+        {
+            // Short root vs >= 240-byte verbatim descendant and unrelated sibling.
+            let short_root = Path::new(r"C:\repo");
+            let long_seg = "a".repeat(250);
+            let long_desc = PathBuf::from(format!(r"\\?\c:\repo\{long_seg}\leaf.txt"));
+            let long_sib = PathBuf::from(format!(r"\\?\C:\repo-other\{long_seg}\leaf.txt"));
+            assert!(super::is_within(&long_desc, short_root));
+            assert!(!super::is_within(&long_sib, short_root));
+
+            // Lowercase variants of hardened Git env keys cannot survive into child process.
+            let evil_cfg = root.join("evil.gitconfig");
+            fs::write(&evil_cfg, "[user]\n\tname = EVIL_GLOBAL\n").expect("write evil gitconfig");
+            let mut hostile = BTreeMap::new();
+            hostile.insert(
+                "git_config_global".to_owned(),
+                evil_cfg.to_string_lossy().into_owned(),
+            );
+            hostile.insert(
+                "git_config_system".to_owned(),
+                evil_cfg.to_string_lossy().into_owned(),
+            );
+            if let Ok(path_val) = std::env::var("PATH") {
+                hostile.insert("PATH".to_owned(), path_val);
+            }
+            if let Ok(sys_root) = std::env::var("SystemRoot") {
+                hostile.insert("SystemRoot".to_owned(), sys_root);
+            }
+            let scrubbed = scrubbed_git_env(Some(&hostile), None);
+            assert!(!scrubbed.contains_key("git_config_global"));
+            assert_eq!(
+                scrubbed.get("GIT_CONFIG_GLOBAL").map(String::as_str),
+                Some(DEVNULL)
+            );
+            let child = std::process::Command::new("git")
+                .args(["config", "--global", "--get", "user.name"])
+                .env_clear()
+                .envs(&scrubbed)
+                .output()
+                .expect("spawn git");
+            assert!(
+                !String::from_utf8_lossy(&child.stdout).contains("EVIL_GLOBAL"),
+                "lowercase git_config_global must not override canonical GIT_CONFIG_GLOBAL"
+            );
         }
     }
 }
