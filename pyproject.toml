@@ -1,0 +1,36 @@
+# PyPI packaging for the `press` CLI (`template-press` v6.0.0+).
+# maturin `bindings = "bin"` ships the compiled `press` binary as a wheel
+# script entry point — no Python bindings, no PyO3. Version is inherited
+# dynamically from `crates/cli/Cargo.toml` (bumped atomically by release-please).
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "template-press"
+description = "Fast Rust CLI for pressing new project identities onto template repositories"
+readme = "README.md"
+license = { text = "MIT OR Apache-2.0" }
+authors = [{ name = "Steve Morin", email = "steve.morin@gmail.com" }]
+requires-python = ">=3.9"
+keywords = ["cli", "template", "scaffolding", "rebrand", "rust"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Code Generators",
+]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://smorinlabs.github.io/template-press-rs"
+Repository = "https://github.com/smorinlabs/template-press-rs"
+Changelog = "https://github.com/smorinlabs/template-press-rs/blob/main/CHANGELOG.md"
+
+[tool.maturin]
+bindings = "bin"
+manifest-path = "crates/cli/Cargo.toml"

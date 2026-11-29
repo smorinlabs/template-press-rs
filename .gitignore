@@ -28,3 +28,5 @@ press/press-answers.toml
 .venv/
 /book/
 .lycheecache
+/dist/
+npm/platform/*/bin/

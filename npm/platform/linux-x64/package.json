@@ -1,0 +1,23 @@
+{
+  "name": "@smorinlabs/template-press-linux-x64",
+  "version": "0.0.0",
+  "description": "Prebuilt press binary for Linux x64 (musl, statically linked)",
+  "homepage": "https://smorinlabs.github.io/template-press-rs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/smorinlabs/template-press-rs.git"
+  },
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    "bin"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ]
+}

@@ -856,7 +856,7 @@ fn release_publish_and_container_workflows_and_docs_match_p11_contract() {
         "release.yml must verify cargo-dist tarball SHA-256 rather than piping curl to sh"
     );
 
-    // 3. publish.yml (R04 cargo-semver-checks for both library crates + R26 guards + gated crates.io publish)
+    // 3. publish.yml (R04 cargo-semver-checks + R26 guards + crates.io, PyPI/TestPyPI, and npm OIDC)
     let pub_wf = read_repo_file(&root, ".github/workflows/publish.yml");
     for required in [
         "permissions: {}",
@@ -872,14 +872,82 @@ fn release_publish_and_container_workflows_and_docs_match_p11_contract() {
         "environment: crates-io",
         "rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6",
         "CRATES_IO_TOKEN",
+        "build-wheels:",
+        "PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0",
+        "x86_64-unknown-linux-musl",
+        "environment: testpypi",
+        "environment: pypi",
+        "uv publish --trusted-publishing always",
+        "publish-npm:",
+        "environment: npm",
+        "npm pack --dry-run",
+        "@smorinlabs/template-press-",
     ] {
         assert!(
             pub_wf.contains(required),
-            "publish.yml missing required R04/R26/F075 clause `{required}`"
+            "publish.yml missing required multi-registry release clause `{required}`"
         );
     }
 
-    // 4. docs/RELEASE.md covers end-to-end release, crates.io, and cargo-dist flow.
+    // 3b. PyPI maturin bin-wheel manifest (`pyproject.toml`) and npm wrapper/platform packages.
+    let pyproject: toml::Value =
+        toml::from_str(&read_repo_file(&root, "pyproject.toml")).expect("parse pyproject.toml");
+    assert_eq!(
+        pyproject["project"]["name"].as_str(),
+        Some("template-press"),
+        "pyproject.toml must publish as `template-press`"
+    );
+    assert_eq!(
+        pyproject["tool"]["maturin"]["bindings"].as_str(),
+        Some("bin"),
+        "pyproject.toml must use maturin `bindings = \"bin\"`"
+    );
+    assert_eq!(
+        pyproject["tool"]["maturin"]["manifest-path"].as_str(),
+        Some("crates/cli/Cargo.toml"),
+        "pyproject.toml must target crates/cli/Cargo.toml"
+    );
+
+    let npm_wrapper: serde_json::Value =
+        serde_json::from_str(&read_repo_file(&root, "npm/template-press/package.json"))
+            .expect("parse npm/template-press/package.json");
+    assert_eq!(npm_wrapper["name"].as_str(), Some("template-press"));
+    assert_eq!(npm_wrapper["bin"]["press"].as_str(), Some("bin/press.js"));
+    #[cfg(unix)]
+    {
+        let bin_mode = fs::metadata(root.join("npm/template-press/bin/press.js"))
+            .expect("stat npm/template-press/bin/press.js")
+            .permissions()
+            .mode();
+        assert!(
+            bin_mode & 0o111 != 0,
+            "npm/template-press/bin/press.js must have executable bit set"
+        );
+    }
+    for (plat, os_name, cpu_name) in [
+        ("linux-x64", "linux", "x64"),
+        ("darwin-x64", "darwin", "x64"),
+        ("darwin-arm64", "darwin", "arm64"),
+        ("win32-x64", "win32", "x64"),
+    ] {
+        let expected_pkg = format!("@smorinlabs/template-press-{plat}");
+        assert!(
+            npm_wrapper["optionalDependencies"]
+                .get(&expected_pkg)
+                .is_some(),
+            "npm/template-press/package.json missing optionalDependency `{expected_pkg}`"
+        );
+        let plat_doc: serde_json::Value = serde_json::from_str(&read_repo_file(
+            &root,
+            &format!("npm/platform/{plat}/package.json"),
+        ))
+        .expect("parse npm platform package.json");
+        assert_eq!(plat_doc["name"].as_str(), Some(expected_pkg.as_str()));
+        assert_eq!(plat_doc["os"][0].as_str(), Some(os_name));
+        assert_eq!(plat_doc["cpu"][0].as_str(), Some(cpu_name));
+    }
+
+    // 4. docs/RELEASE.md covers end-to-end release, crates.io, PyPI, npm, and cargo-dist flow.
     let release_doc = read_repo_file(&root, "docs/RELEASE.md");
     for required in [
         "release-please",
@@ -894,9 +962,15 @@ fn release_publish_and_container_workflows_and_docs_match_p11_contract() {
         "RELEASE_PLEASE_APP_TOKEN",
         "CRATES_IO_TOKEN",
         "crates-io",
+        "testpypi",
+        "pypi",
+        "npm",
+        "maturin",
         "cargo add template-press",
         "cargo binstall template-press-cli",
         "cargo install --locked template-press-cli",
+        "uvx --from template-press press",
+        "npx template-press",
         "@sha256:",
     ] {
         assert!(
