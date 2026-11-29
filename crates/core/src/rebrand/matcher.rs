@@ -106,6 +106,23 @@ pub(crate) fn build_matcher_regex(value: &str, mode: MatchMode) -> Option<Regex>
     compiled
 }
 
+/// Find the first occurrence using a pre-compiled matcher regex.
+#[must_use]
+pub(crate) fn find_occurrence_from_compiled(
+    text: &str,
+    mode: MatchMode,
+    re: &Regex,
+    from_byte: usize,
+) -> Option<(usize, usize)> {
+    if from_byte > text.len() {
+        return None;
+    }
+    match mode {
+        MatchMode::Substring => re.find_at(text, from_byte).map(|m| (m.start(), m.end())),
+        MatchMode::Boundary => find_boundary_match_from(re, text, from_byte),
+    }
+}
+
 /// Find the first occurrence of `value` in `text` at or after byte offset `from_byte`.
 #[must_use]
 pub(crate) fn find_occurrence_from(
@@ -119,9 +136,27 @@ pub(crate) fn find_occurrence_from(
         return None;
     }
     let re = build_matcher_regex(value, mode)?;
+    find_occurrence_from_compiled(text, mode, &re, from_byte)
+}
+
+/// Return non-overlapping `(start, end)` UTF-8 byte spans using a pre-compiled matcher regex.
+#[must_use]
+pub(crate) fn find_occurrences_compiled(
+    text: &str,
+    mode: MatchMode,
+    re: &Regex,
+) -> Vec<(usize, usize)> {
     match mode {
-        MatchMode::Substring => re.find_at(text, from_byte).map(|m| (m.start(), m.end())),
-        MatchMode::Boundary => find_boundary_match_from(&re, text, from_byte),
+        MatchMode::Substring => re.find_iter(text).map(|m| (m.start(), m.end())).collect(),
+        MatchMode::Boundary => {
+            let mut spans = Vec::new();
+            let mut pos = 0;
+            while let Some((start, end)) = find_boundary_match_from(re, text, pos) {
+                spans.push((start, end));
+                pos = end.max(next_char_boundary(text, start));
+            }
+            spans
+        }
     }
 }
 
@@ -138,18 +173,7 @@ pub fn find_occurrences(
     let Some(re) = build_matcher_regex(value, mode) else {
         return Vec::new();
     };
-    match mode {
-        MatchMode::Substring => re.find_iter(text).map(|m| (m.start(), m.end())).collect(),
-        MatchMode::Boundary => {
-            let mut spans = Vec::new();
-            let mut pos = 0;
-            while let Some((start, end)) = find_boundary_match_from(&re, text, pos) {
-                spans.push((start, end));
-                pos = end.max(next_char_boundary(text, start));
-            }
-            spans
-        }
-    }
+    find_occurrences_compiled(text, mode, &re)
 }
 
 fn next_char_boundary(text: &str, byte_idx: usize) -> usize {

@@ -517,6 +517,9 @@ pub fn regenerate_suggestion(file: &str) -> Option<String> {
 #[must_use]
 pub(crate) fn alias_component(part: &str) -> String {
     let stripped = part.trim_end_matches([' ', '.']);
+    if stripped.is_ascii() {
+        return stripped.to_ascii_lowercase();
+    }
     let mut folded = String::with_capacity(stripped.len());
     for ch in stripped.nfd() {
         match ch {

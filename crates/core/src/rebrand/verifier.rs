@@ -22,17 +22,16 @@ use super::inventory::{
     core_excludes_from_snapshot, run_git, select_rename_entries, select_verifier_entries,
 };
 use super::keep_names::{
-    component_kept_spans, find_outside_kept, kept_spans, matches_outside_kept,
+    component_kept_spans, find_outside_kept_compiled, kept_spans, matches_outside_kept,
 };
-use super::matcher::{MatchMode, identity_pattern_key};
+use super::matcher::{MatchMode, build_matcher_regex, identity_pattern_key};
 use super::pathing::{
     ROOT_CONTROL, exempt_regenerated_paths, is_root_press, reverse_renamed_path, rule_scope_hits,
     symlink_target_posix,
 };
 use super::rules::{ReplaceRule, Rules, render_replace_pattern, rule_matches_path};
 use super::safety::{
-    assert_ancestors_real, git_hardening_args, is_regular_lstat, read_regular_nofollow,
-    readlink_nofollow, scrubbed_git_env,
+    DirFdCache, git_hardening_args, is_regular_lstat, read_regular_nofollow, scrubbed_git_env,
 };
 use super::substitutions::SubstitutionError;
 
@@ -73,6 +72,37 @@ pub struct ScanOptions<'a> {
     pub renamed: &'a [(String, String)],
     /// Optional pre-press surface snapshot used to derive scoped path-rule ancestor triggers.
     pub source_snapshot: Option<&'a SurfaceSnapshot>,
+}
+
+#[derive(Debug, Clone)]
+struct CompiledScanField {
+    field: String,
+    value: String,
+    mode: MatchMode,
+    regex: Option<regex::Regex>,
+}
+
+fn compile_changed_fields(
+    changed: Vec<(String, String)>,
+    substring_fields: &BTreeSet<String>,
+) -> Vec<CompiledScanField> {
+    changed
+        .into_iter()
+        .map(|(field, value)| {
+            let mode = if substring_fields.contains(&field) {
+                MatchMode::Substring
+            } else {
+                MatchMode::Boundary
+            };
+            let regex = build_matcher_regex(&value, mode);
+            CompiledScanField {
+                field,
+                value,
+                mode,
+                regex,
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -495,30 +525,37 @@ fn rule_symlink_matches<'a>(
 
 fn scan_path_components(
     posix: &str,
-    changed: &[(String, String)],
-    substring_fields: &BTreeSet<String>,
+    changed: &[CompiledScanField],
     specs: &[RuleScanSpec],
     renamed: &[(String, String)],
     keep_names: &[String],
 ) -> Result<Vec<Finding>, ValidationError> {
+    let path_rules = rule_path_matches(posix, specs, renamed, true)?;
+    let any_field_hits = changed
+        .iter()
+        .any(|cf| cf.regex.as_ref().is_some_and(|re| re.is_match(posix)));
+    let any_rule_hits = path_rules
+        .iter()
+        .any(|spec| !spec.from_value.is_empty() && posix.contains(&spec.from_value));
+    if !any_field_hits && !any_rule_hits {
+        return Ok(Vec::new());
+    }
+
     let mut findings = Vec::new();
     let parts: Vec<&str> = posix.split('/').filter(|p| !p.is_empty()).collect();
     let last_index = parts.len().saturating_sub(1);
-    let path_rules = rule_path_matches(posix, specs, renamed, true)?;
     let leaf_len = parts.last().map_or(0, |s| s.len());
     let name_start = posix.len().saturating_sub(leaf_len);
     let posix_kept = kept_spans(posix, keep_names);
 
-    for (field, value) in changed {
-        if field != "npm_name" || !value.contains('/') {
+    for cf in changed {
+        if cf.field != "npm_name" || !cf.value.contains('/') {
             continue;
         }
-        let mode = if substring_fields.contains(field) {
-            MatchMode::Substring
-        } else {
-            MatchMode::Boundary
+        let Some(ref re) = cf.regex else {
+            continue;
         };
-        for (_start, end) in find_outside_kept(posix, field, value, mode, &posix_kept) {
+        for (_start, end) in find_outside_kept_compiled(posix, cf.mode, re, &posix_kept) {
             let where_kind = if end > name_start {
                 "filename"
             } else {
@@ -526,8 +563,8 @@ fn scan_path_components(
             };
             findings.push(Finding {
                 path: posix.to_owned(),
-                field: field.clone(),
-                value: value.clone(),
+                field: cf.field.clone(),
+                value: cf.value.clone(),
                 where_kind: where_kind.to_owned(),
                 line: None,
                 col: None,
@@ -547,17 +584,15 @@ fn scan_path_components(
             "dirname"
         };
         let kept = component_kept_spans(&parts, i, keep_names);
-        for (field, value) in changed {
-            let mode = if substring_fields.contains(field) {
-                MatchMode::Substring
-            } else {
-                MatchMode::Boundary
+        for cf in changed {
+            let Some(ref re) = cf.regex else {
+                continue;
             };
-            for _ in find_outside_kept(comp, field, value, mode, &kept) {
+            for _ in find_outside_kept_compiled(comp, cf.mode, re, &kept) {
                 findings.push(Finding {
                     path: posix.to_owned(),
-                    field: field.clone(),
-                    value: value.clone(),
+                    field: cf.field.clone(),
+                    value: cf.value.clone(),
                     where_kind: where_kind.to_owned(),
                     line: None,
                     col: None,
@@ -585,36 +620,29 @@ fn scan_path_components(
 }
 
 #[cfg(unix)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal per-symlink scan helper threading precomputed scan tables"
-)]
 fn scan_symlink(
-    target: &Path,
+    cache: &DirFdCache,
     rel: &Path,
     posix: &str,
-    changed: &[(String, String)],
-    substring_fields: &BTreeSet<String>,
+    changed: &[CompiledScanField],
     specs: &[RuleScanSpec],
     renamed: &[(String, String)],
     keep_names: &[String],
 ) -> Result<Vec<Finding>, ValidationError> {
-    let Ok(link) = readlink_nofollow(&target.join(rel)) else {
+    let Ok(link) = cache.readlink_nofollow(rel) else {
         return Ok(vec![unscannable_finding(posix)]);
     };
     let mut findings = Vec::new();
     let kept = kept_spans(&link, keep_names);
-    for (field, value) in changed {
-        let mode = if substring_fields.contains(field) {
-            MatchMode::Substring
-        } else {
-            MatchMode::Boundary
+    for cf in changed {
+        let Some(ref re) = cf.regex else {
+            continue;
         };
-        for _ in find_outside_kept(&link, field, value, mode, &kept) {
+        for _ in find_outside_kept_compiled(&link, cf.mode, re, &kept) {
             findings.push(Finding {
                 path: posix.to_owned(),
-                field: field.clone(),
-                value: value.clone(),
+                field: cf.field.clone(),
+                value: cf.value.clone(),
                 where_kind: "symlink".to_owned(),
                 line: None,
                 col: None,
@@ -672,50 +700,75 @@ fn splitlines_py(text: &str) -> Vec<&str> {
 fn scan_content(
     text: &str,
     posix: &str,
-    changed: &[(String, String)],
-    substring_fields: &BTreeSet<String>,
+    changed: &[CompiledScanField],
     specs: &[RuleScanSpec],
     renamed: &[(String, String)],
     keep_names: &[String],
 ) -> Result<Vec<Finding>, ValidationError> {
-    let mut findings = Vec::new();
     let content_rules = rule_path_matches(posix, specs, renamed, false)?;
+    // Whole-file fast path: regexes never match across newlines, so if neither any
+    // compiled field regex nor any rule literal appears anywhere in `text`, every line
+    // is guaranteed clean without line-splitting or kept-span computation.
+    let active_fields: Vec<&CompiledScanField> = changed
+        .iter()
+        .filter(|cf| cf.regex.as_ref().is_some_and(|re| re.is_match(text)))
+        .collect();
+    let active_rules: Vec<&RuleScanSpec> = content_rules
+        .into_iter()
+        .filter(|spec| !spec.from_value.is_empty() && text.contains(&spec.from_value))
+        .collect();
+    if active_fields.is_empty() && active_rules.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut findings = Vec::new();
     for (idx, line) in splitlines_py(text).into_iter().enumerate() {
+        let line_has_field = active_fields
+            .iter()
+            .any(|cf| cf.regex.as_ref().is_some_and(|re| re.is_match(line)));
+        let line_has_rule = active_rules
+            .iter()
+            .any(|spec| line.contains(&spec.from_value));
+        if !line_has_field && !line_has_rule {
+            continue;
+        }
         let lineno = idx + 1;
         let kept = kept_spans(line, keep_names);
-        for (field, value) in changed {
-            let mode = if substring_fields.contains(field) {
-                MatchMode::Substring
-            } else {
-                MatchMode::Boundary
-            };
-            for (start, _end) in find_outside_kept(line, field, value, mode, &kept) {
-                let col = line[..start].chars().count();
-                findings.push(Finding {
-                    path: posix.to_owned(),
-                    field: field.clone(),
-                    value: value.clone(),
-                    where_kind: "content".to_owned(),
-                    line: Some(lineno),
-                    col: Some(col),
-                    context: line.to_owned(),
-                    note: None,
-                });
+        if line_has_field {
+            for cf in &active_fields {
+                let Some(ref re) = cf.regex else {
+                    continue;
+                };
+                for (start, _end) in find_outside_kept_compiled(line, cf.mode, re, &kept) {
+                    let col = line[..start].chars().count();
+                    findings.push(Finding {
+                        path: posix.to_owned(),
+                        field: cf.field.clone(),
+                        value: cf.value.clone(),
+                        where_kind: "content".to_owned(),
+                        line: Some(lineno),
+                        col: Some(col),
+                        context: line.to_owned(),
+                        note: None,
+                    });
+                }
             }
         }
-        for spec in &content_rules {
-            for (start, _end) in literal_spans(line, &spec.from_value, &kept) {
-                let col = line[..start].chars().count();
-                findings.push(Finding {
-                    path: posix.to_owned(),
-                    field: "replace_rule".to_owned(),
-                    value: spec.from_value.clone(),
-                    where_kind: "content".to_owned(),
-                    line: Some(lineno),
-                    col: Some(col),
-                    context: line.to_owned(),
-                    note: None,
-                });
+        if line_has_rule {
+            for spec in &active_rules {
+                for (start, _end) in literal_spans(line, &spec.from_value, &kept) {
+                    let col = line[..start].chars().count();
+                    findings.push(Finding {
+                        path: posix.to_owned(),
+                        field: "replace_rule".to_owned(),
+                        value: spec.from_value.clone(),
+                        where_kind: "content".to_owned(),
+                        line: Some(lineno),
+                        col: Some(col),
+                        context: line.to_owned(),
+                        note: None,
+                    });
+                }
             }
         }
     }
@@ -729,8 +782,7 @@ fn bytes_to_latin1(data: &[u8]) -> String {
 fn scan_binary(
     data: &[u8],
     posix: &str,
-    changed: &[(String, String)],
-    substring_fields: &BTreeSet<String>,
+    changed: &[CompiledScanField],
     keep_names: &[String],
     cargo_lit_rows: &[(String, String, Vec<String>)],
 ) -> Vec<Finding> {
@@ -742,28 +794,26 @@ fn scan_binary(
     let kept = kept_spans(&latin1, &latin1_kept_names);
 
     let mut findings = Vec::new();
-    for (field, value) in changed {
-        if value.is_empty() {
+    for cf in changed {
+        if cf.value.is_empty() {
             continue;
         }
-        let mode = if substring_fields.contains(field) {
-            MatchMode::Substring
-        } else {
-            MatchMode::Boundary
+        let mut offsets: BTreeSet<usize> = match cf.regex {
+            Some(ref re) => find_outside_kept_compiled(&latin1, cf.mode, re, &kept)
+                .into_iter()
+                .map(|(start, _)| latin1[..start].chars().count())
+                .collect(),
+            None => BTreeSet::new(),
         };
-        let mut offsets: BTreeSet<usize> = find_outside_kept(&latin1, field, value, mode, &kept)
-            .into_iter()
-            .map(|(start, _)| latin1[..start].chars().count())
-            .collect();
-        let needle_latin1 = bytes_to_latin1(value.as_bytes());
+        let needle_latin1 = bytes_to_latin1(cf.value.as_bytes());
         for (start, _) in literal_spans(&latin1, &needle_latin1, &kept) {
             offsets.insert(latin1[..start].chars().count());
         }
         for idx in offsets {
             findings.push(Finding {
                 path: posix.to_owned(),
-                field: field.clone(),
-                value: value.clone(),
+                field: cf.field.clone(),
+                value: cf.value.clone(),
                 where_kind: "binary".to_owned(),
                 line: None,
                 col: Some(idx),
@@ -825,45 +875,123 @@ fn unscannable_finding(posix: &str) -> Finding {
     reason = "internal per-file scan helper threading precomputed scan tables"
 )]
 fn scan_file(
-    target: &Path,
+    cache: &DirFdCache,
     rel: &Path,
     posix: &str,
-    changed: &[(String, String)],
-    substring_fields: &BTreeSet<String>,
+    changed: &[CompiledScanField],
     specs: &[RuleScanSpec],
     renamed: &[(String, String)],
     keep_names: &[String],
     cargo_lit_rows: &[(String, String, Vec<String>)],
 ) -> Result<Vec<Finding>, ValidationError> {
-    let path = target.join(rel);
-    if assert_ancestors_real(&path, target).is_err() || !is_regular_lstat(&path) {
-        return Ok(vec![unscannable_finding(posix)]);
-    }
-    let Ok(data) = read_regular_nofollow(&path) else {
+    let Ok(data) = cache.read_regular_nofollow(rel) else {
         return Ok(vec![unscannable_finding(posix)]);
     };
     match String::from_utf8(data) {
-        Ok(text) => scan_content(
-            &text,
-            posix,
-            changed,
-            substring_fields,
-            specs,
-            renamed,
-            keep_names,
-        ),
+        Ok(text) => scan_content(&text, posix, changed, specs, renamed, keep_names),
         Err(err) => {
             let bytes = err.into_bytes();
             Ok(scan_binary(
                 &bytes,
                 posix,
                 changed,
-                substring_fields,
                 keep_names,
                 cargo_lit_rows,
             ))
         }
     }
+}
+
+/// Return the subset of `(field, value)` needles that do not appear anywhere in `target`'s
+/// scanned surface (paths, symlink targets, or UTF-8 regular file contents).
+///
+/// Uses a root-pinned `DirFdCache` and exits immediately as soon as every needle has been
+/// observed, avoiding reading the full repository when all required fields are present.
+#[cfg(unix)]
+pub fn find_absent_values(
+    target: &Path,
+    rules: &Rules,
+    needles: &[(&str, &str)],
+    substring_fields: &BTreeSet<String>,
+) -> Result<Vec<String>, SubstitutionError> {
+    find_absent_values_with_snapshot(target, rules, needles, substring_fields, None)
+}
+
+/// Snapshot-reusing variant of [`find_absent_values`].
+#[cfg(unix)]
+pub fn find_absent_values_with_snapshot(
+    target: &Path,
+    rules: &Rules,
+    needles: &[(&str, &str)],
+    substring_fields: &BTreeSet<String>,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<String>, SubstitutionError> {
+    if needles.is_empty() {
+        return Ok(Vec::new());
+    }
+    let compiled: Vec<(&str, &str, MatchMode, Option<regex::Regex>)> = needles
+        .iter()
+        .map(|&(field, value)| {
+            let mode = if substring_fields.contains(field) {
+                MatchMode::Substring
+            } else {
+                MatchMode::Boundary
+            };
+            (field, value, mode, build_matcher_regex(value, mode))
+        })
+        .collect();
+    let mut found = vec![false; compiled.len()];
+    let mut remaining = compiled.len();
+
+    let mut scan_text = |text: &str| -> bool {
+        for (idx, (_, _, mode, re)) in compiled.iter().enumerate() {
+            if found[idx] {
+                continue;
+            }
+            if let Some(regex) = re
+                && !super::matcher::find_occurrences_compiled(text, *mode, regex).is_empty()
+            {
+                found[idx] = true;
+                remaining -= 1;
+            }
+        }
+        remaining == 0
+    };
+
+    let entries = match snapshot {
+        Some(snap) => super::engine::scan_paths_from_snapshot(snap, rules, &[])?,
+        None => super::engine::scan_paths(target, rules, &[])?,
+    };
+    let cache = DirFdCache::open(target)?;
+    for entry in &entries {
+        let posix = entry.rel_posix();
+        if scan_text(&posix) {
+            return Ok(Vec::new());
+        }
+        let done = match entry.kind {
+            super::engine::PathEntryKind::Symlink => cache
+                .readlink_nofollow(&entry.rel)
+                .ok()
+                .is_some_and(|link| scan_text(&link)),
+            super::engine::PathEntryKind::File => cache
+                .read_regular_nofollow(&entry.rel)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .is_some_and(|text| scan_text(&text)),
+            super::engine::PathEntryKind::Gitlink | super::engine::PathEntryKind::Unscannable => {
+                false
+            }
+        };
+        if done {
+            return Ok(Vec::new());
+        }
+    }
+
+    Ok(compiled
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, (field, _, _, _))| (!found[idx]).then(|| field.to_owned()))
+        .collect())
 }
 
 /// Occurrence-level scan of `target` for surviving SOURCE identity values and rule literals.
@@ -874,7 +1002,10 @@ pub fn scan(
     dest: &Identity,
     opts: &ScanOptions<'_>,
 ) -> Result<Vec<Finding>, SubstitutionError> {
-    let changed = changed_fields(source, dest, opts.fields, opts.substring_fields);
+    let changed = compile_changed_fields(
+        changed_fields(source, dest, opts.fields, opts.substring_fields),
+        opts.substring_fields,
+    );
     let cargo_lit_rows = cargo_literals(source, dest);
     let renamed_map: BTreeMap<String, String> = opts.renamed.iter().cloned().collect();
     let exempt_paths: BTreeSet<String> = exempt_regenerated_paths(opts.rules, &renamed_map)?
@@ -897,62 +1028,91 @@ pub fn scan(
         .map(super::inventory::SurfaceEntry::rel_posix)
         .collect();
     let core_excludes = core_excludes_from_snapshot(&snapshot);
+    let cache = DirFdCache::open(target)?;
 
-    let mut findings = Vec::new();
-    for entry in &selected {
-        let kind = if entry.worktree_kind == WorktreeKind::Symlink {
-            ScanKind::Symlink
-        } else if entry.worktree_kind == WorktreeKind::File {
-            ScanKind::File
-        } else if entry.index_kind == Some(IndexKind::Gitlink)
-            && matches!(
-                entry.worktree_kind,
-                WorktreeKind::Directory | WorktreeKind::Missing
-            )
-        {
-            ScanKind::Gitlink
-        } else {
-            ScanKind::Unscannable
+    let scan_chunk =
+        |chunk: &[super::inventory::SurfaceEntry]| -> Result<Vec<Finding>, ValidationError> {
+            let mut local = Vec::new();
+            for entry in chunk {
+                let kind = if entry.worktree_kind == WorktreeKind::Symlink {
+                    ScanKind::Symlink
+                } else if entry.worktree_kind == WorktreeKind::File {
+                    ScanKind::File
+                } else if entry.index_kind == Some(IndexKind::Gitlink)
+                    && matches!(
+                        entry.worktree_kind,
+                        WorktreeKind::Directory | WorktreeKind::Missing
+                    )
+                {
+                    ScanKind::Gitlink
+                } else {
+                    ScanKind::Unscannable
+                };
+                let posix = entry.rel_posix();
+                local.extend(scan_path_components(
+                    &posix,
+                    &changed,
+                    &rule_specs,
+                    opts.renamed,
+                    &opts.rules.keep_names,
+                )?);
+                match kind {
+                    ScanKind::Gitlink => {}
+                    ScanKind::Symlink => {
+                        local.extend(scan_symlink(
+                            &cache,
+                            &entry.rel,
+                            &posix,
+                            &changed,
+                            &rule_specs,
+                            opts.renamed,
+                            &opts.rules.keep_names,
+                        )?);
+                    }
+                    ScanKind::Unscannable => local.push(unscannable_finding(&posix)),
+                    ScanKind::File => {
+                        local.extend(scan_file(
+                            &cache,
+                            &entry.rel,
+                            &posix,
+                            &changed,
+                            &rule_specs,
+                            opts.renamed,
+                            &opts.rules.keep_names,
+                            &cargo_lit_rows,
+                        )?);
+                    }
+                }
+            }
+            Ok(local)
         };
-        let posix = entry.rel_posix();
-        findings.extend(scan_path_components(
-            &posix,
-            &changed,
-            opts.substring_fields,
-            &rule_specs,
-            opts.renamed,
-            &opts.rules.keep_names,
-        )?);
-        match kind {
-            ScanKind::Gitlink => {}
-            ScanKind::Symlink => {
-                findings.extend(scan_symlink(
-                    target,
-                    &entry.rel,
-                    &posix,
-                    &changed,
-                    opts.substring_fields,
-                    &rule_specs,
-                    opts.renamed,
-                    &opts.rules.keep_names,
-                )?);
-            }
-            ScanKind::Unscannable => findings.push(unscannable_finding(&posix)),
-            ScanKind::File => {
-                findings.extend(scan_file(
-                    target,
-                    &entry.rel,
-                    &posix,
-                    &changed,
-                    opts.substring_fields,
-                    &rule_specs,
-                    opts.renamed,
-                    &opts.rules.keep_names,
-                    &cargo_lit_rows,
-                )?);
-            }
+
+    let workers = super::safety::parallel_worker_count(selected.len());
+    let findings = if workers <= 1 {
+        scan_chunk(&selected)?
+    } else {
+        let chunk_size = selected.len().div_ceil(workers);
+        let chunk_results: Vec<Result<Vec<Finding>, ValidationError>> =
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = selected
+                    .chunks(chunk_size)
+                    .map(|chunk| scope.spawn(move || scan_chunk(chunk)))
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join().unwrap_or_else(|_| {
+                            Err(ValidationError::new("verifier scan worker panicked"))
+                        })
+                    })
+                    .collect()
+            });
+        let mut merged = Vec::new();
+        for res in chunk_results {
+            merged.extend(res?);
         }
-    }
+        merged
+    };
     Ok(attach_ignore_hints(
         target,
         findings,
@@ -1255,12 +1415,12 @@ mod tests {
         // literal_spans empty needle + kept spans + scan_file/scan_symlink failure paths.
         assert!(super::literal_spans("abc", "", &[]).is_empty());
         assert!(super::literal_spans("keep_dw", "dw", &[(0, 7)]).is_empty());
+        let cache = super::DirFdCache::open(&repo).expect("cache");
         let bad_sf = super::scan_file(
-            &repo,
+            &cache,
             Path::new("new_dir"),
             "new_dir",
             &[],
-            &BTreeSet::new(),
             &[],
             &[],
             &[],
@@ -1269,16 +1429,148 @@ mod tests {
         .expect("scan_file dir");
         assert_eq!(bad_sf[0].where_kind, "unscannable");
         let bad_sl = super::scan_symlink(
-            &repo,
+            &cache,
             Path::new("does_not_exist"),
             "does_not_exist",
             &[],
-            &BTreeSet::new(),
             &[],
             &[],
             &[],
         )
         .expect("scan_symlink missing");
         assert_eq!(bad_sl[0].where_kind, "unscannable");
+    }
+
+    #[test]
+    fn find_absent_values_covers_paths_symlinks_contents_and_early_exit() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = fs::canonicalize(tmp.path()).expect("canon");
+        let repo = base.join("repo");
+        fs::create_dir_all(repo.join("sub/nested")).expect("dirs");
+        fs::write(repo.join(".gitignore"), "ignored/\n").expect("root gi");
+        fs::write(repo.join("sub/.gitignore"), "deep_dir/\n").expect("sub gi");
+        fs::write(repo.join("sub/nested/deep_dir"), "not a dir\n").expect("file");
+        fs::write(repo.join("sub/demo_widget.txt"), "hello world\n").expect("path match");
+        fs::write(
+            repo.join("sub/body.txt"),
+            "contains gluedNeedleValue here\n",
+        )
+        .expect("body");
+        std::os::unix::fs::symlink("link_target_token", repo.join("sub/sym_ref")).expect("symlink");
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["config", "user.email", "t@example.com"]);
+        git(&repo, &["config", "user.name", "Test"]);
+        git(
+            &repo,
+            &[
+                "add",
+                ".gitignore",
+                "sub/.gitignore",
+                "sub/demo_widget.txt",
+                "sub/body.txt",
+                "sub/sym_ref",
+            ],
+        );
+        git(&repo, &["commit", "-q", "-m", "init"]);
+
+        // Exercise nested directory copy_ignore_chain via ignore_near_miss.
+        let note = super::ignore_near_miss(&repo, Path::new("sub/nested/deep_dir"), None);
+        assert!(note.is_some());
+
+        let rules = Rules::default();
+        let empty: BTreeSet<String> = BTreeSet::new();
+        // Empty needles returns immediately.
+        assert!(
+            super::find_absent_values(&repo, &rules, &[], &empty)
+                .expect("empty")
+                .is_empty()
+        );
+        // Early exit on path match alone.
+        assert!(
+            super::find_absent_values(&repo, &rules, &[("package_name", "demo_widget")], &empty)
+                .expect("path early exit")
+                .is_empty()
+        );
+        // Symlink + substring content match + genuinely absent needle.
+        let mut sub_fields = BTreeSet::new();
+        sub_fields.insert("custom_sub".to_owned());
+        let absent = super::find_absent_values(
+            &repo,
+            &rules,
+            &[
+                ("symlink_field", "link_target_token"),
+                ("custom_sub", "NeedleValue"),
+                ("missing_field", "never_appears_anywhere"),
+            ],
+            &sub_fields,
+        )
+        .expect("find absent");
+        assert_eq!(absent, vec!["missing_field".to_owned()]);
+
+        // Early exit after observing symlink + content needles (zero absent).
+        let snap = super::super::inventory::capture_surface_snapshot(&repo).expect("snap");
+        let none_absent = super::find_absent_values_with_snapshot(
+            &repo,
+            &rules,
+            &[
+                ("symlink_field", "link_target_token"),
+                ("custom_sub", "NeedleValue"),
+            ],
+            &sub_fields,
+            Some(&snap),
+        )
+        .expect("all present");
+        assert!(none_absent.is_empty());
+
+        // Scoped npm_name in dirname & filename + root press/ skip + path replace rule.
+        fs::create_dir_all(repo.join("vendor/@demolabs/demo-widget")).expect("npm dir");
+        fs::write(
+            repo.join("vendor/@demolabs/demo-widget/index.js"),
+            "export const x = 1;\n",
+        )
+        .expect("npm file");
+        fs::create_dir_all(repo.join("press")).expect("press dir");
+        fs::write(repo.join("press/demo_widget.md"), "ok\n").expect("press file");
+        git(
+            &repo,
+            &[
+                "add",
+                "vendor/@demolabs/demo-widget/index.js",
+                "press/demo_widget.md",
+            ],
+        );
+        git(&repo, &["commit", "-q", "-m", "add npm and press"]);
+        let s_id = src_id();
+        let d_id = dst_id();
+        let fields = vec!["npm_name".to_owned(), "package_name".to_owned()];
+        let rules_with_path = Rules {
+            replace: vec![ReplaceRule {
+                pattern: "{package_name}".to_owned(),
+                reason: "test path replace".to_owned(),
+                files: vec!["sub/**".to_owned()],
+                paths: true,
+                content: false,
+            }],
+            ..Rules::default()
+        };
+        let renamed = vec![("old_sub".to_owned(), "sub".to_owned())];
+        let opts = ScanOptions {
+            fields: &fields,
+            substring_fields: &empty,
+            rules: &rules_with_path,
+            renamed: &renamed,
+            source_snapshot: None,
+        };
+        let findings = scan(&repo, &s_id, &d_id, &opts).expect("scan npm");
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.field == "npm_name" && f.where_kind == "dirname")
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|f| f.path == "press/demo_widget.md" && f.where_kind == "dirname")
+        );
     }
 }

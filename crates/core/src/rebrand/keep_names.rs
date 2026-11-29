@@ -122,9 +122,12 @@ fn next_char_boundary(text: &str, byte_idx: usize) -> usize {
 /// Overlapping matches of one name are preserved; spans of different names are never merged.
 #[must_use]
 pub fn kept_spans(text: &str, names: &[String]) -> Vec<Span> {
+    if names.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
     let mut spans = BTreeSet::new();
     for name in names {
-        if name.is_empty() {
+        if name.is_empty() || !text.contains(name.as_str()) {
             continue;
         }
         let mut pos = 0;
@@ -210,6 +213,23 @@ pub fn find_outside_kept(
     }
     matches_outside_kept(text, kept, |t, pos| {
         find_occurrence_from(t, field, value, mode, pos)
+    })
+}
+
+/// Pre-compiled variant of [`find_outside_kept`] avoiding per-call regex cache lookups.
+#[cfg(feature = "config")]
+#[must_use]
+pub(crate) fn find_outside_kept_compiled(
+    text: &str,
+    mode: MatchMode,
+    re: &regex::Regex,
+    kept: &[Span],
+) -> Vec<Span> {
+    if kept.is_empty() {
+        return super::matcher::find_occurrences_compiled(text, mode, re);
+    }
+    matches_outside_kept(text, kept, |t, pos| {
+        super::matcher::find_occurrence_from_compiled(t, mode, re, pos)
     })
 }
 
@@ -585,14 +605,12 @@ fn row_rewrites(matchers: &[RowTokenMatcher], text: &str, span: Span) -> bool {
 fn sibling_tokens(
     text: &str,
     value: &str,
+    re: &regex::Regex,
     forms: &BTreeSet<String>,
     rewritten: &RewrittenForms,
     kept: &[Span],
     exempt_other_case: bool,
 ) -> Vec<String> {
-    let Some(re) = build_matcher_regex(value, MatchMode::Substring) else {
-        return Vec::new();
-    };
     let bytes = text.as_bytes();
     let multi_part = value.contains(['-', '_', '/']);
     let mut occupied: Option<Vec<Span>> = None;
@@ -713,19 +731,35 @@ where
         .map(|v| format!("{CARGO_BIN_EXE_PREFIX}{v}"))
         .collect();
 
+    let compiled_values: Vec<(&str, &str, bool, regex::Regex)> = values
+        .iter()
+        .filter_map(|(field, value)| {
+            build_matcher_regex(value, MatchMode::Substring)
+                .map(|re| (field.as_str(), value.as_str(), is_cargo_field(field), re))
+        })
+        .collect();
+
     let mut undeclared_order: Vec<(String, String, String)> = Vec::new();
     let mut undeclared_map: BTreeMap<(String, String, String), UndeclaredName> = BTreeMap::new();
     let mut unseen: Vec<String> = names.to_vec();
 
     for (path, where_found, text) in surfaces {
+        if !unseen.is_empty() {
+            unseen.retain(|name| kept_spans(text, std::slice::from_ref(name)).is_empty());
+        }
+        let active_values: Vec<&(&str, &str, bool, regex::Regex)> = compiled_values
+            .iter()
+            .filter(|(_, _, _, re)| re.is_match(text))
+            .collect();
+        if active_values.is_empty() {
+            continue;
+        }
         let kept = kept_spans(text, names);
-        unseen.retain(|name| kept_spans(text, std::slice::from_ref(name)).is_empty());
         let subject = rewritten
             .as_mut()
             .map_or_else(RewrittenForms::default, |f| f(path, where_found, text));
-        for (field, value) in &values {
-            for token in sibling_tokens(text, value, &forms, &subject, &kept, is_cargo_field(field))
-            {
+        for &&(field, value, is_cargo, ref re) in &active_values {
+            for token in sibling_tokens(text, value, re, &forms, &subject, &kept, is_cargo) {
                 if bin_env_tokens.contains(&token) {
                     continue;
                 }
@@ -737,7 +771,7 @@ where
                     slot.insert(UndeclaredName {
                         path: path.clone(),
                         where_found: where_found.clone(),
-                        field: field.clone(),
+                        field: field.to_owned(),
                         token,
                     });
                 }

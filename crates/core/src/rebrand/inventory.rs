@@ -19,8 +19,8 @@ use std::process::{Command, Output, Stdio};
 use sha2::{Digest, Sha256};
 
 use super::safety::{
-    SafetyError, assert_ancestors_real, git_hardening_args, read_regular_nofollow,
-    readlink_nofollow, resolve_path_non_strict, scrubbed_git_env,
+    SafetyError, git_hardening_args, read_regular_nofollow, readlink_nofollow,
+    resolve_path_non_strict, scrubbed_git_env,
 };
 
 /// Git index entry kind from `git ls-files --stage`.
@@ -472,7 +472,17 @@ fn worktree_kind(target: &Path, rel: &Path) -> WorktreeKind {
 
 #[cfg(unix)]
 fn node_stamp(path: &Path) -> NodeStamp {
-    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let abs = if path.is_absolute()
+        && !path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::CurDir | std::path::Component::ParentDir
+            )
+        }) {
+        path.to_path_buf()
+    } else {
+        std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+    };
     let Ok(meta) = fs::symlink_metadata(&abs) else {
         return NodeStamp {
             path: abs,
@@ -643,9 +653,16 @@ fn active_gitignore_paths(
                 let child =
                     entry_res.viol_ctx("cannot inventory Git ignore directory", &directory)?;
                 let child_path = child.path();
-                let Ok(meta) = fs::symlink_metadata(&child_path) else {
+                // DirEntry::file_type uses dirent d_type without following symlinks, avoiding
+                // per-file lstat syscalls on regular files in large repositories.
+                let ft = child
+                    .file_type()
+                    .viol_ctx("cannot inventory Git ignore directory", &child_path)?;
+                if !ft.is_dir() {
                     continue;
-                };
+                }
+                let meta = fs::symlink_metadata(&child_path)
+                    .viol_ctx("cannot inventory Git ignore directory", &child_path)?;
                 if !meta.file_type().is_dir() {
                     continue;
                 }
@@ -1659,32 +1676,94 @@ pub fn rewrite_surface_texts(
     root_control: &BTreeSet<String>,
     skip_paths: &BTreeSet<String>,
 ) -> Result<Vec<(String, String, String)>, SafetyError> {
-    let snapshot = capture_surface_snapshot(target)?;
+    rewrite_surface_texts_with_snapshot(
+        target,
+        exclude_files,
+        exclude_dirs,
+        root_control,
+        skip_paths,
+        None,
+    )
+}
+
+/// Snapshot-reusing, parallelized variant of [`rewrite_surface_texts`].
+#[cfg(unix)]
+pub(crate) fn rewrite_surface_texts_with_snapshot(
+    target: &Path,
+    exclude_files: &BTreeSet<String>,
+    exclude_dirs: &BTreeSet<String>,
+    root_control: &BTreeSet<String>,
+    skip_paths: &BTreeSet<String>,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<(String, String, String)>, SafetyError> {
+    let owned_snapshot;
+    let snapshot = match snapshot {
+        Some(existing) => existing,
+        None => {
+            owned_snapshot = capture_surface_snapshot(target)?;
+            &owned_snapshot
+        }
+    };
+    let cache = super::safety::DirFdCache::open(target)?;
     let mut rows = Vec::new();
-    for entry in select_rename_entries(&snapshot, exclude_files, exclude_dirs, root_control) {
+    for entry in select_rename_entries(snapshot, exclude_files, exclude_dirs, root_control) {
         let posix = entry.rel_posix();
         if skip_paths.contains(&posix) {
             continue;
         }
         rows.push((posix.clone(), "path".to_owned(), posix.clone()));
         if entry.worktree_kind == WorktreeKind::Symlink {
-            let full = target.join(&entry.rel);
-            assert_ancestors_real(&full, target)?;
-            rows.push((posix, "symlink".to_owned(), readlink_nofollow(&full)?));
+            rows.push((
+                posix,
+                "symlink".to_owned(),
+                cache.readlink_nofollow(&entry.rel)?,
+            ));
         }
     }
-    for entry in
-        select_content_rewrite_entries(&snapshot, exclude_files, exclude_dirs, root_control)
-    {
-        let posix = entry.rel_posix();
-        if skip_paths.contains(&posix) {
-            continue;
-        }
-        let full = target.join(&entry.rel);
-        assert_ancestors_real(&full, target)?;
-        let bytes = read_regular_nofollow(&full)?;
-        if let Ok(text) = String::from_utf8(bytes) {
-            rows.push((posix, "content".to_owned(), text));
+    let content_entries: Vec<(String, PathBuf)> =
+        select_content_rewrite_entries(snapshot, exclude_files, exclude_dirs, root_control)
+            .into_iter()
+            .filter_map(|entry| {
+                let posix = entry.rel_posix();
+                (!skip_paths.contains(&posix)).then_some((posix, entry.rel))
+            })
+            .collect();
+
+    let read_chunk =
+        |chunk: &[(String, PathBuf)]| -> Result<Vec<(String, String, String)>, SafetyError> {
+            let mut local = Vec::with_capacity(chunk.len());
+            for (posix, rel) in chunk {
+                let bytes = cache.read_regular_nofollow(rel)?;
+                if let Ok(text) = String::from_utf8(bytes) {
+                    local.push((posix.clone(), "content".to_owned(), text));
+                }
+            }
+            Ok(local)
+        };
+    let workers = super::safety::parallel_worker_count(content_entries.len());
+    if workers <= 1 {
+        rows.extend(read_chunk(&content_entries)?);
+    } else {
+        type RewriteChunkResult = Result<Vec<(String, String, String)>, SafetyError>;
+        let chunk_size = content_entries.len().div_ceil(workers);
+        let results: Vec<RewriteChunkResult> = std::thread::scope(|scope| {
+            let handles: Vec<_> = content_entries
+                .chunks(chunk_size)
+                .map(|chunk| scope.spawn(move || read_chunk(chunk)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join().unwrap_or_else(|_| {
+                        Err(SafetyError::Violation {
+                            detail: "rewrite_surface_texts worker panicked".to_owned(),
+                        })
+                    })
+                })
+                .collect()
+        });
+        for res in results {
+            rows.extend(res?);
         }
     }
     Ok(rows)

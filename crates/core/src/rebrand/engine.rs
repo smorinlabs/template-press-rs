@@ -38,14 +38,14 @@ use super::safety::{
     require_rename_noreplace_host_support, safe_write_with_sync,
 };
 #[cfg(unix)]
-use super::safety::{chmod_nofollow, read_regular_nofollow, readlink_nofollow};
+use super::safety::{chmod_nofollow, readlink_nofollow};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
 use super::safety::{rename_noreplace, require_rename_noreplace_support};
 #[cfg(unix)]
 use super::substitutions::revalidate_substitution_table;
 use super::substitutions::{
     ProvenanceKind, RenamePlan, RenameStep, SubstitutionError, SubstitutionTable, Surface,
-    compile_substitution_table, declared_rule_triples, rewrite_file, row_matches_scope,
+    compile_substitution_table, declared_rule_triples, rewrite_file_cow, row_matches_scope,
 };
 
 /// Marker files identifying a `press/` directory as template-press's own control directory.
@@ -293,6 +293,17 @@ impl PrefixCounts {
             self.prefix_tokens.push((token, 1));
         }
     }
+
+    fn merge(&mut self, other: Self) {
+        self.whole += other.whole;
+        for (token, n) in other.prefix_tokens {
+            if let Some((_, count)) = self.prefix_tokens.iter_mut().find(|(t, _)| *t == token) {
+                *count += n;
+            } else {
+                self.prefix_tokens.push((token, n));
+            }
+        }
+    }
 }
 
 fn root_control_set() -> BTreeSet<String> {
@@ -411,11 +422,9 @@ fn entry_to_path_entry(entry: &SurfaceEntry) -> PathEntry {
     }
 }
 
-/// Present Git-listed nodes plus opaque gitlink placeholders, sorted by POSIX path.
 #[cfg(unix)]
-pub fn copy_paths(target: &Path) -> Result<Vec<PathEntry>, SafetyError> {
-    let snapshot = capture_surface_snapshot(target)?;
-    let mut entries: Vec<PathEntry> = select_copy_entries(&snapshot)
+pub(crate) fn copy_paths_from_snapshot(snapshot: &SurfaceSnapshot) -> Vec<PathEntry> {
+    let mut entries: Vec<PathEntry> = select_copy_entries(snapshot)
         .into_iter()
         .filter(|entry| {
             !entry
@@ -426,7 +435,14 @@ pub fn copy_paths(target: &Path) -> Result<Vec<PathEntry>, SafetyError> {
         .map(|entry| entry_to_path_entry(&entry))
         .collect();
     entries.sort_by_key(PathEntry::rel_posix);
-    Ok(entries)
+    entries
+}
+
+/// Present Git-listed nodes plus opaque gitlink placeholders, sorted by POSIX path.
+#[cfg(unix)]
+pub fn copy_paths(target: &Path) -> Result<Vec<PathEntry>, SafetyError> {
+    let snapshot = capture_surface_snapshot(target)?;
+    Ok(copy_paths_from_snapshot(&snapshot))
 }
 
 /// All non-excluded tracked + untracked content candidate files (and symlinks) under `target`.
@@ -450,10 +466,9 @@ pub fn rewrite_paths(target: &Path, rules: &Rules) -> Result<Vec<PathBuf>, Safet
     iter_target_files(target, rules)
 }
 
-/// Verifier scan candidates: `copy_paths` minus `ROOT_CONTROL`, exempt regenerated lockfiles, and `verify_ignore`.
 #[cfg(unix)]
-pub fn scan_paths(
-    target: &Path,
+pub(crate) fn scan_paths_from_snapshot(
+    snapshot: &SurfaceSnapshot,
     rules: &Rules,
     renamed: &[(String, String)],
 ) -> Result<Vec<PathEntry>, SubstitutionError> {
@@ -462,10 +477,20 @@ pub fn scan_paths(
         .into_iter()
         .map(|(path, _)| path)
         .collect();
-    let snapshot = capture_surface_snapshot(target)?;
     let rc = root_control_set();
-    let selected = select_verifier_entries(&snapshot, &rules.verify_ignore, &rc, &exempt_lockfiles);
+    let selected = select_verifier_entries(snapshot, &rules.verify_ignore, &rc, &exempt_lockfiles);
     Ok(selected.iter().map(entry_to_path_entry).collect())
+}
+
+/// Verifier scan candidates: `copy_paths` minus `ROOT_CONTROL`, exempt regenerated lockfiles, and `verify_ignore`.
+#[cfg(unix)]
+pub fn scan_paths(
+    target: &Path,
+    rules: &Rules,
+    renamed: &[(String, String)],
+) -> Result<Vec<PathEntry>, SubstitutionError> {
+    let snapshot = capture_surface_snapshot(target)?;
+    scan_paths_from_snapshot(&snapshot, rules, renamed)
 }
 
 fn raw_replacement_pairs(
@@ -707,26 +732,28 @@ pub fn rendered_replace_rules(
 }
 
 #[cfg(unix)]
-fn read_text(
-    path: &Path,
+fn read_text_cached(
+    cache: &super::safety::DirFdCache,
+    target: &Path,
+    rel: &Path,
     expected_kind: Option<WorktreeKind>,
 ) -> Result<Option<String>, SafetyError> {
     if expected_kind == Some(WorktreeKind::Symlink) {
-        let _ = readlink_nofollow(path)?;
+        let _ = cache.readlink_nofollow(rel)?;
         return Ok(None);
     }
-    match read_regular_nofollow(path) {
+    match cache.read_regular_nofollow(rel) {
         Ok(bytes) => Ok(String::from_utf8(bytes).ok()),
         Err(SafetyError::NonRegularFile { .. }) => {
             if expected_kind == Some(WorktreeKind::File) {
                 return Err(SafetyError::Violation {
                     detail: format!(
                         "selected regular file changed before read: {}",
-                        path.display()
+                        target.join(rel).display()
                     ),
                 });
             }
-            let _ = readlink_nofollow(path)?;
+            let _ = cache.readlink_nofollow(rel)?;
             Ok(None)
         }
         Err(SafetyError::Io { .. } | SafetyError::NotFound { .. }) => {
@@ -734,7 +761,7 @@ fn read_text(
                 return Err(SafetyError::Violation {
                     detail: format!(
                         "selected regular file changed before read: {}",
-                        path.display()
+                        target.join(rel).display()
                     ),
                 });
             }
@@ -853,8 +880,17 @@ fn tally_prefix_occurrences(
     counts: &mut BTreeMap<String, PrefixCounts>,
     keep_names: &[String],
 ) -> Result<(), ValidationError> {
+    if !fields
+        .values()
+        .any(|value| !value.is_empty() && text.contains(value.as_str()))
+    {
+        return Ok(());
+    }
     let kept = kept_spans(text, keep_names);
     for (field_name, value) in fields {
+        if !value.is_empty() && !text.contains(value.as_str()) {
+            continue;
+        }
         let Some(tally) = counts.get_mut(field_name) else {
             continue;
         };
@@ -908,20 +944,40 @@ pub fn build_plan(
     dest: &Identity,
     rules: &Rules,
 ) -> Result<Plan, SubstitutionError> {
+    build_plan_with_snapshot(target, source, dest, rules, None)
+}
+
+/// Resolve what [`apply`] would do against `target`, optionally reusing an already-verified
+/// [`SurfaceSnapshot`] to avoid redundant Git inventory passes.
+#[cfg(unix)]
+pub fn build_plan_with_snapshot(
+    target: &Path,
+    source: &Identity,
+    dest: &Identity,
+    rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Plan, SubstitutionError> {
     source.validate()?;
     dest.validate()?;
-    let snapshot = capture_surface_snapshot(target)?;
-    validate_rewrite_snapshot(target, &snapshot, rules)?;
-    let table = compile_substitution_table(source, dest, rules, &snapshot, Some(target))?;
+    let owned_snapshot;
+    let snapshot = match snapshot {
+        Some(existing) => existing,
+        None => {
+            owned_snapshot = capture_surface_snapshot(target)?;
+            &owned_snapshot
+        }
+    };
+    validate_rewrite_snapshot(target, snapshot, rules)?;
+    let table = compile_substitution_table(source, dest, rules, snapshot, Some(target))?;
     let mut plan = Plan {
-        stray_press_dirs: stray_press_dirs(target, Some(&snapshot))?,
+        stray_press_dirs: stray_press_dirs(target, Some(snapshot))?,
         rendered_rules: declared_rule_triples(&table)?,
         ..Plan::default()
     };
 
     let rc = root_control_set();
     let content_entries =
-        select_content_rewrite_entries(&snapshot, &rules.exclude_files, &rules.exclude_dirs, &rc);
+        select_content_rewrite_entries(snapshot, &rules.exclude_files, &rules.exclude_dirs, &rc);
     let prefix_fields = prefix_check_fields(&table, rules);
     let mut prefix_counts: BTreeMap<String, PrefixCounts> = prefix_fields
         .iter()
@@ -937,43 +993,99 @@ pub fn build_plan(
         })
         .collect();
 
-    for entry in content_entries {
-        let path = target.join(&entry.rel);
-        let rel_posix = entry.rel_posix();
-        assert_ancestors_real(&path, target)?;
-        if let Some(text) = read_text(&path, Some(entry.worktree_kind))? {
-            if entry.tracked {
-                tally_prefix_occurrences(
+    let cache = super::safety::DirFdCache::open(target)?;
+    let process_chunk = |chunk: &[SurfaceEntry]| -> Result<
+        (Vec<PlanItem>, BTreeMap<String, PrefixCounts>),
+        SubstitutionError,
+    > {
+        let mut local_items = Vec::new();
+        let mut local_counts: BTreeMap<String, PrefixCounts> = prefix_fields
+            .iter()
+            .map(|(k, v)| {
+                (
+                    k.clone(),
+                    PrefixCounts {
+                        value: v.clone(),
+                        whole: 0,
+                        prefix_tokens: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        for entry in chunk {
+            let rel_posix = entry.rel_posix();
+            if let Some(text) =
+                read_text_cached(&cache, target, &entry.rel, Some(entry.worktree_kind))?
+            {
+                if entry.tracked {
+                    tally_prefix_occurrences(
+                        &text,
+                        &prefix_fields,
+                        &mut local_counts,
+                        &table.keep_names,
+                    )?;
+                }
+                let (_, changed_rows) = rewrite_file_cow(
+                    table.rows.iter().filter(|row| {
+                        row.rewrite_surfaces.contains(&Surface::Content)
+                            && row_matches_scope(row, &rel_posix)
+                    }),
                     &text,
-                    &prefix_fields,
-                    &mut prefix_counts,
                     &table.keep_names,
                 )?;
+                for row in changed_rows {
+                    let prov = &row.provenance[0];
+                    let detail = if prov.kind == ProvenanceKind::ReplaceRule {
+                        format!(
+                            "rule {} -> {}",
+                            py_repr(&row.from_value),
+                            py_repr(&row.to_value)
+                        )
+                    } else {
+                        format!("fields=[{}]", py_repr(&prov.name))
+                    };
+                    local_items.push(PlanItem {
+                        kind: PlanItemKind::Replace,
+                        path: rel_posix.clone(),
+                        detail,
+                    });
+                }
             }
-            let (_, changed_rows) = rewrite_file(
-                table.rows.iter().filter(|row| {
-                    row.rewrite_surfaces.contains(&Surface::Content)
-                        && row_matches_scope(row, &rel_posix)
-                }),
-                &text,
-                &table.keep_names,
-            )?;
-            for row in changed_rows {
-                let prov = &row.provenance[0];
-                let detail = if prov.kind == ProvenanceKind::ReplaceRule {
-                    format!(
-                        "rule {} -> {}",
-                        py_repr(&row.from_value),
-                        py_repr(&row.to_value)
-                    )
-                } else {
-                    format!("fields=[{}]", py_repr(&prov.name))
-                };
-                plan.items.push(PlanItem {
-                    kind: PlanItemKind::Replace,
-                    path: rel_posix.clone(),
-                    detail,
-                });
+        }
+        Ok((local_items, local_counts))
+    };
+
+    let workers = super::safety::parallel_worker_count(content_entries.len());
+    if workers <= 1 {
+        let (items, counts) = process_chunk(&content_entries)?;
+        plan.items.extend(items);
+        prefix_counts = counts;
+    } else {
+        let chunk_size = content_entries.len().div_ceil(workers);
+        let chunk_results: Vec<Result<_, SubstitutionError>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = content_entries
+                .chunks(chunk_size)
+                .map(|chunk| scope.spawn(move || process_chunk(chunk)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join().unwrap_or_else(|_| {
+                        Err(SafetyError::Violation {
+                            detail: "build_plan worker panicked".to_owned(),
+                        }
+                        .into())
+                    })
+                })
+                .collect()
+        });
+        for chunk_res in chunk_results {
+            let (items, local_counts) = chunk_res?;
+            plan.items.extend(items);
+            for (k, v) in local_counts {
+                if let Some(total) = prefix_counts.get_mut(&k) {
+                    total.merge(v);
+                }
             }
         }
     }
@@ -988,7 +1100,7 @@ pub fn build_plan(
     }
     plan.renames = table.rename_plan.as_mapping();
 
-    let tracked = tracked_path_strings(&snapshot);
+    let tracked = tracked_path_strings(snapshot);
     let mut covered_rewrite_paths: BTreeSet<String> = plan
         .items
         .iter()
@@ -1169,38 +1281,124 @@ fn apply_replacements(
     entries.extend(symlinks);
     entries.sort_by_key(SurfaceEntry::rel_posix);
 
-    for entry in entries {
-        let path = target.join(&entry.rel);
+    let cache = super::safety::DirFdCache::open(target)?;
+    enum RewriteOutcome {
+        Unchanged,
+        Skipped(String),
+        Modified {
+            rel_path: PathBuf,
+            rel_posix: String,
+            original_text: String,
+            new_text: String,
+        },
+    }
+    let eval_entry = |entry: &SurfaceEntry| -> Result<RewriteOutcome, SubstitutionError> {
         let rel = entry.rel_posix();
-        assert_ancestors_real(&path, target)?;
-        let Some(text) = read_text(&path, Some(entry.worktree_kind))? else {
+        let Some(text) = read_text_cached(&cache, target, &entry.rel, Some(entry.worktree_kind))?
+        else {
+            let path = target.join(&entry.rel);
             let kind = if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
                 "symlink"
             } else {
                 "binary"
             };
-            report.skipped.push(format!("replace {rel} ({kind})"));
-            continue;
+            return Ok(RewriteOutcome::Skipped(format!("replace {rel} ({kind})")));
         };
-        let (new_text, _) = rewrite_file(
+        let (new_text, _) = rewrite_file_cow(
             table.rows.iter().filter(|row| {
                 row.rewrite_surfaces.contains(&Surface::Content) && row_matches_scope(row, &rel)
             }),
             &text,
             &table.keep_names,
         )?;
-        if new_text != text {
-            let mode = lstat_io(&path, "lstat before write")?.permissions().mode() & 0o7777;
-            let safe_rel = SafeRelPath::from_os_path(&entry.rel)?;
-            safe_write_with_sync(
-                target,
-                &safe_rel,
-                new_text.as_bytes(),
-                HardlinkPolicy::AllowHardlinks,
-                fsync,
-            )?;
-            chmod_nofollow(&path, mode)?;
-            report.replaced.push(rel);
+        if new_text.as_ref() != text {
+            let new_text = new_text.into_owned();
+            Ok(RewriteOutcome::Modified {
+                rel_path: entry.rel.clone(),
+                rel_posix: rel,
+                original_text: text,
+                new_text,
+            })
+        } else {
+            Ok(RewriteOutcome::Unchanged)
+        }
+    };
+    let write_outcome = |outcome: RewriteOutcome,
+                         verify_unchanged: bool,
+                         report: &mut ApplyReport|
+     -> Result<(), SubstitutionError> {
+        match outcome {
+            RewriteOutcome::Unchanged => {}
+            RewriteOutcome::Skipped(msg) => report.skipped.push(msg),
+            RewriteOutcome::Modified {
+                rel_path,
+                rel_posix,
+                original_text,
+                new_text,
+            } => {
+                if verify_unchanged
+                    && cache.read_regular_nofollow(&rel_path)?.as_slice()
+                        != original_text.as_bytes()
+                {
+                    return Err(SafetyError::Violation {
+                        detail: format!("replace source changed during apply: {rel_posix}"),
+                    }
+                    .into());
+                }
+                let path = target.join(&rel_path);
+                let mode = lstat_io(&path, "lstat before write")?.permissions().mode() & 0o7777;
+                let safe_rel = SafeRelPath::from_os_path(&rel_path)?;
+                safe_write_with_sync(
+                    target,
+                    &safe_rel,
+                    new_text.as_bytes(),
+                    HardlinkPolicy::AllowHardlinks,
+                    fsync,
+                )?;
+                chmod_nofollow(&path, mode)?;
+                report.replaced.push(rel_posix);
+            }
+        }
+        Ok(())
+    };
+
+    let workers = super::safety::parallel_worker_count(entries.len());
+    if workers <= 1 {
+        for entry in &entries {
+            write_outcome(eval_entry(entry)?, false, report)?;
+        }
+    } else {
+        let eval_chunk =
+            |chunk: &[SurfaceEntry]| -> Result<Vec<RewriteOutcome>, SubstitutionError> {
+                let mut out = Vec::with_capacity(chunk.len());
+                for entry in chunk {
+                    out.push(eval_entry(entry)?);
+                }
+                Ok(out)
+            };
+        let chunk_size = entries.len().div_ceil(workers);
+        let chunk_results: Vec<Result<Vec<RewriteOutcome>, SubstitutionError>> =
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = entries
+                    .chunks(chunk_size)
+                    .map(|chunk| scope.spawn(move || eval_chunk(chunk)))
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join().unwrap_or_else(|_| {
+                            Err(SafetyError::Violation {
+                                detail: "apply_replacements worker panicked".to_owned(),
+                            }
+                            .into())
+                        })
+                    })
+                    .collect()
+            });
+        for res in chunk_results {
+            for outcome in res? {
+                write_outcome(outcome, true, report)?;
+            }
         }
     }
     Ok(())
@@ -2104,15 +2302,35 @@ mod tests {
             super::entry_to_path_entry(&gitlink_entry).kind,
             PathEntryKind::Gitlink
         );
-        // read_text refuses file swapped to symlink or deleted when WorktreeKind::File is expected.
+        // read_text_cached refuses file swapped to symlink or deleted when WorktreeKind::File is expected.
         let tmp_f = repo_fifo.join("swap.txt");
         symlink("a.txt", &tmp_f).expect("sym");
-        assert!(super::read_text(&tmp_f, Some(super::WorktreeKind::File)).is_err());
-        assert!(super::read_text(&tmp_f, None).expect("none sym").is_none());
-        let gone_f = repo_fifo.join("gone.txt");
-        assert!(super::read_text(&gone_f, Some(super::WorktreeKind::File)).is_err());
+        let fifo_cache = crate::rebrand::safety::DirFdCache::open(&repo_fifo).expect("cache");
         assert!(
-            super::read_text(&gone_f, None)
+            super::read_text_cached(
+                &fifo_cache,
+                &repo_fifo,
+                Path::new("swap.txt"),
+                Some(super::WorktreeKind::File)
+            )
+            .is_err()
+        );
+        assert!(
+            super::read_text_cached(&fifo_cache, &repo_fifo, Path::new("swap.txt"), None)
+                .expect("none sym")
+                .is_none()
+        );
+        assert!(
+            super::read_text_cached(
+                &fifo_cache,
+                &repo_fifo,
+                Path::new("gone.txt"),
+                Some(super::WorktreeKind::File)
+            )
+            .is_err()
+        );
+        assert!(
+            super::read_text_cached(&fifo_cache, &repo_fifo, Path::new("gone.txt"), None)
                 .expect("none gone")
                 .is_none()
         );

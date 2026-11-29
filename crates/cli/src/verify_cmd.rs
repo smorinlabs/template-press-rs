@@ -15,19 +15,19 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 use template_press_rs::{
     ApplyOptions, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy, HardlinkPolicy,
-    Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, MatchMode, OwnedSandbox,
-    PathEntryKind, RemoveMode, Rules, SOURCE_CONFIG_REL, SafeRelPath, ScanOptions, UndeclaredName,
+    Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, OwnedSandbox, RemoveMode, Rules,
+    SOURCE_CONFIG_REL, SafeRelPath, ScanOptions, SurfaceSnapshot, UndeclaredName,
     accepted_origin_from_receipt, apply_ignores, apply_removal_plan, apply_with_options,
-    attach_ignore_hints, build_forward_map, build_plan, capture_surface_snapshot, cargo_ident,
-    cargo_identity_problem, cargo_problems, cargo_warnings, check_target_keep_names,
-    check_target_languages, core_excludes_from_snapshot, discover, exempt_regenerated_paths,
-    find_occurrences, git_hardening_args, is_regular_lstat, load_selected_rules,
-    load_source_config, load_stub_content, load_verify_config, make_sandbox_with_sync,
-    manifest_warnings, mismatches, plan_removals, py_repr, read_regular_nofollow,
-    readlink_nofollow, receipt_binding_problem, removal_receipt_text, removal_rules_view,
-    render_ignored_languages, render_stale, render_undeclared, safe_write_with_sync, scan,
-    scan_paths, scrubbed_git_env, sibling_guidance, synthesize_dest, translate_path,
-    validate_keep_names, validate_removal_conflicts,
+    attach_ignore_hints, build_forward_map, build_plan_with_snapshot, capture_surface_snapshot,
+    cargo_ident, cargo_identity_problem, cargo_problems, cargo_warnings,
+    check_target_keep_names_with_snapshot, check_target_languages, core_excludes_from_snapshot,
+    discover, exempt_regenerated_paths, find_absent_values_with_snapshot, git_hardening_args,
+    is_regular_lstat, load_selected_rules, load_source_config, load_stub_content,
+    load_verify_config, make_sandbox_with_options, manifest_warnings, mismatches,
+    plan_removals_with_snapshot, py_repr, receipt_binding_problem, removal_receipt_text,
+    removal_rules_view, render_ignored_languages, render_stale, render_undeclared,
+    safe_write_with_sync, scan, scrubbed_git_env, sibling_guidance, synthesize_dest,
+    translate_path, validate_keep_names, validate_removal_conflicts,
 };
 
 use crate::exit::Exit;
@@ -55,47 +55,6 @@ fn discovered_map(found: &Discovered) -> BTreeMap<&'static str, Option<String>> 
         ("email", found.email.clone()),
         ("owner", found.owner.clone()),
     ])
-}
-
-#[cfg(unix)]
-fn target_text_corpus(target: &Path, rules: &Rules) -> Result<Vec<String>> {
-    let mut corpus = Vec::new();
-    for entry in scan_paths(target, rules, &[])? {
-        corpus.push(entry.rel_posix());
-        let path = target.join(&entry.rel);
-        match entry.kind {
-            PathEntryKind::Symlink => {
-                if let Ok(link) = readlink_nofollow(&path) {
-                    corpus.push(link);
-                }
-            }
-            PathEntryKind::File if is_regular_lstat(&path) => {
-                if let Ok(bytes) = read_regular_nofollow(&path)
-                    && let Ok(text) = String::from_utf8(bytes)
-                {
-                    corpus.push(text);
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(corpus)
-}
-
-fn value_present(
-    field: &str,
-    value: &str,
-    corpus: &[String],
-    substring_fields: &BTreeSet<String>,
-) -> bool {
-    let mode = if substring_fields.contains(field) {
-        MatchMode::Substring
-    } else {
-        MatchMode::Boundary
-    };
-    corpus
-        .iter()
-        .any(|text| !find_occurrences(text, field, value, mode).is_empty())
 }
 
 fn effective_scan_fields(
@@ -152,6 +111,7 @@ fn preflight(
     substring_fields: &BTreeSet<String>,
     accepted_origin: &BTreeMap<String, String>,
     languages: &LanguageDecision,
+    target_snapshot: Option<&SurfaceSnapshot>,
     stderr: &mut dyn Write,
 ) -> Result<(Vec<String>, BTreeMap<String, String>)> {
     let ignored: BTreeSet<Language> = languages.ignored.iter().map(|d| d.language).collect();
@@ -199,10 +159,27 @@ fn preflight(
     if undiscoverable.is_empty() && !check_display_name {
         return Ok((problems, honored));
     }
-    let corpus = target_text_corpus(target, rules)?;
+    let mut needles: Vec<(&str, &str)> = Vec::new();
+    if check_display_name && let Some(ref display) = source.display_name {
+        needles.push(("display_name", display.as_str()));
+    }
+    for &field in &undiscoverable {
+        if let Some(val) = declared.get(field) {
+            needles.push((field, val.as_str()));
+        }
+    }
+    let absent_set: BTreeSet<String> = find_absent_values_with_snapshot(
+        target,
+        rules,
+        &needles,
+        substring_fields,
+        target_snapshot,
+    )?
+    .into_iter()
+    .collect();
     if check_display_name
         && let Some(ref display) = source.display_name
-        && !value_present("display_name", display, &corpus, substring_fields)
+        && absent_set.contains("display_name")
     {
         problems.push(format!(
             "declared display_name {} not found in target \u{2014} stale or mistyped?",
@@ -215,11 +192,7 @@ fn preflight(
     let absent: Vec<&str> = undiscoverable
         .iter()
         .copied()
-        .filter(|f| {
-            declared
-                .get(f)
-                .is_none_or(|val| !value_present(f, val, &corpus, substring_fields))
-        })
+        .filter(|f| !declared.contains_key(f) || absent_set.contains(*f))
         .collect();
     if undiscoverable.len() == scanned.len() && absent.len() == undiscoverable.len() {
         problems.push(
@@ -295,7 +268,7 @@ fn restage_sandbox(sandbox: &Path) -> Result<()> {
         .args(git_hardening_args())
         .args(["add", "-A", "-f"])
         .env_clear()
-        .envs(scrubbed_git_env(Some(&extra), None))
+        .envs(scrubbed_git_env(None, Some(&extra)))
         .output()?;
     if !output.status.success() {
         bail!(
@@ -408,7 +381,8 @@ fn write_report(
     }
 }
 
-/// Execute `tpress verify [--target <PATH>] [--json]` with default durable `FsyncPolicy::Sync`.
+/// Execute `tpress verify [--target <PATH>] [--json]` using [`FsyncPolicy::SkipSync`] inside
+/// its ephemeral throwaway sandbox (deleted on return; real `rebrand` always uses `Sync`).
 #[cfg(unix)]
 pub(crate) fn run_verify(
     cwd: &Path,
@@ -417,7 +391,14 @@ pub(crate) fn run_verify(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Exit {
-    run_verify_with_sync(cwd, target_arg, as_json, FsyncPolicy::Sync, stdout, stderr)
+    run_verify_with_sync(
+        cwd,
+        target_arg,
+        as_json,
+        FsyncPolicy::SkipSync,
+        stdout,
+        stderr,
+    )
 }
 
 /// Execute `tpress verify` with an explicit [`FsyncPolicy`] for the throwaway sandbox.
@@ -470,16 +451,18 @@ pub fn run_verify_with_sync(
             .cloned()
             .collect();
 
+        let target_snapshot = capture_surface_snapshot(&target)?;
         let receipt_text = removal_receipt_text(&target, &rules)?;
         let recorded = accepted_origin_from_receipt(receipt_text.as_deref());
         let unbound = receipt_binding_problem(receipt_text.as_deref(), &source);
-        let removal_plan = plan_removals(
+        let removal_plan = plan_removals_with_snapshot(
             &target,
             &rules,
             &source,
             receipt_text.as_deref(),
             RemoveMode::Verify,
             None,
+            Some(&target_snapshot),
         )?;
         let effective_rules = removal_rules_view(&rules, &removal_plan);
         let accepted_origin = if unbound.is_some() {
@@ -496,9 +479,11 @@ pub fn run_verify_with_sync(
             &scan_substring,
             &accepted_origin,
             &languages,
+            Some(&target_snapshot),
             stderr,
         )?;
         Ok((
+            target_snapshot,
             rules,
             effective_rules,
             languages,
@@ -514,6 +499,7 @@ pub fn run_verify_with_sync(
     })();
 
     let (
+        target_snapshot,
         rules,
         effective_rules,
         languages,
@@ -576,13 +562,14 @@ pub fn run_verify_with_sync(
             .into_iter()
             .map(|m| m.current_file.clone())
             .collect();
-        let keep_check = check_target_keep_names(
+        let keep_check = check_target_keep_names_with_snapshot(
             &target,
             &source,
             &synth,
             &rules,
             &removed_set,
             &languages.checked,
+            Some(&target_snapshot),
         )?;
         Ok((synth, keep_check))
     })();
@@ -618,7 +605,8 @@ pub fn run_verify_with_sync(
 
     let sandbox_res = (|| -> Result<_> {
         let owned = OwnedSandbox::new(Some(&target))?;
-        let sandbox = make_sandbox_with_sync(&target, owned.path(), fsync)?;
+        let sandbox =
+            make_sandbox_with_options(&target, owned.path(), fsync, Some(&target_snapshot))?;
         Ok((owned, sandbox))
     })();
     let (_owned, sandbox) = match sandbox_res {
@@ -633,7 +621,13 @@ pub fn run_verify_with_sync(
             reset_stubs.push((rule, stub));
         }
         let source_snapshot = capture_surface_snapshot(&sandbox.path)?;
-        let sandbox_plan = build_plan(&sandbox.path, &source, &synth, &effective_rules)?;
+        let sandbox_plan = build_plan_with_snapshot(
+            &sandbox.path,
+            &source,
+            &synth,
+            &effective_rules,
+            Some(&source_snapshot),
+        )?;
         validate_removal_conflicts(&rules, &removal_plan, &sandbox_plan.renames)?;
         let report = apply_with_options(
             &sandbox.path,
@@ -732,16 +726,14 @@ pub fn run_verify_with_sync(
         for finding in &mut surviving {
             finding.path = forward_map(&finding.path)?;
         }
-        if !surviving.is_empty()
-            && let Ok(real_snapshot) = capture_surface_snapshot(&target)
-        {
-            let real_untracked: BTreeSet<String> = real_snapshot
+        if !surviving.is_empty() {
+            let real_untracked: BTreeSet<String> = target_snapshot
                 .entries
                 .iter()
                 .filter(|e| !e.tracked)
                 .map(|e| e.rel_posix())
                 .collect();
-            let real_excludes = core_excludes_from_snapshot(&real_snapshot);
+            let real_excludes = core_excludes_from_snapshot(&target_snapshot);
             surviving = attach_ignore_hints(&target, surviving, &real_untracked, real_excludes);
         }
         Ok((surviving, stale, exempt))

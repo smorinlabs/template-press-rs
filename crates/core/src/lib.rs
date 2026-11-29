@@ -127,7 +127,7 @@ pub use rebrand::engine::{
 };
 #[cfg(all(feature = "config", unix))]
 pub use rebrand::engine::{
-    apply, apply_with_options, build_plan, copy_paths, iter_target_files,
+    apply, apply_with_options, build_plan, build_plan_with_snapshot, copy_paths, iter_target_files,
     preflight_rename_noreplace, preflight_rename_noreplace_map, rewrite_paths, scan_paths,
     stray_press_dirs,
 };
@@ -220,7 +220,9 @@ pub use rebrand::remove::{
     translate_removal_plan, validate_removal_conflicts, validate_removal_plan,
 };
 #[cfg(all(feature = "config", unix))]
-pub use rebrand::remove::{plan_removals, preflight_remove_targets, removal_receipt_text};
+pub use rebrand::remove::{
+    plan_removals, plan_removals_with_snapshot, preflight_remove_targets, removal_receipt_text,
+};
 #[cfg(feature = "config")]
 pub use rebrand::reset::{
     ResetPreview, VERBOSE_PREVIEW_LINES, load_stub_content, read_reset_target_text,
@@ -255,7 +257,7 @@ pub use rebrand::safety::{rename_noreplace, require_rename_noreplace_support};
 #[cfg(feature = "config")]
 pub use rebrand::sandbox::Sandbox;
 #[cfg(all(feature = "config", unix))]
-pub use rebrand::sandbox::{make_sandbox, make_sandbox_with_sync};
+pub use rebrand::sandbox::{make_sandbox, make_sandbox_with_options, make_sandbox_with_sync};
 #[cfg(feature = "config")]
 pub use rebrand::substitutions::{
     HuntConsumer, HuntPolicy, Provenance, ProvenanceKind, RenamePlan, RenameStep,
@@ -268,14 +270,18 @@ pub use rebrand::substitutions::{
 #[cfg(all(feature = "config", unix))]
 pub use rebrand::substitutions::{
     cargo_path_splits, cargo_split_target_problems, check_target_keep_names,
-    revalidate_substitution_table, revalidate_visibility_inputs,
+    check_target_keep_names_with_snapshot, revalidate_substitution_table,
+    revalidate_visibility_inputs,
 };
 #[cfg(feature = "config")]
 pub use rebrand::synthesize::synthesize_dest;
 #[cfg(feature = "config")]
 pub use rebrand::verifier::{Finding, ScanOptions};
 #[cfg(all(feature = "config", unix))]
-pub use rebrand::verifier::{attach_ignore_hints, ignore_near_miss, scan};
+pub use rebrand::verifier::{
+    attach_ignore_hints, find_absent_values, find_absent_values_with_snapshot, ignore_near_miss,
+    scan,
+};
 #[cfg(feature = "config")]
 pub use rebrand::verify_config::{
     DEFAULT_FIELDS, EqualFieldsPolicy, KNOWN_FIELDS, VerifyConfig, load_verify_config,

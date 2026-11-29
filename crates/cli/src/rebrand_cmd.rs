@@ -19,13 +19,14 @@ use template_press_rs::{
     PressHistoryState, RECEIPT_REL, ReceiptData, RegenerationPlan, RemovalPlan, RemoveMode,
     RenamePreflight, ReplaceRule, ResetRule, Rules, SOURCE_CONFIG_REL, SafeRelPath, SafetyError,
     ScanContext, SelectedRules, SubstitutionError, SubstitutionTable, apply_removal_plan,
-    apply_resets, apply_with_options, build_plan, cargo_ident, cargo_identity_problem,
-    cargo_problems, cargo_proposal, cargo_role_table, cargo_split_problems, cargo_split_roles,
-    cargo_split_target_problems, cargo_warnings, check_target_keep_names, check_target_languages,
-    closure_remedy_argv, discover, execute_edits, execute_regenerations, final_validation_pass,
-    find_leaks, frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt,
-    load_answers, load_selected_rules, load_source_config, make_sandbox, manifest_warnings,
-    mismatches, node_proposal, plan_edits, plan_regenerate_commands, plan_removals,
+    apply_resets, apply_with_options, build_plan_with_snapshot, capture_surface_snapshot,
+    cargo_ident, cargo_identity_problem, cargo_problems, cargo_proposal, cargo_role_table,
+    cargo_split_problems, cargo_split_roles, cargo_split_target_problems, cargo_warnings,
+    check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv, discover,
+    execute_edits, execute_regenerations, final_validation_pass, find_leaks,
+    frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt, load_answers,
+    load_selected_rules, load_source_config, make_sandbox_with_sync, manifest_warnings, mismatches,
+    node_proposal, plan_edits, plan_regenerate_commands, plan_removals_with_snapshot,
     preflight_edit_targets, preflight_excluded_files, preflight_receipt,
     preflight_regenerate_outputs, preflight_remove_targets, preflight_rename_noreplace,
     preflight_reset_targets, py_repr, receipt_present, removal_receipt_metadata,
@@ -923,7 +924,7 @@ fn pressed_tree_fails_verify(
 
     let run_res: anyhow::Result<()> = (|| {
         let owned = OwnedSandbox::new(Some(target))?;
-        let sandbox = make_sandbox(target, owned.path())?;
+        let sandbox = make_sandbox_with_sync(target, owned.path(), FsyncPolicy::SkipSync)?;
         let src_rel = SafeRelPath::new(SOURCE_CONFIG_REL)?;
         let _ = write_control(&sandbox.path, &src_rel, &render_source_config(dest))?;
         let _ = write_press_receipt(&sandbox.path)?;
@@ -1401,14 +1402,16 @@ pub(crate) fn run_rebrand(
             return Ok(Exit::Usage);
         }
 
+        let plan_snapshot = capture_surface_snapshot(&target)?;
         let prior_removed = removed_files_from_receipt(receipt_text.as_deref());
-        let removal_plan = plan_removals(
+        let removal_plan = plan_removals_with_snapshot(
             &target,
             &rules,
             &source,
             receipt_text.as_deref(),
             RemoveMode::Press,
             Some(&prior_removed),
+            Some(&plan_snapshot),
         )?;
         let _ = removal_receipt_metadata(&removal_plan, &prior_removed, None)?;
         let effective_rules = removal_rules_view(&rules, &removal_plan);
@@ -1417,13 +1420,14 @@ pub(crate) fn run_rebrand(
             .into_iter()
             .map(|m| m.current_file.clone())
             .collect();
-        let keep_check = check_target_keep_names(
+        let keep_check = check_target_keep_names_with_snapshot(
             &target,
             &source,
             &dest,
             &rules,
             &removed_set,
             &languages.checked,
+            Some(&plan_snapshot),
         )?;
         if !keep_check.undeclared.is_empty() {
             let _ = writeln!(
@@ -1434,7 +1438,13 @@ pub(crate) fn run_rebrand(
             return Ok(Exit::Runtime);
         }
 
-        let plan = build_plan(&target, &source, &dest, &effective_rules)?;
+        let plan = build_plan_with_snapshot(
+            &target,
+            &source,
+            &dest,
+            &effective_rules,
+            Some(&plan_snapshot),
+        )?;
         let Some(ref active_table) = plan.table else {
             bail!("substitution table is unavailable");
         };
@@ -1682,12 +1692,15 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    use template_press_rs::{Identity, OriginDecision, Rules};
+    use template_press_rs::{
+        Identity, OriginDecision, Rules, SafetyError, git_hardening_args, scrubbed_git_env,
+    };
 
     use super::{
-        display_name_problem, print_closure_refusal_prose, render_origin_notices,
-        report_control_restore_problems,
+        RebrandOptions, display_name_problem, extract_closure_refusal, print_closure_refusal_prose,
+        render_origin_notices, report_control_restore_problems, run_rebrand,
     };
+    use crate::Exit;
 
     fn base_id(prefix: &str) -> Identity {
         Identity {
@@ -1775,6 +1788,107 @@ mod tests {
             String::from_utf8(err)
                 .expect("utf8")
                 .contains("restoration incomplete")
+        );
+
+        // Cover extract_closure_refusal directly for SafetyError and non-closure errors.
+        let direct_safety: anyhow::Error = SafetyError::RenameClosureUnauthorized {
+            source_prefix: "src/demo".to_owned(),
+            findings: vec![("untracked".to_owned(), "src/demo/x".to_owned())],
+            phase: "apply".to_owned(),
+        }
+        .into();
+        let extracted = extract_closure_refusal(&direct_safety).expect("direct safety");
+        assert_eq!(extracted.source_prefix, "src/demo");
+        assert!(extract_closure_refusal(&anyhow::anyhow!("plain error")).is_none());
+
+        // Exercise execute_apply error rollback path via a failing [[regenerate]] command.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo = std::fs::canonicalize(tmp.path())
+            .expect("canon")
+            .join("repo");
+        std::fs::create_dir_all(repo.join("press")).expect("press dir");
+        std::fs::write(
+            repo.join("press/press-source.toml"),
+            concat!(
+                "[identity]\n",
+                "owner = \"demolabs\"\n",
+                "repo_name = \"demo-pkg\"\n",
+                "package_name = \"demo_pkg\"\n",
+                "app_name = \"dp\"\n",
+                "author = \"Demo Labs\"\n",
+                "email = \"demo@example.com\"\n",
+            ),
+        )
+        .expect("source");
+        std::fs::write(
+            repo.join("press/press-rules.toml"),
+            concat!(
+                "[rules]\n",
+                "extra_exclude_files = [\"gen.txt\"]\n\n",
+                "[[regenerate]]\n",
+                "file = \"gen.txt\"\n",
+                "command = [\"sh\", \"-c\", \"exit 7\"]\n",
+            ),
+        )
+        .expect("rules");
+        std::fs::write(repo.join("gen.txt"), "demo-pkg\n").expect("gen");
+        std::fs::write(repo.join("hello.txt"), "demo-pkg\n").expect("hello");
+        for args in [
+            vec!["init", "-q"],
+            vec!["config", "user.email", "t@example.com"],
+            vec!["config", "user.name", "Test"],
+            vec!["add", "."],
+            vec!["commit", "-q", "-m", "init"],
+        ] {
+            let st = std::process::Command::new("git")
+                .env_clear()
+                .envs(scrubbed_git_env(None, None))
+                .args(git_hardening_args())
+                .args(&args)
+                .current_dir(&repo)
+                .status()
+                .expect("git");
+            assert!(st.success(), "git {args:?}");
+        }
+        let parent_dir = repo.parent().expect("parent");
+        let answers_path = parent_dir.join("answers.toml");
+        std::fs::write(
+            &answers_path,
+            concat!(
+                "[answers]\n",
+                "owner = \"acmelabs\"\n",
+                "repo_name = \"acme-tool\"\n",
+                "package_name = \"acme_tool\"\n",
+                "app_name = \"at\"\n",
+                "author = \"Acme Labs\"\n",
+                "email = \"acme@example.com\"\n",
+            ),
+        )
+        .expect("answers");
+        let mut run_out = Vec::new();
+        let mut run_err = Vec::new();
+        let exit = run_rebrand(
+            parent_dir,
+            &RebrandOptions {
+                target: Path::new("repo"),
+                answers_config: Some(Path::new("answers.toml")),
+                source_config: None,
+                accept_discovery: false,
+                accept_origin_mismatch: false,
+                dry_run: false,
+                force: false,
+                allow_dirty: false,
+                diagnostics_json: false,
+                verbose: false,
+            },
+            &mut run_out,
+            &mut run_err,
+        );
+        let err_text = String::from_utf8(run_err).expect("utf8 err");
+        assert_eq!(exit, Exit::Runtime, "stderr: {err_text}");
+        assert!(
+            err_text.contains("lockfile regeneration failed"),
+            "got: {err_text}"
         );
     }
 }

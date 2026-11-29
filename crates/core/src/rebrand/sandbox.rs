@@ -8,17 +8,15 @@ use std::collections::BTreeMap;
 use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
-#[cfg(unix)]
-use std::os::unix::fs::symlink as unix_symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::engine::{PathEntryKind, copy_paths};
+use super::engine::{PathEntryKind, copy_paths, copy_paths_from_snapshot};
+use super::inventory::SurfaceSnapshot;
 use super::press_config::assert_control_real;
 use super::safety::{
-    FsyncPolicy, HardlinkPolicy, SafeRelPath, SafetyError, assert_ancestors_real,
-    git_hardening_args, read_regular_nofollow, readlink_nofollow, refuse_unsafe_root, safe_mkdir,
-    safe_write_with_sync, scrubbed_git_env,
+    DirFdCache, FsyncPolicy, SafeRelPath, SafetyError, git_hardening_args, parallel_worker_count,
+    refuse_unsafe_root, safe_mkdir, scrubbed_git_env,
 };
 
 const SUBMODULE_PLACEHOLDER: &str = ".press-submodule-unavailable";
@@ -42,7 +40,7 @@ fn synthetic_git_env() -> BTreeMap<String, String> {
             "verify@localhost".to_owned(),
         ),
     ]);
-    scrubbed_git_env(Some(&extra), None)
+    scrubbed_git_env(None, Some(&extra))
 }
 
 fn spawn_sandbox_git(
@@ -113,61 +111,62 @@ pub fn make_sandbox_with_sync(
     dest_root: &Path,
     fsync: FsyncPolicy,
 ) -> Result<Sandbox, SafetyError> {
+    make_sandbox_with_options(target, dest_root, fsync, None)
+}
+
+/// Build an isolated git copy of `target` under `dest_root`, optionally reusing an already-verified
+/// [`SurfaceSnapshot`] of `target` and fanning out regular file copies across worker threads.
+#[cfg(unix)]
+pub fn make_sandbox_with_options(
+    target: &Path,
+    dest_root: &Path,
+    fsync: FsyncPolicy,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Sandbox, SafetyError> {
     assert_control_real(target).map_err(|err| SafetyError::Containment {
         detail: err.to_string(),
     })?;
     refuse_unsafe_root(dest_root, Some(target))?;
     let self_rel = SafeRelPath::new("self")?;
     let sandbox = safe_mkdir(dest_root, &self_rel)?;
+    let src_cache = DirFdCache::open(target)?;
+    let dst_cache = DirFdCache::open(&sandbox)?;
 
-    let mut added_bytes: Vec<Vec<u8>> = Vec::new();
+    let entries = match snapshot {
+        Some(snap) => copy_paths_from_snapshot(snap),
+        None => copy_paths(target)?,
+    };
+
+    let mut added_bytes: Vec<Vec<u8>> = Vec::with_capacity(entries.len());
     let mut unavailable = Vec::new();
+    let mut file_rels: Vec<&Path> = Vec::new();
+    let mut seen_parents: std::collections::BTreeSet<&Path> = std::collections::BTreeSet::new();
 
-    for entry in copy_paths(target)? {
-        let rel = &entry.rel;
-        let src = target.join(rel);
-        let dest = sandbox.join(rel);
-        assert_ancestors_real(&src, target)?;
-        if let Some(parent) = rel.parent()
+    for entry in &entries {
+        if let Some(parent) = entry.rel.parent()
             && !parent.as_os_str().is_empty()
+            && seen_parents.insert(parent)
         {
-            let safe_parent = SafeRelPath::from_os_path(parent)?;
-            let _ = safe_mkdir(&sandbox, &safe_parent)?;
+            let _ = dst_cache.ensure_dir(parent)?;
         }
         match entry.kind {
             PathEntryKind::File => {
-                let data = read_regular_nofollow(&src)?;
-                let safe_rel = SafeRelPath::from_os_path(rel)?;
-                let _ = safe_write_with_sync(
-                    &sandbox,
-                    &safe_rel,
-                    &data,
-                    HardlinkPolicy::RefuseHardlinks,
-                    fsync,
-                )?;
-                added_bytes.push(rel.as_os_str().as_bytes().to_vec());
+                file_rels.push(entry.rel.as_path());
+                added_bytes.push(entry.rel.as_os_str().as_bytes().to_vec());
             }
             PathEntryKind::Symlink => {
-                let link = readlink_nofollow(&src)?;
-                assert_ancestors_real(&dest, &sandbox)?;
-                unix_symlink(&link, &dest).map_err(|source| SafetyError::Io {
-                    context: format!("create sandbox symlink {}", dest.display()),
-                    source,
-                })?;
-                added_bytes.push(rel.as_os_str().as_bytes().to_vec());
+                let link = src_cache.readlink_nofollow(&entry.rel)?;
+                dst_cache.create_symlink(&entry.rel, &link)?;
+                added_bytes.push(entry.rel.as_os_str().as_bytes().to_vec());
             }
             PathEntryKind::Gitlink => {
-                let safe_rel = SafeRelPath::from_os_path(rel)?;
-                let _ = safe_mkdir(&sandbox, &safe_rel)?;
-                let placeholder_rel = SafeRelPath::from_os_path(&rel.join(SUBMODULE_PLACEHOLDER))?;
-                let _ = safe_write_with_sync(
-                    &sandbox,
-                    &placeholder_rel,
+                let _ = dst_cache.ensure_dir(&entry.rel)?;
+                dst_cache.create_exclusive_file(
+                    &entry.rel.join(SUBMODULE_PLACEHOLDER),
                     b"",
-                    HardlinkPolicy::RefuseHardlinks,
                     fsync,
                 )?;
-                added_bytes.push(rel.as_os_str().as_bytes().to_vec());
+                added_bytes.push(entry.rel.as_os_str().as_bytes().to_vec());
                 unavailable.push(entry.rel_posix());
             }
             PathEntryKind::Unscannable => {
@@ -175,6 +174,39 @@ pub fn make_sandbox_with_sync(
                     detail: format!("cannot materialize worktree node: {}", entry.rel_posix()),
                 });
             }
+        }
+    }
+
+    let copy_chunk = |chunk: &[&Path]| -> Result<(), SafetyError> {
+        for &rel in chunk {
+            let data = src_cache.read_regular_nofollow(rel)?;
+            dst_cache.create_exclusive_file(rel, &data, fsync)?;
+        }
+        Ok(())
+    };
+    let workers = parallel_worker_count(file_rels.len());
+    if workers <= 1 {
+        copy_chunk(&file_rels)?;
+    } else {
+        let chunk_size = file_rels.len().div_ceil(workers);
+        let results: Vec<Result<(), SafetyError>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = file_rels
+                .chunks(chunk_size)
+                .map(|chunk| scope.spawn(move || copy_chunk(chunk)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join().unwrap_or_else(|_| {
+                        Err(SafetyError::Violation {
+                            detail: "sandbox copy worker panicked".to_owned(),
+                        })
+                    })
+                })
+                .collect()
+        });
+        for res in results {
+            res?;
         }
     }
 

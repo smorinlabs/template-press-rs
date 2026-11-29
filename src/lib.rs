@@ -160,15 +160,17 @@ pub use template_press_rs_core::{
 };
 #[cfg(all(feature = "config", unix))]
 pub use template_press_rs_core::{
-    apply, apply_resets, apply_with_options, attach_ignore_hints, build_plan, cargo_path_splits,
-    cargo_problems, cargo_split_target_problems, cargo_warnings, check_target_keep_names,
-    copy_paths, discover, execute_edits, execute_regenerations, find_leaks, ignore_near_miss,
-    iter_target_files, make_sandbox, make_sandbox_with_sync, plan_removals, preflight_edit_targets,
-    preflight_excluded_files, preflight_regenerate_outputs, preflight_remove_targets,
-    preflight_rename_noreplace, preflight_rename_noreplace_map, preflight_reset_targets,
-    read_receipt, removal_receipt_text, revalidate_substitution_table,
-    revalidate_visibility_inputs, rewrite_paths, scan, scan_paths, snapshot_visibility_state,
-    stray_press_dirs, tracked_paths, validate_visibility_state,
+    apply, apply_resets, apply_with_options, attach_ignore_hints, build_plan,
+    build_plan_with_snapshot, cargo_path_splits, cargo_problems, cargo_split_target_problems,
+    cargo_warnings, check_target_keep_names, check_target_keep_names_with_snapshot, copy_paths,
+    discover, execute_edits, execute_regenerations, find_absent_values,
+    find_absent_values_with_snapshot, find_leaks, ignore_near_miss, iter_target_files,
+    make_sandbox, make_sandbox_with_options, make_sandbox_with_sync, plan_removals,
+    plan_removals_with_snapshot, preflight_edit_targets, preflight_excluded_files,
+    preflight_regenerate_outputs, preflight_remove_targets, preflight_rename_noreplace,
+    preflight_rename_noreplace_map, preflight_reset_targets, read_receipt, removal_receipt_text,
+    revalidate_substitution_table, revalidate_visibility_inputs, rewrite_paths, scan, scan_paths,
+    snapshot_visibility_state, stray_press_dirs, tracked_paths, validate_visibility_state,
 };
 #[cfg(unix)]
 pub use template_press_rs_core::{
