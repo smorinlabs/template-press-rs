@@ -1,0 +1,23 @@
+{
+  "name": "@smorinlabs/template-press-win32-x64",
+  "version": "0.0.0",
+  "description": "Prebuilt press binary for Windows x64",
+  "homepage": "https://smorinlabs.github.io/template-press-rs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/smorinlabs/template-press-rs.git"
+  },
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    "bin"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ]
+}

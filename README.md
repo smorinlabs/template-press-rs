@@ -37,17 +37,59 @@ attribution, CI comparisons, and Windows support analysis live in
 | `rebrand --dry-run` (`py-launch-blueprint`)   |           354 |           6.23s |    **2.02s** | **3.1×** |
 | `rebrand` (101-file repo, full POSIX `fsync`) |           101 |           4.11s |    **2.51s** | **1.6×** |
 
+## Install
+
+Choose whichever ecosystem you prefer — every distribution ships the same compiled Rust `press` binary (`v6.0.0+`):
+
+- **PyPI (`uvx` / `pip`)** — no Rust toolchain required:
+  ```bash
+  uvx --from template-press press --help
+  # or install globally
+  uv tool install template-press
+  # or pip
+  pip install template-press
+  ```
+- **npm (`npx` / `npm`)** — downloads only your platform's prebuilt binary (zero postinstall scripts):
+  ```bash
+  npx template-press --help
+  # or install globally
+  npm install -g template-press
+  ```
+- **Cargo (`crates.io` / `cargo-binstall`)**:
+  ```bash
+  cargo binstall template-press-cli
+  # or build from source
+  cargo install --locked template-press-cli
+  ```
+- **Shell / PowerShell installers** (GitHub Releases):
+  ```bash
+  # Linux / macOS
+  curl --proto '=https' --tlsv1.2 -LsSf \
+    https://github.com/smorinlabs/template-press-rs/releases/latest/download/template-press-cli-installer.sh | sh
+  ```
+  ```powershell
+  # Windows
+  powershell -ExecutionPolicy Bypass -c "irm https://github.com/smorinlabs/template-press-rs/releases/latest/download/template-press-cli-installer.ps1 | iex"
+  ```
+- **Standalone Rust library**:
+  ```bash
+  cargo add template-press
+  ```
+
+> Looking for the legacy Python implementation? Install `template-press<6` and invoke `tpress` (from [`smorinlabs/template-press`](https://github.com/smorinlabs/template-press)); both coexist side by side on `PATH`.
+
 ## Quick start
 
 ```bash
-# Build the release binary
-cargo build --release --locked --bin press
-
-# Verify a repository (side-by-side with Python `tpress`)
-./target/release/press verify --target /path/to/repo --json
+# Verify a template repository (hermetic sandbox self-press)
+press verify --target /path/to/repo --json
 
 # Dry-run a rebrand
-./target/release/press rebrand --target /path/to/repo --config answers.toml --dry-run
+press rebrand --target /path/to/repo --config answers.toml --dry-run
+
+# Or build directly from a local checkout
+cargo build --release --locked --bin press
+./target/release/press verify --target /path/to/repo --json
 ```
 
 ## Workspace layout

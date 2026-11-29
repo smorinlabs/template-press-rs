@@ -1,0 +1,27 @@
+{
+  "name": "template-press",
+  "version": "0.0.0",
+  "description": "Fast Rust CLI for pressing new project identities onto template repositories (prebuilt press binary)",
+  "homepage": "https://smorinlabs.github.io/template-press-rs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/smorinlabs/template-press-rs.git"
+  },
+  "license": "MIT OR Apache-2.0",
+  "bin": {
+    "press": "bin/press.js"
+  },
+  "files": [
+    "bin",
+    "lib"
+  ],
+  "optionalDependencies": {
+    "@smorinlabs/template-press-darwin-arm64": "0.0.0",
+    "@smorinlabs/template-press-darwin-x64": "0.0.0",
+    "@smorinlabs/template-press-linux-x64": "0.0.0",
+    "@smorinlabs/template-press-win32-x64": "0.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

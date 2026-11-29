@@ -1,18 +1,27 @@
-# Crates.io verification and publication workflow (R04, R26, F074, F075, R08, R09, R20).
+# Multi-registry verification and publication workflow: crates.io, PyPI (via TestPyPI),
+# and npm (R04, R26, F074, F075, R08, R09, R20).
 #
 # Triggered on `v*` release tags pushed by `release-please` (or manual `workflow_dispatch`
-# against a `v*` tag). Runs a read-only `verify` job before the protected `crates-io`
-# environment publish job:
-#   1. Tag ancestry on `origin/main` and exact version match across all 4 workspace
+# against a `v*` tag). Runs a read-only `verify` job before any publish job:
+#   1. Tag ancestry on `origin/main` and exact version match across all 3 workspace
 #      `Cargo.toml` manifests and `.release-please-manifest.json` (F074).
-#   2. All 3 publishable R26 packed `.crate` content guards (`scripts/check-packed-artifacts.sh`)
-#      plus verification that internal `template-press-web` stays `publish = false`.
+#   2. All 3 publishable R26 packed `.crate` content guards (`scripts/check-packed-artifacts.sh`).
 #   3. `cargo-semver-checks` on both published library crates (`template-press-core` and
 #      `template-press`) across all features (R04, OV-18).
-#   4. `cargo publish --workspace --dry-run --locked` (R26 element 3).
-#   5. Credential-preflight gated crates.io publication supporting OIDC Trusted Publishing
-#      (`vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'` + `rust-lang/crates-io-auth-action`)
-#      or `secrets.CRATES_IO_TOKEN` inside the protected `crates-io` environment.
+#   4. `cargo publish --workspace --dry-run --locked` (R26 element 3) plus `pyproject.toml`
+#      and `npm/` manifest/wrapper syntax verification.
+#   5. `publish-crates-io` in the protected `crates-io` environment (OIDC Trusted Publishing
+#      via `vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'` + `rust-lang/crates-io-auth-action`,
+#      or `secrets.CRATES_IO_TOKEN`).
+#   6. `build-wheels` via `PyO3/maturin-action` (`bindings = "bin"`) across 5 targets:
+#      `x86_64-unknown-linux-gnu` (manylinux), `x86_64-unknown-linux-musl` (musllinux),
+#      `x86_64-apple-darwin`, `aarch64-apple-darwin`, and `x86_64-pc-windows-msvc`.
+#   7. `publish-testpypi` (`environment: testpypi`, auto smoke) -> `publish-pypi`
+#      (`environment: pypi`, required reviewer) via `uv publish --trusted-publishing always`.
+#   8. `publish-npm` (`environment: npm`, required reviewer): extracts the compiled `press`
+#      binaries from the 4 musl/macOS/Windows wheels, stamps versions from the tag, verifies
+#      `npm publish --dry-run` (strip-guard), and idempotently publishes the 4
+#      `@smorinlabs/template-press-*` platform packages before `template-press` via OIDC.
 name: publish
 
 on:
@@ -29,7 +38,7 @@ concurrency:
 
 jobs:
   verify:
-    name: verify-crates
+    name: verify-release
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -84,8 +93,17 @@ jobs:
                   f"FAIL: .release-please-manifest.json version {rp_ver!r} != tag {tag_version}\n"
               )
               sys.exit(1)
-          print(f"PASS: tag v{tag_version} matches all 3 workspace manifests and release-please manifest")
+          with open("pyproject.toml", "rb") as fh:
+              py = tomllib.load(fh)
+          if py["project"]["name"] != "template-press" or py["tool"]["maturin"]["bindings"] != "bin":
+              sys.stderr.write("FAIL: pyproject.toml maturin bin metadata drifted\n")
+              sys.exit(1)
+          print(f"PASS: tag v{tag_version} matches all 3 workspace manifests, pyproject.toml, and release-please manifest")
           PY
+      - name: Validate npm wrapper script syntax
+        run: |
+          node --check npm/template-press/bin/press.js
+          node --check npm/template-press/lib/run.js
       - name: Enforce R26 packed .crate content and metadata guards
         run: bash scripts/check-packed-artifacts.sh --no-verify
       - name: Resolve prior Rust release tag for cargo-semver-checks baseline (R04)
@@ -193,3 +211,237 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token || secrets.CRATES_IO_TOKEN }}
         run: cargo publish --workspace --locked
+
+  build-wheels:
+    name: build-wheels (${{ matrix.target }})
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read # Check out tagged source for maturin bin wheel build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            manylinux: auto
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            manylinux: musllinux_1_2
+          - os: macos-latest
+            target: x86_64-apple-darwin
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build platform binary wheel with maturin
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          target: ${{ matrix.target }}
+          args: --release --locked --out dist
+          manylinux: ${{ matrix.manylinux }}
+      - name: Upload built wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish-testpypi:
+    name: publish-testpypi
+    needs:
+      - verify
+      - build-wheels
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: testpypi
+    permissions:
+      id-token: write # Mint OIDC token for TestPyPI Trusted Publishing
+    steps:
+      - name: Download built platform wheels
+        uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist/
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+          ignore-empty-workdir: true
+      - name: Publish wheels to TestPyPI via Trusted Publishing (OIDC)
+        run: |
+          uv publish --trusted-publishing always \
+            --publish-url https://test.pypi.org/legacy/ \
+            --check-url https://test.pypi.org/simple/ \
+            dist/*
+
+  publish-pypi:
+    name: publish-pypi
+    needs: publish-testpypi
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: pypi
+    permissions:
+      id-token: write # Mint OIDC token for PyPI Trusted Publishing
+    steps:
+      - name: Download built platform wheels
+        uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist/
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+          ignore-empty-workdir: true
+      - name: Publish wheels to PyPI via Trusted Publishing (OIDC)
+        run: |
+          uv publish --trusted-publishing always \
+            --check-url https://pypi.org/simple/ \
+            dist/*
+
+  publish-npm:
+    name: publish-npm
+    needs:
+      - verify
+      - build-wheels
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: read # Check out npm/ wrapper and platform manifests
+      id-token: write # Mint OIDC token + auto-provenance for npm Trusted Publishing
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Node 24 for npm OIDC Trusted Publishing
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - name: Verify npm >= 11.5.1 (Trusted Publishing OIDC floor)
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm_ver=$(npm --version)
+          echo "npm ${npm_ver}"
+          python3 - "${npm_ver}" <<'PY'
+          import sys
+          ver = tuple(int(p) for p in sys.argv[1].split("-")[0].split(".")[:3])
+          if ver < (11, 5, 1):
+              sys.stderr.write(f"FAIL: npm {sys.argv[1]} < 11.5.1 (OIDC Trusted Publishing floor)\n")
+              sys.exit(1)
+          PY
+      - name: Download Linux musl wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: wheels-x86_64-unknown-linux-musl
+          path: wheels/linux-x64/
+      - name: Download macOS x64 wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: wheels-x86_64-apple-darwin
+          path: wheels/darwin-x64/
+      - name: Download macOS arm64 wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: wheels-aarch64-apple-darwin
+          path: wheels/darwin-arm64/
+      - name: Download Windows x64 wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: wheels-x86_64-pc-windows-msvc
+          path: wheels/win32-x64/
+      - name: Unpack compiled press binaries into npm platform packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, os, pathlib, stat, zipfile
+
+          targets = [
+              ("linux-x64", "press"),
+              ("darwin-x64", "press"),
+              ("darwin-arm64", "press"),
+              ("win32-x64", "press.exe"),
+          ]
+          for plat, exe in targets:
+              whls = sorted(glob.glob(f"wheels/{plat}/*.whl"))
+              assert len(whls) == 1, f"expected 1 wheel for {plat}, found {whls}"
+              dest_dir = pathlib.Path("npm/platform") / plat / "bin"
+              dest_dir.mkdir(parents=True, exist_ok=True)
+              dest_file = dest_dir / exe
+              with zipfile.ZipFile(whls[0]) as zf:
+                  matches = [n for n in zf.namelist() if n.endswith(f".data/scripts/{exe}")]
+                  assert len(matches) == 1, f"expected 1 {exe} in {whls[0]}, found {matches}"
+                  dest_file.write_bytes(zf.read(matches[0]))
+              if not exe.endswith(".exe"):
+                  os.chmod(dest_file, stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+              print(f"Unpacked {dest_file} ({dest_file.stat().st_size} bytes)")
+          PY
+          cp README.md npm/template-press/README.md
+      - name: Stamp package versions from release tag
+        shell: bash
+        env:
+          GIT_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${GIT_TAG#v}"
+          for plat in linux-x64 darwin-x64 darwin-arm64 win32-x64; do
+            (cd "npm/platform/${plat}" && npm pkg set version="${VERSION}")
+          done
+          (cd npm/template-press && npm pkg set version="${VERSION}" \
+            "optionalDependencies.@smorinlabs/template-press-linux-x64=${VERSION}" \
+            "optionalDependencies.@smorinlabs/template-press-darwin-x64=${VERSION}" \
+            "optionalDependencies.@smorinlabs/template-press-darwin-arm64=${VERSION}" \
+            "optionalDependencies.@smorinlabs/template-press-win32-x64=${VERSION}")
+      - name: Verify packed tarballs via npm pack --dry-run (strip-guard)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for plat in linux-x64 darwin-x64 darwin-arm64 win32-x64; do
+            exe="press"
+            if [ "${plat}" = "win32-x64" ]; then exe="press.exe"; fi
+            pack_out=$(cd "npm/platform/${plat}" && npm pack --dry-run 2>&1)
+            grep -Fq "bin/${exe}" <<<"${pack_out}"
+          done
+          wrapper_out=$(cd npm/template-press && npm pack --dry-run 2>&1)
+          grep -Fq "bin/press.js" <<<"${wrapper_out}"
+          grep -Fq "lib/run.js" <<<"${wrapper_out}"
+          echo "PASS: all 5 npm tarballs contain expected executables"
+      - name: Publish @smorinlabs/template-press-* platform packages
+        shell: bash
+        env:
+          GIT_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${GIT_TAG#v}"
+          for plat in linux-x64 darwin-x64 darwin-arm64 win32-x64; do
+            pkg="@smorinlabs/template-press-${plat}"
+            if npm view "${pkg}@${VERSION}" version >/dev/null 2>&1; then
+              echo "${pkg}@${VERSION} already published — skipping"
+              continue
+            fi
+            (cd "npm/platform/${plat}" && npm publish --access public)
+          done
+      - name: Publish unscoped template-press wrapper package
+        shell: bash
+        env:
+          GIT_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${GIT_TAG#v}"
+          if npm view "template-press@${VERSION}" version >/dev/null 2>&1; then
+            echo "template-press@${VERSION} already published — skipping"
+          else
+            (cd npm/template-press && npm publish)
+          fi
