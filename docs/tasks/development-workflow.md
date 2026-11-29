@@ -1,6 +1,6 @@
 # Development Workflow
 
-`template-press-rs` uses a two-level task model (`R42`): `Makefile` handles
+`template-press` uses a two-level task model (`R42`): `Makefile` handles
 Level 1 base toolchain installation (`rustup` + `just`), and `Justfile` handles
 every day-to-day task using bare executables on `PATH` and `cargo <sub>`
 subcommands.
@@ -20,7 +20,7 @@ subcommands.
    without modifying any file.
 3. **Optional fast local loops:**
    - Core/CLI iteration with opt-in Blaze (`just blaze-status`,
-     `blaze test -p template-press-rs-core`, `just blaze-check`). See
+     `blaze test -p template-press-core`, `just blaze-check`). See
      [Blaze Local Accelerator](../tools/blaze.md).
    - Web service hot reload with `bacon` (`just serve`) or foreground runs
      (`just serve-once`).
@@ -59,7 +59,7 @@ just hook-check        # Report-only readiness check for hook binaries
   `make bootstrap`, `just setup`).
 - `.vscode/` configures `rust-analyzer` with Clippy as its check command,
   recommends `rust-lang.rust-analyzer` and `vadimcn.vscode-lldb`, and provides a
-  ready-to-run LLDB launch profile for `tpress`.
+  ready-to-run LLDB launch profile for `press`.
 
 ## Updating Dependencies & Packaging Checks
 
@@ -70,5 +70,5 @@ just check-lockfile     # Verify Cargo.lock is synchronized across workspace roo
 just deny               # Check bans, advisories, licenses, and sources
 just check-packaging    # Run all 4 R26 packed .crate content and metadata guards
 just install-check      # Pack -> extract -> cargo install into throwaway root -> --version
-just install-check web  # Same smoke check with --features web (verifies tpress-serve)
+just install-check web  # Same smoke check with --features web (verifies press-serve)
 ```

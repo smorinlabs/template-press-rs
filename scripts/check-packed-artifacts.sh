@@ -2,8 +2,8 @@
 # check-packed-artifacts.sh — enforce all four R26 packed `.crate` content guards plus OV-18
 # publish-boundary verification.
 #
-# For each publishable workspace package (`template-press-rs-core`, `template-press-rs`,
-# `template-press-rs-cli`):
+# For each publishable workspace package (`template-press-core`, `template-press`,
+# `template-press-cli`):
 #   Guard 4 (manifest allow-list): `[package] include` is declared and `exclude` is absent.
 #   Guard 1 (F039 file-set diff): `cargo package -p <pkg> --list --no-verify --offline --locked`
 #           matches byte-sorted `ci/expected-packed-files/<pkg>.txt`.
@@ -17,7 +17,7 @@
 #   (Guard 3, `cargo publish --workspace --dry-run --locked`, runs as the final verify
 #    step in `.github/workflows/publish.yml`.)
 #
-# Also asserts that private deployment crates (`template-press-rs-web`) declare `publish = false`
+# Also asserts that private deployment crates (`template-press-web`) declare `publish = false`
 # (`publish == []` in `cargo metadata`).
 set -euo pipefail
 
@@ -56,9 +56,9 @@ while [ "$#" -gt 0 ]; do
 done
 
 publishable_workspace_packages=(
-  template-press-rs-core
-  template-press-rs
-  template-press-rs-cli
+  template-press-core
+  template-press
+  template-press-cli
 )
 
 if [ "${#packages[@]}" -eq 0 ]; then

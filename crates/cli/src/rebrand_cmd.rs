@@ -1,4 +1,4 @@
-//! `tpress rebrand` — point the press at a target repository.
+//! `press rebrand` — point the press at a target repository.
 //!
 //! Ported from `template_press.rebrand.cli`. Pipeline: preconditions -> rules/languages ->
 //! answers -> source identity (config-first, discovery validates) -> plan -> `[--dry-run stops]`
@@ -12,7 +12,7 @@ use std::process::Command;
 
 use anyhow::{Result, bail};
 use serde::Serialize;
-use template_press_rs::{
+use template_press::{
     ApplyOptions, DestOrigin, DirectoryRemoval, Discovered, EditPlan, FindLeaksOptions,
     FsyncPolicy, Identity, Language, LanguageDecision, NodeManifest, OriginDecision, OwnedSandbox,
     PressHistoryState, RECEIPT_REL, ReceiptData, RegenerationPlan, RemovalPlan, RemoveMode,
@@ -45,10 +45,10 @@ use crate::verify_cmd::run_verify;
 const EXISTING_RECEIPT_PROBLEM: &str =
     "target already has a press receipt (press/press-receipt.toml); re-press with --force";
 
-/// Arguments for `tpress rebrand`.
+/// Arguments for `press rebrand`.
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "models independent CLI boolean flags for `tpress rebrand`"
+    reason = "models independent CLI boolean flags for `press rebrand`"
 )]
 #[derive(Debug, Clone)]
 pub(crate) struct RebrandOptions<'a> {
@@ -1255,7 +1255,7 @@ fn run_press_apply(
     }
 }
 
-/// Execute `tpress rebrand`.
+/// Execute `press rebrand`.
 pub(crate) fn run_rebrand(
     cwd: &Path,
     opts: &RebrandOptions<'_>,
@@ -1680,7 +1680,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    use template_press_rs::{
+    use template_press::{
         Identity, OriginDecision, Rules, SafetyError, git_hardening_args, scrubbed_git_env,
     };
 
@@ -1751,7 +1751,7 @@ mod tests {
 
         let mut out = Vec::new();
         let mut rules = Rules::default();
-        rules.clean.push(template_press_rs::CleanRule {
+        rules.clean.push(template_press::CleanRule {
             paths: vec!["tmp".to_owned()],
         });
         let findings: Vec<(String, String)> = (0..22)

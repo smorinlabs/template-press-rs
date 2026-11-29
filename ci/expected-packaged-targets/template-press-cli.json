@@ -4,11 +4,11 @@
     "kind": ["custom-build"]
   },
   {
-    "name": "template_press_rs_cli",
+    "name": "template_press_cli",
     "kind": ["lib"]
   },
   {
-    "name": "tpress",
+    "name": "press",
     "kind": ["bin"]
   }
 ]

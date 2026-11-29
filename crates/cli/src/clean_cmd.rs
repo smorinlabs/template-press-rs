@@ -1,4 +1,4 @@
-//! `tpress clean` — standalone declared cleanup of exact ignored files and Git directories.
+//! `press clean` — standalone declared cleanup of exact ignored files and Git directories.
 //!
 //! Ported from `template_press.rebrand.clean_cli`.
 
@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, bail};
-use template_press_rs::{
+use template_press::{
     DEVNULL, FileIdentity, ROOT_CONTROL, RULES_REL, SOURCE_CONFIG_REL, SurfaceSnapshot,
     WorktreeKind, capture_surface_snapshot, clean_argv, command_env, execute_clean,
     file_identity_follow, file_identity_nofollow, git_hardening_args, ignored_directories,
@@ -167,8 +167,8 @@ fn clean_excludes_path(git: &str, target: &Path) -> Result<Option<PathBuf>> {
     }
     match read_regular_nofollow(&path) {
         Ok(_) => {}
-        Err(template_press_rs::SafetyError::NotFound { .. }) => {}
-        Err(template_press_rs::SafetyError::Io { ref source, .. })
+        Err(template_press::SafetyError::NotFound { .. }) => {}
+        Err(template_press::SafetyError::Io { ref source, .. })
             if source.kind() == std::io::ErrorKind::NotFound => {}
         Err(err) => return Err(err.into()),
     }
@@ -675,7 +675,7 @@ fn revalidate_clean_file(
     Ok(())
 }
 
-/// Execute `tpress clean --target <PATH> [--show]`.
+/// Execute `press clean --target <PATH> [--show]`.
 pub(crate) fn run_clean(
     cwd: &Path,
     target_arg: &Path,
@@ -816,7 +816,7 @@ mod tests {
     use std::process::Command;
 
     use tempfile::TempDir;
-    use template_press_rs::{git_hardening_args, resolve_target_path, scrubbed_git_env};
+    use template_press::{git_hardening_args, resolve_target_path, scrubbed_git_env};
 
     use super::{
         ExactFile, clean_excludes_path, inspect_clean_path, normalize_lexical,

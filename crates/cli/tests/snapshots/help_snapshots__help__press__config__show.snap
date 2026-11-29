@@ -4,7 +4,7 @@ expression: help
 ---
 Show the effective merged configuration and contributing sources
 
-Usage: tpress config show
+Usage: press config show
 
 Options:
   -h, --help

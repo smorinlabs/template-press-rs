@@ -2530,7 +2530,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "template-press-rs"
+name = "template-press"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
@@ -2541,7 +2541,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "template-press-rs-core",
+ "template-press-core",
  "toml",
  "tracing",
  "ureq",
@@ -2550,7 +2550,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "template-press-rs-cli"
+name = "template-press-cli"
 version = "0.1.0"
 dependencies = [
  "anstream",
@@ -2575,14 +2575,14 @@ dependencies = [
  "supports-hyperlinks",
  "tabled",
  "tempfile",
- "template-press-rs",
+ "template-press",
  "thiserror",
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
-name = "template-press-rs-core"
+name = "template-press-core"
 version = "0.1.0"
 dependencies = [
  "etcetera",

@@ -6,19 +6,19 @@
 
 ## Context
 
-In the initial P04–P13 port of `template-press-rs` (`R02` / `OV-03`, `R49`, `R69`), the root
-package `template-press-rs` combined three responsibilities into a single Cargo manifest:
+In the initial P04–P13 port of `template-press` (`R02` / `OV-03`, `R49`, `R69`), the root
+package `template-press` combined three responsibilities into a single Cargo manifest:
 
 1. The public Rust library facade (`src/lib.rs`).
-2. The `tpress` CLI binary (`src/main.rs`) with an unconditional normal dependency on
+2. The `press` CLI binary (`src/main.rs`) with an unconditional normal dependency on
    `crates/cli` (`clap`, `inquire`, `indicatif`, `tabled`, `anstream`, `shlex`), plus `arboard`,
    `anyhow`, `signal-hook`, and `tracing-subscriber`.
-3. The optional `tpress-serve` web binary (`src/bin/serve.rs`) gated behind `--features web`
+3. The optional `press-serve` web binary (`src/bin/serve.rs`) gated behind `--features web`
    plus `metrics` and `otel` features.
 
 Because Cargo resolves all non-optional `[dependencies]` of a package regardless of whether a
 downstream caller only imports its `[lib]`, any Rust library consumer running
-`cargo add template-press-rs` inherited **160** transitive normal dependencies (and **150** even
+`cargo add template-press` inherited **160** transitive normal dependencies (and **150** even
 with `default-features = false`), including `clap`, `inquire`, `indicatif`, `tabled`, `arboard`,
 `anyhow`, `signal-hook`, and `tracing-subscriber`. In addition, CLI and web concepts (POSIX
 `Exit`, `ClipboardPort`, `IdempotencyStore`, `ServiceLogFormat`, `WorkspaceInfo::web_enabled`,
@@ -33,7 +33,7 @@ global-subscriber dependencies so downstream crates can depend on it cleanly.
 Record **`OVERRIDE (OV-18)`** superseding the root-binary-host part of `R02` / `OV-03`, `R49`,
 `R58`, `R62`, `R67`, `R69`, `R73`, and `R78` with a **Library-First Workspace Topology**:
 
-**Argument:** Downstream Rust consumers expect `cargo add template-press-rs` to provide a
+**Argument:** Downstream Rust consumers expect `cargo add template-press` to provide a
 clean, standalone, runtime-agnostic library without pulling terminal UI crates, `clap`,
 `anyhow`, `tracing-subscriber`, or web-server plumbing. Making the root package `[lib]`-only
 and moving binary entrypoints and front-end adapters into `crates/cli` and `crates/web` drops
@@ -43,28 +43,28 @@ release, and Template Press capability intact.
 
 **Options:**
 
-- **Option A1 (Chosen — Library-First Root Crate):** Root `template-press-rs` is `[lib]`-only
+- **Option A1 (Chosen — Library-First Root Crate):** Root `template-press` is `[lib]`-only
   (`default = ["http", "config"]`, optional `mock` and `keychain`) and depends only on
-  `crates/core`. `crates/cli` (`template-press-rs-cli`) depends on the root library and owns
-  `[[bin]] tpress`, `Exit`, `ClipboardPort`/`ArboardClipboard`, `FileCrashSink`, and CLI
-  telemetry/rotating logs. `crates/web` (`template-press-rs-web`, `publish = false`) depends
-  on the root library and owns `[[bin]] tpress-serve`, `IdempotencyStore`, `ServiceLogFormat`,
+  `crates/core`. `crates/cli` (`template-press-cli`) depends on the root library and owns
+  `[[bin]] press`, `Exit`, `ClipboardPort`/`ArboardClipboard`, `FileCrashSink`, and CLI
+  telemetry/rotating logs. `crates/web` (`template-press-web`, `publish = false`) depends
+  on the root library and owns `[[bin]] press-serve`, `IdempotencyStore`, `ServiceLogFormat`,
   service telemetry, and optional `metrics` / `otel` (wiring W3C `traceparent` into
   `HttpProjectsPort::with_header_injector`).
-- **Option A2 (Rejected — Separate `crates/sdk` Library Crate):** Keeps `[[bin]] tpress` in the
-  root package and publishes the library under a secondary name (`template-press-rs-sdk`).
+- **Option A2 (Rejected — Separate `crates/sdk` Library Crate):** Keeps `[[bin]] press` in the
+  root package and publishes the library under a secondary name (`template-press-sdk`).
   Rejected because `cargo add <repo_name>` would still pull CLI crates and surprise library
   callers.
 - **Option B (Rejected — Keep Root Hybrid Crate with Optional `cli` Feature):** Marks `crates/cli`
-  and `tpress` as `required-features = ["cli"]` enabled by default. Rejected because
-  `cargo add template-press-rs` still activates `default = ["cli"]` unless every caller passes
+  and `press` as `required-features = ["cli"]` enabled by default. Rejected because
+  `cargo add template-press` still activates `default = ["cli"]` unless every caller passes
   `--no-default-features`, and `cargo install` breaks if `cli` is not in `default`.
 
 ### Mechanical Enforcement
 
-1. **Cargo DAG:** `crates/core` -> `template-press-rs` (root `[lib]`) <- `crates/cli` and
+1. **Cargo DAG:** `crates/core` -> `template-press` (root `[lib]`) <- `crates/cli` and
    `crates/web`. Root `[workspace] default-members = [".", "crates/core", "crates/cli"]` keeps
-   `cargo run --bin tpress` working from the workspace root.
+   `cargo run --bin press` working from the workspace root.
 2. **`deny.toml` (`cargo deny --workspace --all-features check`):** Bans `axum`, `tokio`,
    `tower-http`, `problem_details`, `utoipa`, `clap`, `clap_complete`, `inquire`, `indicatif`,
    `tabled`, `arboard`, `signal-hook`, `tracing-subscriber`, `anyhow`, and `opentelemetry`
@@ -80,22 +80,22 @@ release, and Template Press capability intact.
 5. **Downstream consumer smoke (`just lib-check` + CI `install-smoke`) & SemVer (`ci.yml` +
    `publish.yml`):** Unpacks packed `.crate` archives outside the workspace and verifies both
    default and `--no-default-features` external consumers plus private-module compile failure,
-   while `cargo-semver-checks` verifies both `template-press-rs-core` and
-   `template-press-rs` on PRs and release tags.
+   while `cargo-semver-checks` verifies both `template-press-core` and
+   `template-press` on PRs and release tags.
 
 ## Consequences
 
 - **Positive:**
-  - Measured normal dependency count for `template-press-rs`: **17** with
+  - Measured normal dependency count for `template-press`: **17** with
     `--no-default-features`, **56** with default (`http`, `config`), **74** with
     `--all-features` (down from 150 / 160 / 214+).
-  - Every published crate (`template-press-rs-core`, `template-press-rs`,
-    `template-press-rs-cli`) ships complete crates.io metadata (`README.md`, `LICENSE`,
+  - Every published crate (`template-press-core`, `template-press`,
+    `template-press-cli`) ships complete crates.io metadata (`README.md`, `LICENSE`,
     `LICENSE-MIT`, `keywords`, `categories`, `homepage`, `[package.metadata.docs.rs]`).
   - Downstream projects that want a **library-only** repository can drop `crates/cli` and/or
     `crates/web` cleanly without touching `src/` or `crates/core/`.
 - **Trade-offs / Risks:**
-  - `cargo install --locked` and `cargo binstall` target `template-press-rs-cli` rather than
+  - `cargo install --locked` and `cargo binstall` target `template-press-cli` rather than
     the root library crate name (documented across `README.md` and `docs/RELEASE.md`).
   - `crates/web` is marked `publish = false` and distributed as a GHCR container image rather
     than published to crates.io; teams wanting a reusable web router crate can flip

@@ -15,7 +15,7 @@ use crate::error::ConfigError;
 /// Classification of non-fatal warnings collected while loading configuration (`R54`, `R55`, `R56`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigWarningKind {
-    /// Explicit `--config` or `TPRESS_CONFIG` file did not exist; defaults applied (`R55` F235).
+    /// Explicit `--config` or `PRESS_CONFIG` file did not exist; defaults applied (`R55` F235).
     MissingExplicitFile,
     /// Discovered config file could not be read; skipped (`R54` AC12b).
     UnreadableDiscoveredFile {
@@ -87,7 +87,7 @@ impl fmt::Display for ConfigWarning {
                 let key = self.key.as_deref().unwrap_or("token");
                 write!(
                     f,
-                    "ignoring prohibited secret key '{key}' in '{}'; supply credentials via a token file, TPRESS_TOKEN, or a dedicated credential store",
+                    "ignoring prohibited secret key '{key}' in '{}'; supply credentials via a token file, PRESS_TOKEN, or a dedicated credential store",
                     self.path.display()
                 )
             }

@@ -1,4 +1,4 @@
-# Contributing to Template Press RS
+# Contributing to Template Press
 
 Thank you for contributing! This guide covers local setup, quality gates,
 commit conventions, and how pull-request reviews work in this repository.

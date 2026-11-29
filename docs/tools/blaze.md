@@ -1,6 +1,6 @@
 # Blaze Local Accelerator (Opt-In)
 
-`template-press-rs` integrates [`indexable-inc/blaze`](https://github.com/indexable-inc/blaze)
+`template-press` integrates [`indexable-inc/blaze`](https://github.com/indexable-inc/blaze)
 strictly as an **opt-in local edit-loop accelerator** with automatic fallback
 to Cargo when `blaze` is not installed.
 
@@ -28,7 +28,7 @@ just install-blaze apply    # Run `curl -fsSL https://ix.dev/blaze | sh`
 just blaze-status           # Compare Blaze vs. rust-toolchain.toml and run live probes
 just blaze-check            # Run `blaze check` (falls back to `cargo check` if absent)
 just blaze-test             # Run `blaze test` (falls back to `cargo test` if absent)
-just blaze-run -- --version # Run `tpress` via Blaze (falls back to `cargo run` if absent)
+just blaze-run -- --version # Run `press` via Blaze (falls back to `cargo run` if absent)
 ```
 
 ## Live Compatibility Matrix (`blaze 0.20261127.0`)
@@ -38,8 +38,8 @@ Blaze accelerates work today versus where Cargo / `bacon` remain required:
 
 | Surface / Command                                         | Status (`blaze 0.20261127.0`)                                                 | Recommended Loop                             |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------- |
-| `blaze test -p template-press-rs-core`                    | **PASS**                                                                      | Fast local domain unit-test loop             |
-| `blaze build -p template-press-rs --bin tpress`           | **PASS**                                                                      | Fast local CLI binary rebuild                |
+| `blaze test -p template-press-core`                       | **PASS**                                                                      | Fast local domain unit-test loop             |
+| `blaze build -p template-press --bin press`               | **PASS**                                                                      | Fast local CLI binary rebuild                |
 | Workspace-wide `blaze check` / `blaze test`               | **Blocked** (`utoipa-axum 0.3.0` `routes!` macro in `crates/web`)             | Fall back to `cargo` / `just check`          |
 | `--features web`, `--features metrics`, `--features otel` | **Unsupported by CLI** (`blaze` rejects `--features`)                         | Use `cargo` / `bacon` (`just serve`)         |
 | `tests/http_adapter_boundary.rs`                          | **Blocked** (`async-lock` `easy_wrapper!` macro)                              | Use `just test --test http_adapter_boundary` |
@@ -54,7 +54,7 @@ Blaze accelerates work today versus where Cargo / `bacon` remain required:
 
 ## Coexistence with `bacon`
 
-Use `blaze` for fast `crates/core` and `tpress` edit-compile loops and `bacon`
+Use `blaze` for fast `crates/core` and `press` edit-compile loops and `bacon`
 (`bacon.toml`, `just serve`) for continuous Clippy and `crates/web` live-reload
 development. Always finish with `just check` before committing or opening a
 pull request.

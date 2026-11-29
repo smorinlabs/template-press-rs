@@ -4,7 +4,7 @@ expression: help
 ---
 Press a new identity onto a target repository
 
-Usage: tpress rebrand [OPTIONS] --target <PATH>
+Usage: press rebrand [OPTIONS] --target <PATH>
 
 Options:
       --target <PATH>

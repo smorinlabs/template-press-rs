@@ -2,10 +2,16 @@
 # of a rebrand). Authoritative: press validates it against the repo
 # and refuses to run on mismatch. Commit this file.
 [identity]
-package_name = "template_press_rs"
+package_name = "template_press"
 repo_name = "template-press-rs"
-app_name = "tpress"
+app_name = "press"
 author = "Steve Morin"
 email = "steve.morin@gmail.com"
 owner = "smorinlabs"
-display_name = "Template Press RS"
+display_name = "Template Press"
+
+[identity.cargo_names]
+root = "template-press"
+core = "template-press-core"
+cli = "template-press-cli"
+bin = "press"

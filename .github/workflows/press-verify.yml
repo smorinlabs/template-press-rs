@@ -1,5 +1,6 @@
-# Verify Template Press drift invariants on every PR and push to main (R15).
-# Ships verbatim to stamped child repositories (carries zero source identity literals).
+# Dogfood this workspace's Rust `press` binary against pinned real-world
+# blueprint repositories (Python, TypeScript/Node, and Rust) on every PR and
+# push to main (R15).
 name: Press Verify
 
 on:
@@ -26,7 +27,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check whether PR touches only removed directories or release-please version metadata
+      - name: Check whether PR touches only release-please version metadata
         id: gate
         shell: bash
         env:
@@ -42,7 +43,7 @@ jobs:
             exit 0
           fi
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import os, pathlib, re, subprocess, sys, tomllib
+          import os, pathlib, re, subprocess, sys
 
           base = os.environ["BASE_SHA"]
           changed = subprocess.check_output(
@@ -58,26 +59,14 @@ jobs:
                   f"{base}...HEAD",
               ],
               text=True,
+              errors="surrogateescape",
           )
           files = [f for f in changed.splitlines() if f]
           if not files:
               print("run=true")
               sys.exit(0)
 
-          # Fast-path 1: PR touches only directories scheduled for whole-directory removal.
-          rules_path = pathlib.Path("press/press-rules.toml")
-          if rules_path.is_file():
-              rules = tomllib.loads(rules_path.read_text(encoding="utf-8"))
-              rm_dirs = tuple(
-                  r["dir"].rstrip("/") + "/"
-                  for r in rules.get("remove", [])
-                  if isinstance(r, dict) and isinstance(r.get("dir"), str)
-              )
-              if rm_dirs and all(f.startswith(rm_dirs) for f in files):
-                  print("run=false")
-                  sys.exit(0)
-
-          # Fast-path 2: content-verified same-repo release-please version bump.
+          # Fast-path: content-verified same-repo release-please version bump.
           allowed = re.compile(
               r"^(\.release-please-manifest\.json|CHANGELOG\.md|Cargo\.toml|crates/[^/]+/Cargo\.toml|Cargo\.lock)$"
           )
@@ -87,7 +76,6 @@ jobs:
               and all(allowed.match(f) for f in files)
               and all(pathlib.Path(f).is_file() for f in files)
           ):
-              base = os.environ["BASE_SHA"]
               manifest_base = subprocess.check_output(
                   ["git", "show", f"{base}:.release-please-manifest.json"], text=True
               )
@@ -130,15 +118,50 @@ jobs:
 
           print("run=true")
           PY
-      - name: Set up uv and Python 3.13
+      - name: Activate pinned Rust toolchain
         if: ${{ steps.gate.outputs.run == 'true' }}
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        run: rustc --version
+      - name: Cache Rust build artifacts
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          python-version: "3.13"
-      - name: Run template-press verify
+          env-vars: "ImageOS"
+          prefix-key: "v1-press-verify"
+      - name: Build Rust press binary
         if: ${{ steps.gate.outputs.run == 'true' }}
+        run: cargo build --locked -p template-press-cli --bin press
+      - name: Check out pinned py-launch-blueprint target
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        uses: actions/checkout@v7
+        with:
+          repository: smorinlabs/py-launch-blueprint
+          ref: 15d9f4e6b75e55829e4560b301f380acbea147de
+          path: .blueprints/py-launch-blueprint
+          persist-credentials: false
+      - name: Check out pinned ts-launch-blueprint target
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        uses: actions/checkout@v7
+        with:
+          repository: smorinlabs/ts-launch-blueprint
+          ref: 9548651b4138363d8c6a2867acc3f63aa568f12b
+          path: .blueprints/ts-launch-blueprint
+          persist-credentials: false
+      - name: Check out pinned rs-launch-blueprint target
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        uses: actions/checkout@v7
+        with:
+          repository: smorinlabs/rs-launch-blueprint
+          ref: 0b0a83c0e4c5545fd78e9675197219626053f448
+          path: .blueprints/rs-launch-blueprint
+          persist-credentials: false
+      - name: Run Rust press verify across Python, TypeScript, and Rust blueprints
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        shell: bash
         run: |
           set -euo pipefail
-          uv venv --python 3.13 .venv
-          uv pip sync --python .venv/bin/python press/requirements.txt
-          .venv/bin/press verify
+          ./target/debug/press --version
+          for target in py-launch-blueprint ts-launch-blueprint rs-launch-blueprint; do
+            echo "::group::press verify ${target}"
+            ./target/debug/press verify --target ".blueprints/${target}"
+            echo "::endgroup::"
+          done

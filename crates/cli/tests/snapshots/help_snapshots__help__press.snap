@@ -2,12 +2,12 @@
 source: crates/cli/tests/help_snapshots.rs
 expression: help
 ---
-Command-line interface for template-press-rs.
+Command-line interface for template-press.
 
-Commands follow a noun-verb structure (for example `tpress project list`).
+Commands follow a noun-verb structure (for example `press project list`).
 Results are written to stdout; diagnostics, progress, prompts, and errors go to stderr.
 
-Usage: tpress [OPTIONS] [COMMAND]
+Usage: press [OPTIONS] [COMMAND]
 
 Commands:
   project      Manage project resources
@@ -36,7 +36,7 @@ Options:
           - markdown: GitHub-Flavored Markdown table
           - name:     Bare identifiers, one per line
           
-          [env: TPRESS_OUTPUT]
+          [env: PRESS_OUTPUT]
 
       --json
           Shorthand for `--output json`
@@ -87,7 +87,7 @@ Options:
           - debug: Debug diagnostics and above
           - trace: Trace diagnostics and above
           
-          [env: TPRESS_LOG_LEVEL]
+          [env: PRESS_LOG_LEVEL]
 
       --log-format <LOG_FORMAT>
           Console diagnostic log format
@@ -97,7 +97,7 @@ Options:
           - console: Human-readable console lines
           - json:    Newline-delimited JSON events
           
-          [env: TPRESS_LOG_FORMAT]
+          [env: PRESS_LOG_FORMAT]
 
       --log-file[=<PATH>]
           Write rotating diagnostic logs to a file (omit value for default XDG state path)
@@ -105,7 +105,7 @@ Options:
       --config <PATH>
           Path to an explicit TOML configuration file (replaces layered discovery)
           
-          [env: TPRESS_CONFIG]
+          [env: PRESS_CONFIG]
 
       --token-file <PATH>
           Read API token from a file path (`-` reads from stdin)

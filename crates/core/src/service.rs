@@ -57,7 +57,7 @@ impl<P: ProjectsPort> ProjectsService<P> {
     /// Forgetting the absence translation is a compile error (`R03` AC7):
     ///
     /// ```compile_fail,E0308
-    /// use template_press_rs_core::{DomainError, Project, ProjectsPort};
+    /// use template_press_core::{DomainError, Project, ProjectsPort};
     ///
     /// fn broken(port: &dyn ProjectsPort, id: &str) -> Result<Project, DomainError> {
     ///     Ok(port.get(id)?)

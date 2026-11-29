@@ -4,7 +4,7 @@ expression: help
 ---
 Fetch a single project record by ID
 
-Usage: tpress project get <ID>
+Usage: press project get <ID>
 
 Arguments:
   <ID>

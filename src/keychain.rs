@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use keyring_core::Entry;
 use keyring_core::api::CredentialStoreApi;
-use template_press_rs_core::{AuthError, CredentialStore, CredentialWarning, Token};
+use template_press_core::{AuthError, CredentialStore, CredentialWarning, Token};
 use zeroize::Zeroize;
 
 /// OS-keychain-backed [`CredentialStore`] using `keyring-core` (`R56`).

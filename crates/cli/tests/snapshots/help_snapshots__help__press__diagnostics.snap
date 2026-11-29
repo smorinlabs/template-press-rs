@@ -4,7 +4,7 @@ expression: help
 ---
 Inspect environment, configuration, and credential readiness
 
-Usage: tpress diagnostics [OPTIONS]
+Usage: press diagnostics [OPTIONS]
 
 Options:
       --bundle

@@ -10,11 +10,11 @@ use anstream::{AutoStream, ColorChoice};
 use clap::CommandFactory;
 use indicatif::{InMemoryTerm, ProgressDrawTarget};
 use proptest::prelude::*;
-use template_press_rs::{
+use template_press::{
     AuthError, ColorPreference, ConfigError, DomainError, ErrorCode, LogLevel, OutputFormat,
     PortError, Project,
 };
-use template_press_rs_cli::{
+use template_press_cli::{
     CURATED_ENV_VARS, Cli, ClipboardError, ClipboardPort, ColorArg, EnvLookup, Exit,
     FailingClipboard, LogFormatArg, LogLevelArg, MapEnv, OutputFormatArg, ProcessEnv,
     ProjectListView, SpinnerGuard, TermCaps, cli_hint_for_domain_error, is_clipboard_daemon_argv,
@@ -24,7 +24,7 @@ use template_press_rs_cli::{
 
 fn args(slice: &[&str]) -> Vec<OsString> {
     let mut out = Vec::with_capacity(slice.len() + 1);
-    out.push(OsString::from("tpress"));
+    out.push(OsString::from("press"));
     out.extend(slice.iter().map(OsString::from));
     out
 }
@@ -89,7 +89,7 @@ fn r60_clap_grammar_invariants_curated_env_depth_singular_nouns_and_hidden_alias
 
     assert_eq!(
         render_version_line(),
-        format!("tpress {}\n", env!("CARGO_PKG_VERSION"))
+        format!("press {}\n", env!("CARGO_PKG_VERSION"))
     );
     assert!(is_clipboard_daemon_argv(&args(&["--clipboard-daemon"])));
     assert!(!is_clipboard_daemon_argv(&args(&["version"])));
@@ -274,14 +274,14 @@ fn r65_color_precedence_ladder_and_stream_independence() {
     }
 
     let built = MapEnv::new()
-        .with("TPRESS_B", "2")
-        .with("TPRESS_A", "1")
+        .with("PRESS_B", "2")
+        .with("PRESS_A", "1")
         .with("OTHER", "3");
     assert_eq!(
-        built.iter_prefixed("TPRESS_"),
+        built.iter_prefixed("PRESS_"),
         vec![
-            ("TPRESS_A".to_owned(), "1".to_owned()),
-            ("TPRESS_B".to_owned(), "2".to_owned()),
+            ("PRESS_A".to_owned(), "1".to_owned()),
+            ("PRESS_B".to_owned(), "2".to_owned()),
         ]
     );
     let _ = ProcessEnv.iter_prefixed("");
@@ -344,7 +344,7 @@ fn exit_taxonomy_and_error_code_mapping_match_cli_design_standard_r6_1() {
     assert!(
         cli_hint_for_domain_error(&prohibited)
             .expect("CLI hint")
-            .contains("TPRESS_TOKEN")
+            .contains("PRESS_TOKEN")
     );
     let unauth = DomainError::from(PortError::Unauthorized {
         detail: "expired".to_owned(),
@@ -378,22 +378,22 @@ fn clipboard_error_variants_and_failing_default() {
 }
 
 #[test]
-fn tpress_binary_reports_version() {
-    let bin = env!("CARGO_BIN_EXE_tpress");
+fn press_binary_reports_version() {
+    let bin = env!("CARGO_BIN_EXE_press");
     let output = std::process::Command::new(bin)
         .arg("--version")
         .output()
-        .expect("tpress --version must execute");
+        .expect("press --version must execute");
     assert!(
         output.status.success(),
-        "tpress --version exited with {:?}",
+        "press --version exited with {:?}",
         output.status
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(
         stdout.trim(),
-        format!("tpress {}", template_press_rs::VERSION),
-        "tpress --version must print `tpress <VERSION>`"
+        format!("press {}", template_press::VERSION),
+        "press --version must print `press <VERSION>`"
     );
 }
 
@@ -401,7 +401,7 @@ fn tpress_binary_reports_version() {
 #[test]
 fn linux_headless_clipboard_fails_fast_and_daemon_exits_cleanly() {
     use std::process::{Command, Stdio};
-    use template_press_rs_cli::ArboardClipboard;
+    use template_press_cli::ArboardClipboard;
 
     if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
         return;
@@ -414,13 +414,13 @@ fn linux_headless_clipboard_fails_fast_and_daemon_exits_cleanly() {
         "unexpected clipboard error: {err}"
     );
 
-    let status = Command::new(env!("CARGO_BIN_EXE_tpress"))
+    let status = Command::new(env!("CARGO_BIN_EXE_press"))
         .arg("--clipboard-daemon")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .expect("spawn tpress --clipboard-daemon");
+        .expect("spawn press --clipboard-daemon");
     assert!(
         !status.success(),
         "clipboard daemon without Linux display server must exit non-zero"

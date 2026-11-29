@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use template_press_rs::{ErrorCode, FileLogFormat, LogLevel, Token};
-use template_press_rs_cli::{
+use template_press::{ErrorCode, FileLogFormat, LogLevel, Token};
+use template_press_cli::{
     CliTelemetryProfile, LevelLadderInput, LogFormat, REDACTED, ResolvedLogFormat, RotatingFile,
     SENSITIVE_KEY_PARTS, TelemetryInit, build_scoped_subscriber, init_telemetry, is_sensitive_key,
     resolve_console_level, resolve_log_file, resolve_log_format,
@@ -33,7 +33,7 @@ impl TempDir {
             .as_nanos();
         let seq = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "tpress-p06-log-{label}-{}-{nanos}-{seq}",
+            "press-p06-log-{label}-{}-{nanos}-{seq}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp dir");
@@ -446,7 +446,7 @@ fn reload_handle_swaps_level_and_file_sink_slot_has_independent_level_and_redact
 fn rotating_file_rotates_by_size_keeps_five_backups_and_returns_errors_without_panicking() {
     let tmp = TempDir::new("rotate");
     let log_dir = tmp.path().join("state-dir");
-    let log_path = log_dir.join("tpress.log");
+    let log_path = log_dir.join("press.log");
 
     let mut writer = RotatingFile::open(&log_path, 4096, 5).expect("open rotating file");
 
@@ -516,7 +516,7 @@ fn rotating_file_rotates_by_size_keeps_five_backups_and_returns_errors_without_p
 
 #[test]
 fn resolve_log_file_matches_r59_eight_precedence_cases() {
-    let default = || Some(PathBuf::from("/state/tpress/tpress.log"));
+    let default = || Some(PathBuf::from("/state/press/press.log"));
 
     // P1: nothing -> off
     assert_eq!(resolve_log_file(None, None, None, default), None);
@@ -548,7 +548,7 @@ fn resolve_log_file_matches_r59_eight_precedence_cases() {
             Some(Path::new("/c.log")),
             default
         ),
-        Some(PathBuf::from("/state/tpress/tpress.log"))
+        Some(PathBuf::from("/state/press/press.log"))
     );
     // P6: explicit flag beats env
     assert_eq!(
@@ -563,7 +563,7 @@ fn resolve_log_file_matches_r59_eight_precedence_cases() {
     // P7: bare flag selects default
     assert_eq!(
         resolve_log_file(Some(None), Some(OsString::from("/e.log")), None, default),
-        Some(PathBuf::from("/state/tpress/tpress.log"))
+        Some(PathBuf::from("/state/press/press.log"))
     );
     // P8: bare flag with unresolvable state dir -> off
     assert_eq!(resolve_log_file(Some(None), None, None, || None), None);

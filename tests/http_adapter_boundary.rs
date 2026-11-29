@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use httpmock::prelude::*;
-use template_press_rs::{
+use template_press::{
     CreateProjectInput, DomainError, ErrorCode, HttpProjectsPort, PortError, Project, ProjectQuery,
     ProjectsPort, Token, assert_projects_port_contract, production_service,
 };

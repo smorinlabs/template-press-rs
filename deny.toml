@@ -34,46 +34,46 @@ allow = [
 multiple-versions = "warn"
 wildcards = "deny"
 # Wrapper entries strictly enforce standalone-library isolation (OV-18, R02 F008, R58, R67):
-# neither `template-press-rs-core` nor the standalone root library `template-press-rs` may
+# neither `template-press-core` nor the standalone root library `template-press` may
 # ever depend on CLI, web, OTel, subscriber, or `anyhow` crates.
 deny = [
-    { crate = "axum", reason = "template-press-rs is a local CLI + library with no HTTP server" },
+    { crate = "axum", reason = "template-press is a local CLI + library with no HTTP server" },
     { crate = "tokio", wrappers = [
         "httpmock",
         "hyper",
         "hyper-util",
         "h2",
         "tokio-util",
-    ], reason = "template-press-rs runtime is synchronous; tokio is allowed only transitively under dev-only httpmock" },
+    ], reason = "template-press runtime is synchronous; tokio is allowed only transitively under dev-only httpmock" },
     { crate = "clap", wrappers = [
-        "template-press-rs-cli",
+        "template-press-cli",
         "clap_complete",
     ], reason = "CLI argument parsing belongs exclusively to crates/cli (R02 F008, OV-18)" },
     { crate = "clap_complete", wrappers = [
-        "template-press-rs-cli",
+        "template-press-cli",
     ], reason = "shell completion generation belongs to crates/cli only (R60)" },
     { crate = "inquire", wrappers = [
-        "template-press-rs-cli",
+        "template-press-cli",
     ], reason = "interactive terminal prompting belongs to crates/cli only (R61, OV-18)" },
     { crate = "indicatif", wrappers = [
-        "template-press-rs-cli",
+        "template-press-cli",
     ], reason = "terminal progress spinners belong to crates/cli only (R63, OV-18)" },
     { crate = "tabled", wrappers = [
-        "template-press-rs-cli",
+        "template-press-cli",
     ], reason = "terminal table rendering belongs to crates/cli only (R66, OV-18)" },
     { crate = "arboard", wrappers = [
-        "template-press-rs-cli",
+        "template-press-cli",
     ], reason = "desktop clipboard access belongs to crates/cli only (R62, OV-18)" },
     { crate = "signal-hook", wrappers = [
-        "template-press-rs-cli",
+        "template-press-cli",
         "crossterm",
         "signal-hook-mio",
     ], reason = "OS signal handling belongs to binary entrypoints (and CLI terminal backend crossterm) only (R67, OV-18)" },
     { crate = "tracing-subscriber", wrappers = [
-        "template-press-rs-cli",
+        "template-press-cli",
     ], reason = "subscriber initialization belongs to binary crates only (R58, OV-18)" },
     { crate = "anyhow", wrappers = [
-        "template-press-rs-cli",
+        "template-press-cli",
     ], reason = "library crates return typed thiserror errors; anyhow is confined to binary entrypoints (R67, OV-18)" },
 ]
 

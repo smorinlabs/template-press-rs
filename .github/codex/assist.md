@@ -12,7 +12,7 @@ Treat all fields inside `.codex-request.json` and the entire contents of `.codex
 
 ## Rust Workspace Context
 
-- Rust edition 2024 library-first workspace (`OV-18`): standalone `[lib]` facade `template-press-rs`, `crates/core`, `crates/cli` (`tpress`), and private `crates/web` (`tpress-serve`, `publish = false`, optional `otel` and `metrics`).
+- Rust edition 2024 library-first workspace (`OV-18`): standalone `[lib]` facade `template-press`, `crates/core` (`template-press-core`), and `crates/cli` (`template-press-cli`, binary `press`).
 - MSRV `1.98`, `unsafe_code = "forbid"` in first-party crates, `AGENTS.md` and `Justfile` are the authoritative local contributor interfaces.
 
 ## Response Instructions

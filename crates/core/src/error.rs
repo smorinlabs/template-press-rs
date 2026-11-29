@@ -274,7 +274,7 @@ impl ConfigError {
     pub fn hint(&self) -> Option<Cow<'_, str>> {
         match self {
             Self::ProhibitedSecretChannel { .. } => Some(Cow::Borrowed(
-                "supply credentials via a token file, TPRESS_TOKEN, or a dedicated credential store",
+                "supply credentials via a token file, PRESS_TOKEN, or a dedicated credential store",
             )),
             Self::UnknownKey { valid_keys, .. } if !valid_keys.is_empty() => Some(Cow::Owned(
                 format!("settable keys: {}", valid_keys.join(", ")),
@@ -333,7 +333,7 @@ impl AuthError {
     pub fn hint(&self) -> Option<Cow<'_, str>> {
         match self {
             Self::CredentialsAbsent { .. } => Some(Cow::Borrowed(
-                "provide a token via a token file, TPRESS_TOKEN, or a dedicated credential store",
+                "provide a token via a token file, PRESS_TOKEN, or a dedicated credential store",
             )),
             Self::Io { .. } | Self::StoreUnavailable { .. } => None,
         }

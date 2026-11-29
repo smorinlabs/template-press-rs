@@ -4,7 +4,7 @@ expression: help
 ---
 Print version and build metadata
 
-Usage: tpress version
+Usage: press version
 
 Options:
   -h, --help
