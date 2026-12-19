@@ -819,8 +819,9 @@ ci-local *args:
     echo "[ci-local] target_os=${target_os} arch=${host_arch} (raw=${raw_os})"
 
     semver_baseline_tag() {
+        local validate_remote="${1:-0}"
         local merged_tags tag all_local_tags
-        merged_tags=$(git tag --list 'v*' --sort=-version:refname --merged HEAD)
+        merged_tags=$(git tag --list 'v*' --sort=-version:refname --merged HEAD) || return 3
         while IFS= read -r tag; do
             [ -n "${tag}" ] || continue
             if git cat-file -e "${tag}:Cargo.toml" 2>/dev/null \
@@ -830,10 +831,16 @@ ci-local *args:
                 return 0
             fi
         done <<<"${merged_tags}"
-        all_local_tags=$(git tag --list 'v*')
-        if [ -z "${all_local_tags}" ] && git ls-remote --exit-code --tags origin 'refs/tags/v*' >/dev/null 2>&1; then
-            echo "[ci-local] FAIL: origin has v* tags but none are fetched locally; run: git fetch --tags" >&2
-            return 2
+        all_local_tags=$(git tag --list 'v*') || return 3
+        if [ -z "${all_local_tags}" ]; then
+            if [ "${validate_remote}" -eq 1 ]; then
+                if git ls-remote --exit-code --tags origin 'refs/tags/v*' >/dev/null 2>&1; then
+                    echo "[ci-local] FAIL: origin has v* tags but none are fetched locally; run: git fetch --tags" >&2
+                    return 2
+                fi
+            else
+                return 4
+            fi
         fi
         return 1
     }
@@ -841,9 +848,16 @@ ci-local *args:
     semver_rc=0
     semver_tag=""
     if [ "$target_os" = "linux" ]; then
-        semver_tag=$(semver_baseline_tag) || semver_rc=$?
-        if [ "$semver_rc" -gt 1 ]; then
-            exit "$semver_rc"
+        if [ "$dry_run" -eq 1 ]; then
+            semver_tag=$(semver_baseline_tag 0) || semver_rc=$?
+            if [ "$semver_rc" -eq 3 ]; then
+                exit "$semver_rc"
+            fi
+        else
+            semver_tag=$(semver_baseline_tag 1) || semver_rc=$?
+            if [ "$semver_rc" -gt 1 ]; then
+                exit "$semver_rc"
+            fi
         fi
     fi
 
@@ -868,6 +882,8 @@ ci-local *args:
             echo "  - just msrv-check"
             if [ "$semver_rc" -eq 0 ]; then
                 echo "  - just semver-check ${semver_tag}"
+            elif [ "$semver_rc" -eq 4 ]; then
+                echo "  - [ci-local] semver-check (no local v* tags; remote tag check runs during non-dry-run execution)"
             else
                 echo "  - [ci-local] SKIP (no prior v* release tag): semver-check"
             fi
