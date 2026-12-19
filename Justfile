@@ -282,10 +282,150 @@ check-hygiene:
     typos
     actionlint
 
-# Check staged blobs against the 1 MiB large-file guard (R14)
+# Check blobs against the 1 MiB large-file guard (R14; defaults to origin/main..HEAD + staged)
 [group('dev')]
-check-large-files:
-    sh scripts/check-large-files.sh --staged
+[positional-arguments]
+check-large-files *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ "$#" -gt 0 ]; then
+        exec sh scripts/check-large-files.sh "$@"
+    fi
+    base=""
+    for candidate in origin/main refs/remotes/origin/HEAD; do
+        if git rev-parse --verify --quiet "${candidate}^{commit}" >/dev/null 2>&1; then
+            base="${candidate}"
+            break
+        fi
+    done
+    if [ -z "${base}" ]; then
+        echo "[check-large-files] ERROR: origin/main (and origin/HEAD) not found; fetch origin/main or pass --staged / --range <base> <head>." >&2
+        exit 1
+    fi
+    rc=0
+    ahead=$(git rev-list --count "${base}..HEAD")
+    if [ "${ahead}" -gt 0 ]; then
+        sh scripts/check-large-files.sh --range "${base}" HEAD || rc=$?
+    fi
+    sh scripts/check-large-files.sh --staged || rc=$?
+    exit "$rc"
+
+# Build the Rust press CLI and run press verify against checked-out .blueprints/* targets if present
+[group('dev')]
+press-verify:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target_dir=$(cargo metadata --no-deps --format-version 1 --offline --locked \
+        | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+    press_bin="${target_dir}/debug/{{app_name}}"
+    cargo build --locked -p template-press-cli --bin {{app_name}}
+    "${press_bin}" --version
+    ran=0
+    for target in py-launch-blueprint ts-launch-blueprint rs-launch-blueprint; do
+        if [ -d ".blueprints/${target}" ]; then
+            "${press_bin}" verify --target ".blueprints/${target}"
+            ran=1
+        fi
+    done
+    if [ "$ran" -eq 0 ]; then
+        echo "[press-verify] NOTE: .blueprints/* not checked out locally; built {{app_name}} CLI (full cross-repo verify runs in press-verify.yml)."
+    fi
+
+# Scan staged changes and commits ahead of origin/main for secrets with gitleaks (R39)
+[group('dev')]
+[positional-arguments]
+check-gitleaks *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PATH="${HOME}/.local/bin:${CARGO_HOME:-$HOME/.cargo}/bin:${PATH}"
+    base="${1:-origin/main}"
+    if ! command -v gitleaks >/dev/null 2>&1; then
+        echo "gitleaks not found on PATH — install with: just install-tool ubi:gitleaks/gitleaks@v8.30.1" >&2
+        exit 1
+    fi
+    gitleaks git --pre-commit --staged --no-banner --redact --config .gitleaks.toml .
+    if git rev-parse --verify --quiet "${base}^{commit}" >/dev/null 2>&1; then
+        ahead=$(git rev-list --count "${base}..HEAD")
+        if [ "${ahead}" -gt 0 ]; then
+            gitleaks git --no-banner --redact --config .gitleaks.toml --log-opts="${base}..HEAD" .
+        fi
+    fi
+
+# Lint Conventional Commits ahead of origin/main via committed (skips cleanly when ahead == 0) (R38)
+[group('dev')]
+[positional-arguments]
+check-committed *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PATH="${HOME}/.local/bin:${CARGO_HOME:-$HOME/.cargo}/bin:${PATH}"
+    base="${1:-origin/main}"
+    if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null 2>&1; then
+        echo "[check-committed] SKIP: base ref '${base}' not found."
+        exit 0
+    fi
+    ahead=$(git rev-list --count "${base}..HEAD")
+    if [ "${ahead}" -eq 0 ]; then
+        echo "[check-committed] SKIP: 0 commits ahead of ${base}."
+        exit 0
+    fi
+    if ! command -v committed >/dev/null 2>&1; then
+        echo "committed {{committed_version}} not found on PATH — install with: just install-tool committed@{{committed_version}}" >&2
+        exit 1
+    fi
+    committed -vv --no-merge-commit "${base}..HEAD"
+
+# Verify declared MSRV floor from Cargo.toml compiles across workspace targets (R11, F033)
+[group('dev')]
+msrv-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    msrv=$(sed -n 's/^rust-version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+    if [ -z "$msrv" ]; then
+        echo "error: rust-version not found in Cargo.toml" >&2
+        exit 1
+    fi
+    if ! command -v rustup >/dev/null 2>&1; then
+        echo "rustup not found on PATH — run: make bootstrap" >&2
+        exit 1
+    fi
+    if ! rustup toolchain list | grep -qE "^${msrv}([.-]|$)"; then
+        echo "MSRV toolchain ${msrv} not installed — run: rustup toolchain install ${msrv} --profile minimal --no-self-update" >&2
+        exit 1
+    fi
+    RUSTUP_TOOLCHAIN="$msrv" cargo check --locked --workspace --all-targets
+    RUSTUP_TOOLCHAIN="$msrv" cargo check --locked --workspace --all-targets --all-features
+
+# Check published library crates for SemVer breaks across all features (R04, OV-18)
+[group('dev'), group('releases')]
+[positional-arguments]
+semver-check *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base="${1:-}"
+    if [ -z "$base" ]; then
+        merged_tags=$(git tag --list 'v*' --sort=-version:refname --merged HEAD)
+        while IFS= read -r tag; do
+            [ -n "${tag}" ] || continue
+            if git cat-file -e "${tag}:Cargo.toml" 2>/dev/null \
+                && git cat-file -e "${tag}:crates/core/Cargo.toml" 2>/dev/null \
+                && git cat-file -e "${tag}:src/lib.rs" 2>/dev/null; then
+                base="${tag}"
+                break
+            fi
+        done <<<"${merged_tags}"
+    fi
+    if [ -z "$base" ]; then
+        all_local_tags=$(git tag --list 'v*')
+        if [ -z "${all_local_tags}" ] && git ls-remote --exit-code --tags origin 'refs/tags/v*' >/dev/null 2>&1; then
+            echo "[semver-check] FAIL: origin has v* tags but none are fetched locally; run: git fetch --tags" >&2
+            exit 1
+        fi
+        echo "[semver-check] SKIP: no prior Rust release tag found."
+        exit 0
+    fi
+    for pkg in template-press-core template-press; do
+        cargo semver-checks check-release -p "$pkg" --all-features --baseline-rev "$base"
+    done
 
 # Check Cargo.lock freshness across every workspace root (R41)
 [group('dev')]
@@ -317,6 +457,11 @@ typecheck:
 
 alias tc := typecheck
 
+# Type-check all workspace targets with all features (Windows-shell compatible; relies on CARGO_BUILD_WARNINGS=deny)
+[group('dev')]
+ci-typecheck:
+    cargo check --workspace --all-targets --all-features --locked --keep-going
+
 # Run workspace unit, integration, and doc tests with cargo-nextest (R32 rev 3; covers default, minimal library, and all-features)
 [group('test'), group('dev')]
 test *options:
@@ -328,6 +473,20 @@ test *options:
     cargo test --doc --locked --workspace --all-features
 
 alias t := test
+
+# Run CI nextest suites across core/root/cli and workspace all-features (Windows-shell compatible)
+[group('test')]
+test-ci:
+    cargo nextest run --locked --profile ci -p template-press -p template-press-core -p template-press-cli
+    cargo nextest run --locked --profile ci --workspace --all-features
+
+# Run workspace doc tests across minimal, default, and all features (Windows-shell compatible)
+[group('test')]
+test-docs:
+    cargo test --doc --locked -p template-press-core --no-default-features
+    cargo test --doc --locked -p template-press --no-default-features
+    cargo test --doc --locked --workspace
+    cargo test --doc --locked --workspace --all-features
 
 # Run ignored slow tests only (R32 M5)
 [group('test')]
@@ -515,6 +674,45 @@ install-check:
     fi
     echo "install-check (default) passed: ${got}"
 
+# Smoke-test PyPI maturin wheel and npm wrapper layout (R50)
+[group('build'), group('releases')]
+install-smoke-wrappers:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ver=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/cli/Cargo.toml", "rb"))["package"]["version"])')
+    tmpdir=$(mktemp -d)
+    trap 'rm -rf "$tmpdir"' EXIT
+    uvx --from 'maturin>=1.7,<2.0' maturin build --locked --out "${tmpdir}/wheels"
+    shopt -s nullglob
+    whls=("${tmpdir}"/wheels/*.whl)
+    test "${#whls[@]}" -eq 1
+    whl="${whls[0]}"
+    got=$(uvx --from "${whl}" press --version)
+    test "${got}" = "press ${ver}"
+    echo "PyPI wheel smoke passed: ${got}"
+    node --check npm/template-press/bin/press.js
+    node --check npm/template-press/lib/run.js
+    cp -R npm "${tmpdir}/npm"
+    mkdir -p "${tmpdir}/npm/template-press/node_modules/@smorinlabs"
+    ln -s "${tmpdir}/npm/platform/linux-x64" "${tmpdir}/npm/template-press/node_modules/@smorinlabs/template-press-linux-x64"
+    python3 - "${whl}" "${tmpdir}/npm/platform/linux-x64/bin/press" <<'PY'
+    import os, pathlib, stat, sys, zipfile
+    whl, dest = sys.argv[1], pathlib.Path(sys.argv[2])
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(whl) as zf:
+        entry = next(n for n in zf.namelist() if n.endswith(".data/scripts/press"))
+        dest.write_bytes(zf.read(entry))
+    os.chmod(dest, stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+    PY
+    npm_got=$(node "${tmpdir}/npm/template-press/bin/press.js" --version)
+    test "${npm_got}" = "press ${ver}"
+    plat_pack=$(cd "${tmpdir}/npm/platform/linux-x64" && npm pack --dry-run 2>&1)
+    grep -Fq "bin/press" <<<"${plat_pack}"
+    wrapper_pack=$(cd "${tmpdir}/npm/template-press" && npm pack --dry-run 2>&1)
+    grep -Fq "bin/press.js" <<<"${wrapper_pack}"
+    grep -Fq "lib/run.js" <<<"${wrapper_pack}"
+    echo "npm wrapper smoke + strip-guard passed: ${npm_got}"
+
 # Run all R26 packed `.crate` content and metadata guards across workspace packages
 [group('build'), group('releases')]
 check-packaging *args:
@@ -579,6 +777,238 @@ check-workflows:
     zizmor .github/
     bash scripts/check-workflow-permissions.sh
     bash scripts/check-action-pin-comments.sh
+
+# Run all non-compiling CI hygiene gates (formatting, ast-grep security, workflows, shell, mdBook, lychee)
+[group('dev')]
+ci-hygiene: format-check check-files security check-hygiene check-shell check-workflows
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PATH="${HOME}/.local/bin:${CARGO_HOME:-$HOME/.cargo}/bin:${PATH}"
+    bash scripts/test-check-shell.sh
+    bash scripts/test-check-large-files.sh
+    bash scripts/test-security-rules.sh
+    bash scripts/test-committed.sh
+    bash scripts/test-check-cargo-lock.sh
+    tmpdir=$(mktemp -d)
+    trap 'rm -rf "$tmpdir"' EXIT
+    just docs-build "${tmpdir}/docs-book"
+    just docs-check
+
+# Run local CI parity checks for the current OS (override via LOCAL_CI_OS_OVERRIDE=Linux|Darwin; pass --dry-run to preview)
+[group('workflow')]
+[positional-arguments]
+ci-local *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PATH="${HOME}/.local/bin:${CARGO_HOME:-$HOME/.cargo}/bin:${PATH}"
+    dry_run=0
+    for arg in "$@"; do
+        case "$arg" in
+            --dry-run) dry_run=1 ;;
+            *) echo "Unknown option for ci-local: $arg (supported: --dry-run)" >&2; exit 2 ;;
+        esac
+    done
+    raw_os="${LOCAL_CI_OS_OVERRIDE:-$(uname -s)}"
+    case "$raw_os" in
+        Darwin|darwin|macOS|macos) target_os="macos" ;;
+        Linux|linux)               target_os="linux" ;;
+        *) echo "Unsupported OS for ci-local: ${raw_os}" >&2; exit 1 ;;
+    esac
+
+    host_arch=$(uname -m)
+    echo "[ci-local] target_os=${target_os} arch=${host_arch} (raw=${raw_os})"
+
+    semver_baseline_tag() {
+        local validate_remote="${1:-0}"
+        local merged_tags tag all_local_tags
+        merged_tags=$(git tag --list 'v*' --sort=-version:refname --merged HEAD) || return 3
+        while IFS= read -r tag; do
+            [ -n "${tag}" ] || continue
+            if git cat-file -e "${tag}:Cargo.toml" 2>/dev/null \
+                && git cat-file -e "${tag}:crates/core/Cargo.toml" 2>/dev/null \
+                && git cat-file -e "${tag}:src/lib.rs" 2>/dev/null; then
+                printf '%s\n' "${tag}"
+                return 0
+            fi
+        done <<<"${merged_tags}"
+        all_local_tags=$(git tag --list 'v*') || return 3
+        if [ -z "${all_local_tags}" ]; then
+            if [ "${validate_remote}" -eq 1 ]; then
+                if git ls-remote --exit-code --tags origin 'refs/tags/v*' >/dev/null 2>&1; then
+                    echo "[ci-local] FAIL: origin has v* tags but none are fetched locally; run: git fetch --tags" >&2
+                    return 2
+                fi
+            else
+                return 4
+            fi
+        fi
+        return 1
+    }
+
+    semver_rc=0
+    semver_tag=""
+    if [ "$target_os" = "linux" ]; then
+        if [ "$dry_run" -eq 1 ]; then
+            semver_tag=$(semver_baseline_tag 0) || semver_rc=$?
+            if [ "$semver_rc" -eq 3 ]; then
+                exit "$semver_rc"
+            fi
+        else
+            semver_tag=$(semver_baseline_tag 1) || semver_rc=$?
+            if [ "$semver_rc" -gt 1 ]; then
+                exit "$semver_rc"
+            fi
+        fi
+    fi
+
+    if [ "$dry_run" -eq 1 ]; then
+        echo "[ci-local] dry-run plan:"
+        echo "  - prereq checks for target_os=${target_os}"
+        echo "  - just ci-hygiene"
+        echo "  - just check-lockfile"
+        echo "  - just check-large-files"
+        echo "  - just press-verify"
+        echo "  - just check-gitleaks"
+        echo "  - just check-committed"
+        echo "  - just deny"
+        echo "  - just lint"
+        echo "  - just typecheck"
+        echo "  - just test"
+        echo "  - just docs-api"
+        echo "  - just check-packaging"
+        echo "  - just lib-check"
+        echo "  - just install-check"
+        if [ "$target_os" = "linux" ]; then
+            echo "  - just msrv-check"
+            if [ "$semver_rc" -eq 0 ]; then
+                echo "  - just semver-check ${semver_tag}"
+            elif [ "$semver_rc" -eq 4 ]; then
+                echo "  - [ci-local] semver-check (no local v* tags; remote tag check runs during non-dry-run execution)"
+            else
+                echo "  - [ci-local] SKIP (no prior v* release tag): semver-check"
+            fi
+            echo "  - just coverage"
+            if [ "$host_arch" = "x86_64" ]; then
+                echo "  - just install-smoke-wrappers"
+            else
+                echo "  - [ci-local] SKIP (Linux x86_64-only; current arch=${host_arch}): install-smoke-wrappers"
+            fi
+        else
+            echo "  - [ci-local] SKIP (Linux-only): msrv-check (ci.yml msrv-floor runs on ubuntu-latest)"
+            echo "  - [ci-local] SKIP (Linux-only): semver-check (ci.yml semver-checks runs on ubuntu-latest)"
+            echo "  - [ci-local] SKIP (Linux-only): coverage (ci.yml coverage runs on ubuntu-latest)"
+            echo "  - [ci-local] SKIP (Linux-only): install-smoke-wrappers (ci.yml PyPI/linux-x64 npm wrapper smoke runs on ubuntu-latest)"
+        fi
+        exit 0
+    fi
+
+    # Prerequisite checks (fail fast with actionable install commands)
+    missing=0
+    require_cmd() {
+        local cmd="$1"
+        local hint="$2"
+        if ! command -v "$cmd" >/dev/null 2>&1; then
+            printf '[ci-local] MISSING %s -> %s\n' "$cmd" "$hint" >&2
+            missing=$((missing + 1))
+        fi
+    }
+    require_cmd rustup "make bootstrap"
+    require_cmd cargo "make bootstrap"
+    require_cmd just "make bootstrap"
+    if command -v rustup >/dev/null 2>&1; then
+        installed_components=$(rustup component list --installed)
+        for comp in rustfmt clippy; do
+            if ! grep -q "^${comp}-" <<<"$installed_components"; then
+                printf '[ci-local] MISSING rustup component %s -> rustup component add %s\n' "$comp" "$comp" >&2
+                missing=$((missing + 1))
+            fi
+        done
+        if [ "$target_os" = "linux" ]; then
+            if ! grep -q '^llvm-tools-' <<<"$installed_components"; then
+                printf '[ci-local] MISSING rustup component llvm-tools-preview -> rustup component add llvm-tools-preview\n' >&2
+                missing=$((missing + 1))
+            fi
+            msrv=$(sed -n 's/^rust-version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+            if [ -n "$msrv" ] && ! rustup toolchain list | grep -qE "^${msrv}([.-]|$)"; then
+                printf '[ci-local] MISSING MSRV toolchain %s -> rustup toolchain install %s --profile minimal --no-self-update\n' "$msrv" "$msrv" >&2
+                missing=$((missing + 1))
+            fi
+        fi
+    fi
+    for entry in \
+        "cargo-nextest:just install-tool cargo-nextest@0.9.146" \
+        "cargo-deny:just install-tool cargo-deny@0.20.2" \
+        "dprint:just install-tool dprint@0.57.4" \
+        "ast-grep:just install-tool ast-grep@0.45.3" \
+        "editorconfig-checker:just install-tool ubi:editorconfig-checker/editorconfig-checker@v4.0.2" \
+        "ryl:just install-tool ryl@0.22.0" \
+        "typos:just install-tool typos-cli@1.50.3" \
+        "actionlint:just install-tool ubi:rhysd/actionlint@v1.7.12" \
+        "zizmor:just install-tool ubi:zizmorcore/zizmor@v1.30.1" \
+        "shellcheck:bash scripts/install-shellcheck.sh" \
+        "mdbook:just install-tool mdbook@0.5.4" \
+        "lychee:just install-tool ubi:lycheeverse/lychee@lychee-v0.24.2" \
+        "gitleaks:just install-tool ubi:gitleaks/gitleaks@v8.30.1"
+    do
+        cmd="${entry%%:*}"
+        hint="${entry#*:}"
+        require_cmd "$cmd" "$hint"
+    done
+    if git rev-parse --verify --quiet "origin/main^{commit}" >/dev/null 2>&1; then
+        ahead=$(git rev-list --count "origin/main..HEAD")
+        if [ "${ahead}" -gt 0 ]; then
+            require_cmd committed "just install-tool committed@{{committed_version}}"
+        fi
+    fi
+    if [ "$target_os" = "linux" ]; then
+        require_cmd cargo-llvm-cov "just install-tool cargo-llvm-cov@0.9.1"
+        if [ "$host_arch" = "x86_64" ]; then
+            require_cmd uv "install uv (https://docs.astral.sh/uv/)"
+            require_cmd node "install Node.js for npm wrapper smoke"
+        fi
+        if [ "$semver_rc" -eq 0 ]; then
+            require_cmd cargo-semver-checks "just install-tool cargo-semver-checks@0.51.0"
+        fi
+    fi
+    if [ "$missing" -ne 0 ]; then
+        echo "[ci-local] Aborting: ${missing} required prerequisite(s) missing." >&2
+        exit 1
+    fi
+
+    just ci-hygiene
+    just check-lockfile
+    just check-large-files
+    just press-verify
+    just check-gitleaks
+    just check-committed
+    just deny
+    just lint
+    just typecheck
+    just test
+    just docs-api
+    just check-packaging
+    just lib-check
+    just install-check
+    if [ "$target_os" = "linux" ]; then
+        just msrv-check
+        if [ "$semver_rc" -eq 0 ]; then
+            just semver-check "${semver_tag}"
+        else
+            echo "[ci-local] SKIP (no prior v* release tag): semver-check"
+        fi
+        just coverage
+        if [ "$host_arch" = "x86_64" ]; then
+            just install-smoke-wrappers
+        else
+            echo "[ci-local] SKIP (Linux x86_64-only; current arch=${host_arch}): install-smoke-wrappers"
+        fi
+    else
+        echo "[ci-local] SKIP (Linux-only): msrv-check (ci.yml msrv-floor runs on ubuntu-latest)"
+        echo "[ci-local] SKIP (Linux-only): semver-check (ci.yml semver-checks runs on ubuntu-latest)"
+        echo "[ci-local] SKIP (Linux-only): coverage (ci.yml coverage runs on ubuntu-latest)"
+        echo "[ci-local] SKIP (Linux-only): install-smoke-wrappers (ci.yml PyPI/linux-x64 npm wrapper smoke runs on ubuntu-latest)"
+    fi
+    echo "[ci-local] All ${target_os} CI parity checks passed!"
 
 # Run all read-only workspace quality gates in parallel (py P11; format-check then check-files first per R27/R29)
 [group('test'), group('dev'), group('quick start')]
@@ -719,10 +1149,18 @@ install-blaze mode="":
 # DOCUMENTATION & API DOCS (R81, R82)
 # ================================
 
-# Build the mdBook documentation site into book/ (R81)
+# Build the mdBook documentation site into book/ (or an explicit dest dir) (R81)
 [group('docs')]
-docs-build:
-    mdbook build
+[positional-arguments]
+docs-build *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dest="${1:-}"
+    if [ -n "$dest" ]; then
+        mdbook build --dest-dir "$dest"
+    else
+        mdbook build
+    fi
 
 # Serve the mdBook documentation locally with live reload (R81 F351)
 [group('docs')]
@@ -748,6 +1186,11 @@ docs-check:
 [group('docs'), group('dev')]
 docs-api:
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features --document-private-items
+
+# Build workspace rustdoc API reference (Windows-shell compatible; relies on RUSTDOCFLAGS=-D warnings)
+[group('docs')]
+ci-docs-api:
+    cargo doc --locked --workspace --no-deps --all-features --document-private-items
 
 # ================================
 # COMMUNITY & CONTRIBUTORS (R47)

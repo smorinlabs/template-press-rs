@@ -152,7 +152,7 @@ jobs:
         id: install-action-tools
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          tool: dprint@0.57.4,typos@1.50.3,zizmor@1.30.1
+          tool: dprint@0.57.4,typos@1.50.3,zizmor@1.30.1,just@1.58.0
       - name: Install checksum-verified hygiene binaries (ast-grep, ryl, editorconfig-checker, shellcheck)
         id: tools
         shell: bash
@@ -190,43 +190,14 @@ jobs:
           bash scripts/install-shellcheck.sh
           echo "$install_dir" >> "$GITHUB_PATH"
       - name: Rust formatting check (R27)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          rc=0
-          out=$(cargo fmt --all -- --check --verbose 2>&1) || rc=$?
-          grep -v -e '^Formatting ' -e '^Using rustfmt config file ' -e '^Spent ' <<<"$out" || true
-          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
-          if grep -q "can't set" <<<"$out"; then
-            echo "error: rustfmt.toml sets a key this toolchain ignores" >&2
-            exit 1
-          fi
-          root=$(pwd -P)
-          unreached=$(LC_ALL=C comm -23 \
-            <(git ls-files -- '*.rs' ':!research/' | LC_ALL=C sort) \
-            <(sed -n "s|^Formatting $root/||p" <<<"$out" | LC_ALL=C sort -u))
-          if [ -n "$unreached" ]; then
-            printf 'error: tracked .rs files that cargo fmt does not reach:\n%s\n' "$unreached" >&2
-            exit 1
-          fi
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.install-action-tools.outcome == 'success' }}
+        run: just format-check
       - name: Non-code formatting check (R29)
         if: ${{ !cancelled() && steps.install-action-tools.outcome == 'success' }}
-        run: dprint check
+        run: just check-files
       - name: Security rules self-test and scan (R31)
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          ast-grep test --skip-snapshot-tests
-          summary=$(ast-grep scan --error --inspect summary 2>&1 >/dev/null) || { ast-grep scan --error; exit 1; }
-          files=$(printf '%s\n' "$summary" | sed -n 's/.*scannedFileCount=\([0-9]*\).*/\1/p')
-          rules=$(printf '%s\n' "$summary" | sed -n 's/.*effectiveRuleCount=\([0-9]*\).*/\1/p')
-          if [ "${files:-0}" -eq 0 ] || [ "${rules:-0}" -eq 0 ]; then
-            echo "security: scanned ${files:-0} files with ${rules:-0} rules" >&2
-            exit 1
-          fi
-          echo "security: ${files} files, ${rules} rules, 0 findings"
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.install-action-tools.outcome == 'success' }}
+        run: just security
       - name: Auxiliary hygiene checks (editorconfig, ryl, typos) (R40)
         if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.install-action-tools.outcome == 'success' }}
         run: |
@@ -234,9 +205,9 @@ jobs:
           ryl .
           typos
       - name: Shell scripts and research-tree validation
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.install-action-tools.outcome == 'success' }}
         run: |
-          bash scripts/check-shell.sh
+          just check-shell
           bash scripts/test-check-shell.sh
           if [ -f scripts/test-chain-next.sh ]; then
             bash scripts/test-chain-next.sh
@@ -257,10 +228,10 @@ jobs:
         if: ${{ !cancelled() && steps.install-action-tools.outcome == 'success' }}
         run: zizmor .github/
       - name: Large-file guard (R14)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.install-action-tools.outcome == 'success' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: sh scripts/check-large-files.sh --range "${BASE_SHA}" HEAD
+        run: just check-large-files --range "${BASE_SHA}" HEAD # scripts/check-large-files.sh --range
       # Always-on SCA gate scaffold (R13 F049): RustSec check of Cargo.lock. No secret,
       # no service account. Advisories can appear at any time, so enabling this makes
       # unrelated PRs fail on new advisories; to report without gating, add
@@ -373,7 +344,12 @@ jobs:
         id: tools
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          tool: cargo-nextest@0.9.146,cargo-deny@0.20.2,just@1.58.0
+          tool: cargo-nextest@0.9.146,cargo-deny@0.20.2
+      - name: Install just
+        id: setup_just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: "1.58.0"
       - name: Install lefthook 2.1.14 for repo-hygiene integration test
         id: lefthook
         shell: bash
@@ -419,42 +395,27 @@ jobs:
         shell: bash
         run: echo "ImageOS=${ImageOS:-unknown}"
       - name: Enforce workspace bans, advisories, licenses, and sources (R02)
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.tools.outcome == 'success' }}
-        run: cargo deny --workspace --all-features check
-      - name: Clippy, default features (R28)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Clippy, minimal standalone library crates (--no-default-features) (OV-18)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: >-
-          cargo clippy --locked -p template-press-core --no-default-features -- -D warnings
-          && cargo clippy --locked -p template-press --no-default-features -- -D warnings
-      - name: Clippy, all features (http, config, mock, keychain, clipboard)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.tools.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        run: just deny
+      - name: Clippy across default, minimal, and all features (R28, OV-18)
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        run: just lint
       - name: Type-check strict across all features (R30)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         env:
           CARGO_BUILD_WARNINGS: deny
-        run: cargo check --workspace --all-targets --all-features --locked --keep-going
-      - name: Test, library and CLI packages (R11, R32, OV-18)
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' }}
-        run: cargo nextest run --locked --profile ci -p template-press -p template-press-core -p template-press-cli
-      - name: Test, all features (http, config, mock, keychain, clipboard) (R32, py P10)
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' }}
-        run: cargo nextest run --locked --profile ci --workspace --all-features
+        run: just ci-typecheck
+      - name: Test, library, CLI, and all-features suites (R11, R32, OV-18)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        run: just test-ci
       - name: Doc tests, minimal, default, and all features (R32, OV-18)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: >-
-          cargo test --doc --locked -p template-press-core --no-default-features
-          && cargo test --doc --locked -p template-press --no-default-features
-          && cargo test --doc --locked --workspace
-          && cargo test --doc --locked --workspace --all-features
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        run: just test-docs
       - name: Rustdoc build (warnings denied) (R82)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --locked --workspace --no-deps --all-features --document-private-items
+        run: just ci-docs-api # cargo doc --locked --workspace --no-deps --all-features --document-private-items
 
   # Tier 2 — declared `rust-version` MSRV floor job (R11, F033).
   msrv-floor:
@@ -482,12 +443,12 @@ jobs:
         with:
           env-vars: "ImageOS"
           prefix-key: "v1-press"
+      - name: Install just
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: just@1.58.0
       - name: Verify declared MSRV floor across workspace targets
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
-        run: |
-          cargo check --locked --workspace --all-targets
-          cargo check --locked --workspace --all-targets --all-features
+        run: just msrv-check
 
   # Tier 2 — PR-time SemVer API check across both published library crates (R04, OV-18).
   semver-checks:
@@ -579,42 +540,7 @@ jobs:
         with:
           enable-cache: false
       - name: Smoke-test PyPI maturin wheel and npm wrapper layout
-        shell: bash
-        run: |
-          set -euo pipefail
-          ver=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/cli/Cargo.toml", "rb"))["package"]["version"])')
-          tmpdir=$(mktemp -d)
-          trap 'rm -rf "$tmpdir"' EXIT
-          uvx --from 'maturin>=1.7,<2.0' maturin build --locked --out "${tmpdir}/wheels"
-          shopt -s nullglob
-          whls=("${tmpdir}"/wheels/*.whl)
-          test "${#whls[@]}" -eq 1
-          whl="${whls[0]}"
-          got=$(uvx --from "${whl}" press --version)
-          test "${got}" = "press ${ver}"
-          echo "PyPI wheel smoke passed: ${got}"
-          node --check npm/template-press/bin/press.js
-          node --check npm/template-press/lib/run.js
-          cp -r npm "${tmpdir}/npm"
-          mkdir -p "${tmpdir}/npm/template-press/node_modules/@smorinlabs"
-          ln -s "${tmpdir}/npm/platform/linux-x64" "${tmpdir}/npm/template-press/node_modules/@smorinlabs/template-press-linux-x64"
-          python3 - "${whl}" "${tmpdir}/npm/platform/linux-x64/bin/press" <<'PY'
-          import os, pathlib, stat, sys, zipfile
-          whl, dest = sys.argv[1], pathlib.Path(sys.argv[2])
-          dest.parent.mkdir(parents=True, exist_ok=True)
-          with zipfile.ZipFile(whl) as zf:
-              entry = next(n for n in zf.namelist() if n.endswith(".data/scripts/press"))
-              dest.write_bytes(zf.read(entry))
-          os.chmod(dest, stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
-          PY
-          npm_got=$(node "${tmpdir}/npm/template-press/bin/press.js" --version)
-          test "${npm_got}" = "press ${ver}"
-          plat_pack=$(cd "${tmpdir}/npm/platform/linux-x64" && npm pack --dry-run 2>&1)
-          grep -Fq "bin/press" <<<"${plat_pack}"
-          wrapper_pack=$(cd "${tmpdir}/npm/template-press" && npm pack --dry-run 2>&1)
-          grep -Fq "bin/press.js" <<<"${wrapper_pack}"
-          grep -Fq "lib/run.js" <<<"${wrapper_pack}"
-          echo "npm wrapper smoke + strip-guard passed: ${npm_got}"
+        run: just install-smoke-wrappers
 
   # Tier 2 — LLVM source-based coverage gate and artifact upload (R35).
   coverage:
