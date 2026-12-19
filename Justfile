@@ -291,14 +291,21 @@ check-large-files *args:
     if [ "$#" -gt 0 ]; then
         exec sh scripts/check-large-files.sh "$@"
     fi
-    rc=0
-    if git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
-        ahead=$(git rev-list --count "origin/main..HEAD" 2>/dev/null || echo 0)
-        if [ "${ahead}" -gt 0 ]; then
-            sh scripts/check-large-files.sh --range origin/main HEAD || rc=$?
+    base=""
+    for candidate in origin/main refs/remotes/origin/HEAD; do
+        if git rev-parse --verify --quiet "${candidate}^{commit}" >/dev/null 2>&1; then
+            base="${candidate}"
+            break
         fi
-    else
-        echo "[check-large-files] NOTE: origin/main not found; checking staged files only."
+    done
+    if [ -z "${base}" ]; then
+        echo "[check-large-files] ERROR: origin/main (and origin/HEAD) not found; fetch origin/main or pass --staged / --range <base> <head>." >&2
+        exit 1
+    fi
+    rc=0
+    ahead=$(git rev-list --count "${base}..HEAD")
+    if [ "${ahead}" -gt 0 ]; then
+        sh scripts/check-large-files.sh --range "${base}" HEAD || rc=$?
     fi
     sh scripts/check-large-files.sh --staged || rc=$?
     exit "$rc"
@@ -308,12 +315,15 @@ check-large-files *args:
 press-verify:
     #!/usr/bin/env bash
     set -euo pipefail
+    target_dir=$(cargo metadata --no-deps --format-version 1 --offline --locked \
+        | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+    press_bin="${target_dir}/debug/{{app_name}}"
     cargo build --locked -p template-press-cli --bin {{app_name}}
-    ./target/debug/{{app_name}} --version
+    "${press_bin}" --version
     ran=0
     for target in py-launch-blueprint ts-launch-blueprint rs-launch-blueprint; do
         if [ -d ".blueprints/${target}" ]; then
-            ./target/debug/{{app_name}} verify --target ".blueprints/${target}"
+            "${press_bin}" verify --target ".blueprints/${target}"
             ran=1
         fi
     done
@@ -323,42 +333,46 @@ press-verify:
 
 # Scan staged changes and commits ahead of origin/main for secrets with gitleaks (R39)
 [group('dev')]
-check-gitleaks base="origin/main":
+[positional-arguments]
+check-gitleaks *args:
     #!/usr/bin/env bash
     set -euo pipefail
     export PATH="${HOME}/.local/bin:${CARGO_HOME:-$HOME/.cargo}/bin:${PATH}"
+    base="${1:-origin/main}"
     if ! command -v gitleaks >/dev/null 2>&1; then
         echo "gitleaks not found on PATH — install with: just install-tool ubi:gitleaks/gitleaks@v8.30.1" >&2
         exit 1
     fi
     gitleaks git --pre-commit --staged --no-banner --redact --config .gitleaks.toml .
-    if git rev-parse --verify --quiet "{{base}}^{commit}" >/dev/null 2>&1; then
-        ahead=$(git rev-list --count "{{base}}..HEAD" 2>/dev/null || echo 0)
+    if git rev-parse --verify --quiet "${base}^{commit}" >/dev/null 2>&1; then
+        ahead=$(git rev-list --count "${base}..HEAD")
         if [ "${ahead}" -gt 0 ]; then
-            gitleaks git --no-banner --redact --config .gitleaks.toml --log-opts="{{base}}..HEAD" .
+            gitleaks git --no-banner --redact --config .gitleaks.toml --log-opts="${base}..HEAD" .
         fi
     fi
 
 # Lint Conventional Commits ahead of origin/main via committed (skips cleanly when ahead == 0) (R38)
 [group('dev')]
-check-committed base="origin/main":
+[positional-arguments]
+check-committed *args:
     #!/usr/bin/env bash
     set -euo pipefail
     export PATH="${HOME}/.local/bin:${CARGO_HOME:-$HOME/.cargo}/bin:${PATH}"
-    if ! git rev-parse --verify --quiet "{{base}}^{commit}" >/dev/null 2>&1; then
-        echo "[check-committed] SKIP: base ref '{{base}}' not found."
+    base="${1:-origin/main}"
+    if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null 2>&1; then
+        echo "[check-committed] SKIP: base ref '${base}' not found."
         exit 0
     fi
-    ahead=$(git rev-list --count "{{base}}..HEAD" 2>/dev/null || echo 0)
+    ahead=$(git rev-list --count "${base}..HEAD")
     if [ "${ahead}" -eq 0 ]; then
-        echo "[check-committed] SKIP: 0 commits ahead of {{base}}."
+        echo "[check-committed] SKIP: 0 commits ahead of ${base}."
         exit 0
     fi
     if ! command -v committed >/dev/null 2>&1; then
         echo "committed {{committed_version}} not found on PATH — install with: just install-tool committed@{{committed_version}}" >&2
         exit 1
     fi
-    committed -vv --no-merge-commit "{{base}}..HEAD"
+    committed -vv --no-merge-commit "${base}..HEAD"
 
 # Verify declared MSRV floor from Cargo.toml compiles across workspace targets (R11, F033)
 [group('dev')]
@@ -383,11 +397,13 @@ msrv-check:
 
 # Check published library crates for SemVer breaks across all features (R04, OV-18)
 [group('dev'), group('releases')]
-semver-check baseline="":
+[positional-arguments]
+semver-check *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    base="{{baseline}}"
+    base="${1:-}"
     if [ -z "$base" ]; then
+        merged_tags=$(git tag --list 'v*' --sort=-version:refname --merged HEAD)
         while IFS= read -r tag; do
             [ -n "${tag}" ] || continue
             if git cat-file -e "${tag}:Cargo.toml" 2>/dev/null \
@@ -396,9 +412,14 @@ semver-check baseline="":
                 base="${tag}"
                 break
             fi
-        done < <(git tag --list 'v*' --sort=-version:refname --merged HEAD 2>/dev/null || true)
+        done <<<"${merged_tags}"
     fi
     if [ -z "$base" ]; then
+        all_local_tags=$(git tag --list 'v*')
+        if [ -z "${all_local_tags}" ] && git ls-remote --exit-code --tags origin 'refs/tags/v*' >/dev/null 2>&1; then
+            echo "[semver-check] FAIL: origin has v* tags but none are fetched locally; run: git fetch --tags" >&2
+            exit 1
+        fi
         echo "[semver-check] SKIP: no prior Rust release tag found."
         exit 0
     fi
@@ -794,20 +815,37 @@ ci-local *args:
         *) echo "Unsupported OS for ci-local: ${raw_os}" >&2; exit 1 ;;
     esac
 
-    echo "[ci-local] target_os=${target_os} (raw=${raw_os})"
+    host_arch=$(uname -m)
+    echo "[ci-local] target_os=${target_os} arch=${host_arch} (raw=${raw_os})"
 
-    has_semver_baseline() {
-        local tag
+    semver_baseline_tag() {
+        local merged_tags tag all_local_tags
+        merged_tags=$(git tag --list 'v*' --sort=-version:refname --merged HEAD)
         while IFS= read -r tag; do
             [ -n "${tag}" ] || continue
             if git cat-file -e "${tag}:Cargo.toml" 2>/dev/null \
                 && git cat-file -e "${tag}:crates/core/Cargo.toml" 2>/dev/null \
                 && git cat-file -e "${tag}:src/lib.rs" 2>/dev/null; then
+                printf '%s\n' "${tag}"
                 return 0
             fi
-        done < <(git tag --list 'v*' --sort=-version:refname --merged HEAD 2>/dev/null || true)
+        done <<<"${merged_tags}"
+        all_local_tags=$(git tag --list 'v*')
+        if [ -z "${all_local_tags}" ] && git ls-remote --exit-code --tags origin 'refs/tags/v*' >/dev/null 2>&1; then
+            echo "[ci-local] FAIL: origin has v* tags but none are fetched locally; run: git fetch --tags" >&2
+            return 2
+        fi
         return 1
     }
+
+    semver_rc=0
+    semver_tag=""
+    if [ "$target_os" = "linux" ]; then
+        semver_tag=$(semver_baseline_tag) || semver_rc=$?
+        if [ "$semver_rc" -gt 1 ]; then
+            exit "$semver_rc"
+        fi
+    fi
 
     if [ "$dry_run" -eq 1 ]; then
         echo "[ci-local] dry-run plan:"
@@ -828,13 +866,17 @@ ci-local *args:
         echo "  - just install-check"
         if [ "$target_os" = "linux" ]; then
             echo "  - just msrv-check"
-            if has_semver_baseline; then
-                echo "  - just semver-check"
+            if [ "$semver_rc" -eq 0 ]; then
+                echo "  - just semver-check ${semver_tag}"
             else
                 echo "  - [ci-local] SKIP (no prior v* release tag): semver-check"
             fi
             echo "  - just coverage"
-            echo "  - just install-smoke-wrappers"
+            if [ "$host_arch" = "x86_64" ]; then
+                echo "  - just install-smoke-wrappers"
+            else
+                echo "  - [ci-local] SKIP (Linux x86_64-only; current arch=${host_arch}): install-smoke-wrappers"
+            fi
         else
             echo "  - [ci-local] SKIP (Linux-only): msrv-check (ci.yml msrv-floor runs on ubuntu-latest)"
             echo "  - [ci-local] SKIP (Linux-only): semver-check (ci.yml semver-checks runs on ubuntu-latest)"
@@ -896,17 +938,19 @@ ci-local *args:
         hint="${entry#*:}"
         require_cmd "$cmd" "$hint"
     done
-    if git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
-        ahead=$(git rev-list --count "origin/main..HEAD" 2>/dev/null || echo 0)
+    if git rev-parse --verify --quiet "origin/main^{commit}" >/dev/null 2>&1; then
+        ahead=$(git rev-list --count "origin/main..HEAD")
         if [ "${ahead}" -gt 0 ]; then
             require_cmd committed "just install-tool committed@{{committed_version}}"
         fi
     fi
     if [ "$target_os" = "linux" ]; then
         require_cmd cargo-llvm-cov "just install-tool cargo-llvm-cov@0.9.1"
-        require_cmd uv "install uv (https://docs.astral.sh/uv/)"
-        require_cmd node "install Node.js for npm wrapper smoke"
-        if has_semver_baseline; then
+        if [ "$host_arch" = "x86_64" ]; then
+            require_cmd uv "install uv (https://docs.astral.sh/uv/)"
+            require_cmd node "install Node.js for npm wrapper smoke"
+        fi
+        if [ "$semver_rc" -eq 0 ]; then
             require_cmd cargo-semver-checks "just install-tool cargo-semver-checks@0.51.0"
         fi
     fi
@@ -931,13 +975,17 @@ ci-local *args:
     just install-check
     if [ "$target_os" = "linux" ]; then
         just msrv-check
-        if has_semver_baseline; then
-            just semver-check
+        if [ "$semver_rc" -eq 0 ]; then
+            just semver-check "${semver_tag}"
         else
             echo "[ci-local] SKIP (no prior v* release tag): semver-check"
         fi
         just coverage
-        just install-smoke-wrappers
+        if [ "$host_arch" = "x86_64" ]; then
+            just install-smoke-wrappers
+        else
+            echo "[ci-local] SKIP (Linux x86_64-only; current arch=${host_arch}): install-smoke-wrappers"
+        fi
     else
         echo "[ci-local] SKIP (Linux-only): msrv-check (ci.yml msrv-floor runs on ubuntu-latest)"
         echo "[ci-local] SKIP (Linux-only): semver-check (ci.yml semver-checks runs on ubuntu-latest)"
@@ -1087,11 +1135,13 @@ install-blaze mode="":
 
 # Build the mdBook documentation site into book/ (or an explicit dest dir) (R81)
 [group('docs')]
-docs-build dest="":
+[positional-arguments]
+docs-build *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ -n "{{dest}}" ]; then
-        mdbook build --dest-dir "{{dest}}"
+    dest="${1:-}"
+    if [ -n "$dest" ]; then
+        mdbook build --dest-dir "$dest"
     else
         mdbook build
     fi
