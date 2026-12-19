@@ -344,7 +344,12 @@ jobs:
         id: tools
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          tool: cargo-nextest@0.9.146,cargo-deny@0.20.2,just@1.58.0
+          tool: cargo-nextest@0.9.146,cargo-deny@0.20.2
+      - name: Install just
+        id: setup_just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: "1.58.0"
       - name: Install lefthook 2.1.14 for repo-hygiene integration test
         id: lefthook
         shell: bash
@@ -390,24 +395,24 @@ jobs:
         shell: bash
         run: echo "ImageOS=${ImageOS:-unknown}"
       - name: Enforce workspace bans, advisories, licenses, and sources (R02)
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.tools.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.tools.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just deny
       - name: Clippy across default, minimal, and all features (R28, OV-18)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.tools.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just lint
       - name: Type-check strict across all features (R30)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.tools.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         env:
           CARGO_BUILD_WARNINGS: deny
         run: just ci-typecheck
       - name: Test, library, CLI, and all-features suites (R11, R32, OV-18)
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-ci
       - name: Doc tests, minimal, default, and all features (R32, OV-18)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.tools.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-docs
       - name: Rustdoc build (warnings denied) (R82)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.tools.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         env:
           RUSTDOCFLAGS: -D warnings
         run: just ci-docs-api # cargo doc --locked --workspace --no-deps --all-features --document-private-items
