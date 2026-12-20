@@ -19,8 +19,8 @@ use template_press::{
     RenamePreflight, ReplaceRule, ResetRule, Rules, SOURCE_CONFIG_REL, SafeRelPath, SafetyError,
     ScanContext, SelectedRules, SubstitutionError, SubstitutionTable, SurfaceSnapshot,
     apply_removal_plan, apply_resets, apply_with_options, build_plan_with_snapshot,
-    capture_surface_snapshot, cargo_ident, cargo_identity_problem, cargo_problems, cargo_proposal,
-    cargo_role_table, cargo_split_problems, cargo_split_roles,
+    capture_surface_snapshot, cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot,
+    cargo_proposal, cargo_role_table, cargo_split_problems, cargo_split_roles,
     cargo_split_target_problems_with_snapshot, cargo_warnings,
     check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv, discover,
     execute_edits, execute_regenerations, final_validation_pass, find_leaks_with_snapshot,
@@ -477,6 +477,7 @@ fn resolve_source(
     accept_origin_mismatch: bool,
     languages: &LanguageDecision,
     rules: &Rules,
+    cached_snapshot: &mut Option<SurfaceSnapshot>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<ResolveOutcome> {
@@ -677,7 +678,16 @@ fn resolve_source(
         accept_origin_mismatch,
     );
     if found.cargo.is_some() {
-        problems.extend(cargo_problems(target, &source, dest, rules)?);
+        if cached_snapshot.is_none() {
+            *cached_snapshot = Some(capture_surface_snapshot(target)?);
+        }
+        problems.extend(cargo_problems_with_snapshot(
+            target,
+            &source,
+            dest,
+            rules,
+            cached_snapshot.as_ref(),
+        )?);
     }
     if !problems.is_empty() {
         let _ = writeln!(
@@ -1318,6 +1328,7 @@ pub(crate) fn run_rebrand(
             None => None,
         };
 
+        let mut cached_plan_snapshot: Option<SurfaceSnapshot> = None;
         let (source, write_pending, origin, found) = match resolve_source(
             &target,
             source_override.as_deref(),
@@ -1325,6 +1336,7 @@ pub(crate) fn run_rebrand(
             opts.accept_origin_mismatch,
             &languages,
             &rules,
+            &mut cached_plan_snapshot,
             stdout,
             stderr,
         )? {
@@ -1406,7 +1418,10 @@ pub(crate) fn run_rebrand(
         }
 
         validate_keep_names(&rules.keep_names, &source, &dest, DestOrigin::Real)?;
-        let plan_snapshot = capture_surface_snapshot(&target)?;
+        let plan_snapshot = match cached_plan_snapshot {
+            Some(snap) => snap,
+            None => capture_surface_snapshot(&target)?,
+        };
         let split_target = cargo_split_target_problems_with_snapshot(
             &target,
             &source,

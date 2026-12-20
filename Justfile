@@ -479,12 +479,11 @@ test *options:
 
 alias t := test
 
-# Run CI nextest suites across default code, all-features code, and 1x repo contracts (ubuntu-latest)
+# Run CI nextest suites across default code and all-features workspace including 1x repo contracts (ubuntu-latest)
 [group('test')]
 test-ci:
     cargo nextest run --locked --profile ci-code -p template-press -p template-press-core -p template-press-cli
-    cargo nextest run --locked --profile ci-code --workspace --all-features
-    cargo nextest run --locked --profile ci-contracts -p template-press
+    cargo nextest run --locked --profile ci --workspace --all-features
 
 # Run cross-OS CI nextest code suite across workspace with all features (Windows-shell compatible)
 [group('test')]

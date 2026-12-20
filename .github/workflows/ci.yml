@@ -354,6 +354,7 @@ jobs:
           cache-on-failure: "true"
           prefix-key: "v2-press"
           shared-key: "check-${{ matrix.os }}"
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
       - name: Install lefthook 2.1.14 for repo-contract integration test (ubuntu-latest only)
         id: lefthook
         if: ${{ matrix.os == 'ubuntu-latest' }}
@@ -438,6 +439,7 @@ jobs:
           env-vars: "ImageOS"
           prefix-key: "v2-press"
           shared-key: "msrv-floor"
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
       - name: Verify declared MSRV floor across workspace targets
         run: just msrv-check
 
@@ -482,6 +484,7 @@ jobs:
         with:
           env-vars: "ImageOS"
           prefix-key: "v2-press"
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
       - name: Check template-press-core public API with cargo-semver-checks (R04)
         if: ${{ steps.semver-baseline.outputs.rev != '' }}
         uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
@@ -525,6 +528,7 @@ jobs:
           env-vars: "ImageOS"
           prefix-key: "v2-press"
           shared-key: "install-smoke"
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
       - name: Library consumer smoke (default and --no-default-features) (OV-18)
         run: just lib-check
       - name: Install smoke, CLI crate (press)
@@ -566,6 +570,7 @@ jobs:
           prefix-key: "v2-press"
           shared-key: "coverage"
           workspaces: ". -> target/llvm-cov-target"
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
       - name: Run coverage suite and enforce in-repo floors
         run: just coverage
       - name: Upload coverage reports

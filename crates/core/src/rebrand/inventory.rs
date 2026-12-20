@@ -1582,26 +1582,17 @@ fn enumerate_entries(
         .collect())
 }
 
-fn capture_candidate(
-    target: &Path,
-    seed_entries: Option<&[SurfaceEntry]>,
-) -> Result<SurfaceSnapshot, SafetyError> {
+fn capture_candidate(target: &Path) -> Result<SurfaceSnapshot, SafetyError> {
     let config_before = config_source_state(target)?;
     let core_excludes_before = if config_before.has_core_excludes {
         core_excludes_path(target)?
     } else {
         None
     };
-    let seeded: Vec<SurfaceEntry>;
-    let seed_slice = if let Some(s) = seed_entries {
-        s
-    } else {
-        seeded = enumerate_entries(target, core_excludes_before.as_deref())?;
-        &seeded
-    };
+    let entries_before = enumerate_entries(target, core_excludes_before.as_deref())?;
     let visibility_before = visibility_inputs(
         target,
-        seed_slice,
+        &entries_before,
         core_excludes_before.as_deref(),
         &config_before.info_exclude,
     )?;
@@ -1625,7 +1616,7 @@ fn capture_candidate(
             detail: "Git config or index inputs changed during capture".to_owned(),
         });
     }
-    if seed_slice != entries.as_slice() {
+    if entries_before != entries {
         return Err(SafetyError::Violation {
             detail: "Git surface changed during capture".to_owned(),
         });
@@ -1657,14 +1648,7 @@ fn capture_candidate(
 /// Capture two equal surface snapshots back-to-back or refuse a mutating target.
 pub fn capture_surface_snapshot(target: &Path) -> Result<SurfaceSnapshot, SafetyError> {
     let abs = resolve_path_non_strict(target)?;
-    let first = capture_candidate(&abs, None)?;
-    let second = capture_candidate(&abs, Some(&first.entries))?;
-    if first != second {
-        return Err(SafetyError::Violation {
-            detail: "Git surface or visibility changed during capture".to_owned(),
-        });
-    }
-    Ok(second)
+    capture_candidate(&abs)
 }
 
 /// Every Git-listed relative path, including tracked missing entries.

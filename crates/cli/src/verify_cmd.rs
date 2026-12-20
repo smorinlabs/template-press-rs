@@ -19,7 +19,7 @@ use template_press::{
     SOURCE_CONFIG_REL, SafeRelPath, ScanOptions, SurfaceSnapshot, UndeclaredName,
     accepted_origin_from_receipt, apply_ignores, apply_removal_plan, apply_with_options,
     attach_ignore_hints, build_forward_map, build_plan_with_snapshot, capture_surface_snapshot,
-    cargo_ident, cargo_identity_problem, cargo_problems, cargo_warnings,
+    cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot, cargo_warnings,
     check_target_keep_names_with_snapshot, check_target_languages, core_excludes_from_snapshot,
     discover, exempt_regenerated_paths, find_absent_values_with_snapshot, git_hardening_args,
     is_regular_lstat, load_selected_rules, load_source_config, load_stub_content,
@@ -124,7 +124,13 @@ fn preflight(
     let mut discovered = discovered_map(&found);
     if let Some(ref cargo) = found.cargo {
         if !source.cargo_names.is_empty() {
-            problems.extend(cargo_problems(target, source, None, rules)?);
+            problems.extend(cargo_problems_with_snapshot(
+                target,
+                source,
+                None,
+                rules,
+                target_snapshot,
+            )?);
         }
         for warning in cargo_warnings(target, source, rules, None)? {
             let _ = writeln!(stderr, "{warning}");

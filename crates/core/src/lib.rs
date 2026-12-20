@@ -110,8 +110,8 @@ pub use rebrand::clean::{
 };
 #[cfg(feature = "config")]
 pub use rebrand::discovery::{
-    Discovered, cargo_problems, cargo_proposal, cargo_role_table, cargo_table_hint, cargo_warnings,
-    discover, manifest_warnings, mismatches, node_proposal,
+    Discovered, cargo_problems, cargo_problems_with_snapshot, cargo_proposal, cargo_role_table,
+    cargo_table_hint, cargo_warnings, discover, manifest_warnings, mismatches, node_proposal,
 };
 #[cfg(feature = "config")]
 pub use rebrand::doctor::{

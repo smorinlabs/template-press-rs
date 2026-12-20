@@ -2322,7 +2322,17 @@ pub fn identity_row_rewriter(
     target: Option<&Path>,
     rules: &Rules,
 ) -> Result<impl Fn(&str) -> Result<String, ValidationError> + use<>, SubstitutionError> {
-    let mut id_rows = identity_rows(source, destination, rules, target, None)?;
+    identity_row_rewriter_with_snapshot(source, destination, target, rules, None)
+}
+
+pub(crate) fn identity_row_rewriter_with_snapshot(
+    source: &Identity,
+    destination: &Identity,
+    target: Option<&Path>,
+    rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<impl Fn(&str) -> Result<String, ValidationError> + use<>, SubstitutionError> {
+    let mut id_rows = identity_rows(source, destination, rules, target, snapshot)?;
     id_rows.extend(hyphen_rows(source, destination, target, rules));
     id_rows.sort_by_key(|a| std::cmp::Reverse(a.from_value.chars().count()));
     let active: Vec<RenderedSubstitution> = normalize_rows(Vec::new(), id_rows, rules)
@@ -2899,34 +2909,51 @@ pub fn cargo_path_splits(
     destination: &Identity,
     rules: &Rules,
 ) -> Result<Vec<String>, SubstitutionError> {
-    let snapshot = capture_surface_snapshot(target)?;
+    cargo_path_splits_with_snapshot(target, source, destination, rules, None)
+}
+
+pub(crate) fn cargo_path_splits_with_snapshot(
+    target: &Path,
+    source: &Identity,
+    destination: &Identity,
+    rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<String>, SubstitutionError> {
+    let owned_snapshot;
+    let snapshot = match snapshot {
+        Some(s) => s,
+        None => {
+            owned_snapshot = capture_surface_snapshot(target)?;
+            &owned_snapshot
+        }
+    };
     let rc = root_control_set();
-    let (rows, plan) =
-        match compiled_rows(source, destination, Some(target), rules, Some(&snapshot)) {
-            Ok(r) => {
-                let rename_snap = SurfaceSnapshot {
-                    entries: select_rename_entries(
-                        &snapshot,
-                        &rules.exclude_files,
-                        &rules.exclude_dirs,
-                        &rc,
-                    ),
-                    visibility_inputs: snapshot.visibility_inputs.clone(),
-                    git_config_inputs: Vec::new(),
-                    git_config_effective_sha256: String::new(),
-                    git_config_include_paths: Vec::new(),
-                };
-                match compile_rename_plan(&r, &rename_snap, &rules.keep_names) {
-                    Ok(p) => (r, p),
-                    Err(_) => return Ok(Vec::new()),
-                }
+    let (rows, plan) = match compiled_rows(source, destination, Some(target), rules, Some(snapshot))
+    {
+        Ok(r) => {
+            let rename_snap = SurfaceSnapshot {
+                entries: select_rename_entries(
+                    snapshot,
+                    &rules.exclude_files,
+                    &rules.exclude_dirs,
+                    &rc,
+                ),
+                visibility_inputs: snapshot.visibility_inputs.clone(),
+                git_config_inputs: Vec::new(),
+                git_config_effective_sha256: String::new(),
+                git_config_include_paths: Vec::new(),
+            };
+            match compile_rename_plan(&r, &rename_snap, &rules.keep_names) {
+                Ok(p) => (r, p),
+                Err(_) => return Ok(Vec::new()),
             }
-            Err(SubstitutionError::Validation(_)) => return Ok(Vec::new()),
-            Err(err @ SubstitutionError::Safety(_)) => return Err(err),
-        };
+        }
+        Err(SubstitutionError::Validation(_)) => return Ok(Vec::new()),
+        Err(err @ SubstitutionError::Safety(_)) => return Err(err),
+    };
 
     let rewritten: BTreeSet<String> =
-        select_content_rewrite_entries(&snapshot, &rules.exclude_files, &rules.exclude_dirs, &rc)
+        select_content_rewrite_entries(snapshot, &rules.exclude_files, &rules.exclude_dirs, &rc)
             .into_iter()
             .map(|e| e.rel_posix())
             .collect();
@@ -2936,7 +2963,7 @@ pub fn cargo_path_splits(
         .iter()
         .map(|r| format!("{}/", r.dir))
         .collect();
-    let directories = collect_parent_dirs(&snapshot);
+    let directories = collect_parent_dirs(snapshot);
     let content_rows: Vec<&RenderedSubstitution> = rows
         .iter()
         .filter(|r| r.rewrite_surfaces.contains(&Surface::Content))
@@ -2944,7 +2971,7 @@ pub fn cargo_path_splits(
     let new_texts = rewritten_texts_with_bin_env(
         target,
         &content_rows,
-        &snapshot,
+        snapshot,
         &rewritten,
         &removed_files,
         &removed_dirs,
