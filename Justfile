@@ -479,16 +479,20 @@ test *options:
 
 alias t := test
 
+# Code-surface test targets (excludes the 8 feature-invariant repo-contract binaries so
+# cross-OS legs and the default-feature pass avoid compiling and linking skipped binaries).
+code_test_targets := "--lib --bins --test config_and_secrets_contract --test error_contract --test http_adapter_boundary --test ports_contract --test properties --test acceptance --test cli --test contracts --test help_snapshots --test press_cli --test telemetry_contract"
+
 # Run CI nextest suites across default code and all-features workspace including 1x repo contracts (ubuntu-latest)
 [group('test')]
 test-ci:
-    cargo nextest run --locked --profile ci-code -p template-press -p template-press-core -p template-press-cli
+    cargo nextest run --locked --profile ci-code -p template-press -p template-press-core -p template-press-cli {{code_test_targets}}
     cargo nextest run --locked --profile ci --workspace --all-features
 
 # Run cross-OS CI nextest code suite across workspace with all features (Windows-shell compatible)
 [group('test')]
 test-ci-os:
-    cargo nextest run --locked --profile ci-code --workspace --all-features
+    cargo nextest run --locked --profile ci-code --workspace --all-features {{code_test_targets}}
 
 # Run workspace doc tests across minimal, default, and all features (Windows-shell compatible)
 [group('test')]
