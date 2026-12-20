@@ -948,13 +948,15 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
     }
 
     // Case 8: Pipe-buffer stress (>150 KiB changed-path list) must not SIGPIPE fail-open (R11 rev 5).
+    // 800 files with ~200-byte paths generate >160 KiB (>2.5x OS pipe buffer) while avoiding
+    // creating 4,400 redundant temp files on slower macOS/CI filesystems.
     let stress_docs = test_pr_change("feat/big-docs", "smorinlabs/template-press-rs", &|r| {
-        let dir = r.join("docs/generated-many-pages-padding-directory-name");
+        let dir = r.join("docs/generated-many-pages-padding-directory-name/nested-pipe-buffer-stress-segment-0123456789abcdef");
         fs::create_dir_all(&dir).unwrap();
-        for i in 0..2200 {
+        for i in 0..800 {
             fs::write(
                 dir.join(format!(
-                    "page-{i:04}-padding-filename-to-exceed-pipe-buffer.md"
+                    "page-{i:04}-padding-filename-to-exceed-os-pipe-buffer-cleanly-without-excessive-inodes.md"
                 )),
                 "ok\n",
             )
@@ -966,20 +968,21 @@ fn ci_plan_detector_fails_closed_and_supports_release_fast_path_r11() {
         "large docs-only list must still prove skippable without SIGPIPE"
     );
 
-    let stress_code = test_pr_change("feat/big-code", "smorinlabs/template-press-rs", &|r| {
-        let dir = r.join("docs/generated-many-pages-padding-directory-name");
-        fs::create_dir_all(&dir).unwrap();
-        for i in 0..2200 {
-            fs::write(
-                dir.join(format!(
-                    "page-{i:04}-padding-filename-to-exceed-pipe-buffer.md"
-                )),
-                "ok\n",
-            )
-            .unwrap();
-        }
-        fs::write(r.join("src/lib.rs"), "pub fn changed() {}\n").unwrap();
-    });
+    // Build feat/big-code atop feat/big-docs (same >160 KiB docs diff + 1 Rust code file)
+    // so we test SIGPIPE safety without rewriting all 800 padding files a second time.
+    git_cmd(repo, &["checkout", "-B", "feat/big-code", "feat/big-docs"]);
+    fs::write(repo.join("src/lib.rs"), "pub fn changed() {}\n").unwrap();
+    git_cmd(repo, &["add", "src/lib.rs"]);
+    git_cmd(repo, &["commit", "-m", "chore: add code change"]);
+    let stress_code = run_plan_detector(
+        &detector,
+        repo,
+        "pull_request",
+        &base_sha,
+        "feat/big-code",
+        "smorinlabs/template-press-rs",
+        "smorinlabs/template-press-rs",
+    );
     assert_eq!(
         stress_code["code"], "true",
         "large changed-path list containing src/lib.rs must never SIGPIPE fail-open"

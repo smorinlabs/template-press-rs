@@ -14,8 +14,8 @@ use super::identity::{
     display_forms, field_renames_paths, find_token_span_from, occurs,
 };
 use super::inventory::{
-    IndexKind, WorktreeKind, capture_surface_snapshot, core_excludes_from_snapshot,
-    select_inline_doctor_entries,
+    IndexKind, SurfaceSnapshot, WorktreeKind, capture_surface_snapshot,
+    core_excludes_from_snapshot, select_inline_doctor_entries,
 };
 use super::keep_names::{component_kept_spans, kept_spans, literal_occurs, matches_outside_kept};
 use super::pathing::{ROOT_CONTROL, is_root_press, symlink_target_posix};
@@ -227,6 +227,7 @@ fn find_table_leaks(
     rules: &Rules,
     table: &SubstitutionTable,
     renamed: &[(String, String)],
+    snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<Vec<Leak>, SubstitutionError> {
     let executed = table.rename_plan.executed_ids_for(renamed);
     let doctor_hunts: Vec<(&RenderedSubstitution, &HuntPolicy)> = table
@@ -240,10 +241,17 @@ fn find_table_leaks(
         })
         .collect();
     let defaults = Rules::default();
-    let snapshot = capture_surface_snapshot(target)?;
+    let owned_snapshot;
+    let snapshot = match snapshot {
+        Some(existing) => existing,
+        None => {
+            owned_snapshot = capture_surface_snapshot(target)?;
+            &owned_snapshot
+        }
+    };
     let rc = root_control_set();
     let entries = select_inline_doctor_entries(
-        &snapshot,
+        snapshot,
         &defaults.exclude_files,
         &defaults.exclude_dirs,
         &rules.verify_ignore,
@@ -254,7 +262,7 @@ fn find_table_leaks(
         .filter(|e| !e.tracked)
         .map(super::inventory::SurfaceEntry::rel_posix)
         .collect();
-    let core_excludes = core_excludes_from_snapshot(&snapshot);
+    let core_excludes = core_excludes_from_snapshot(snapshot);
     let mut leaks = Vec::new();
 
     for entry in &entries {
@@ -382,8 +390,19 @@ pub fn find_leaks(
     rules: &Rules,
     opts: &FindLeaksOptions<'_>,
 ) -> Result<Vec<Leak>, SubstitutionError> {
+    find_leaks_with_snapshot(target, source, rules, opts, None)
+}
+
+/// Snapshot-reusing variant of [`find_leaks`].
+pub fn find_leaks_with_snapshot(
+    target: &Path,
+    source: &Identity,
+    rules: &Rules,
+    opts: &FindLeaksOptions<'_>,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<Leak>, SubstitutionError> {
     if let Some(table) = opts.table {
-        return find_table_leaks(target, rules, table, opts.renamed);
+        return find_table_leaks(target, rules, table, opts.renamed, snapshot);
     }
 
     let default_forms: Vec<String> = DISPLAY_FORM_NAMES.iter().map(|s| (*s).to_owned()).collect();
@@ -435,10 +454,17 @@ pub fn find_leaks(
     }
 
     let defaults = Rules::default();
-    let snapshot = capture_surface_snapshot(target)?;
+    let owned_snapshot;
+    let snapshot = match snapshot {
+        Some(existing) => existing,
+        None => {
+            owned_snapshot = capture_surface_snapshot(target)?;
+            &owned_snapshot
+        }
+    };
     let rc = root_control_set();
     let entries = select_inline_doctor_entries(
-        &snapshot,
+        snapshot,
         &defaults.exclude_files,
         &defaults.exclude_dirs,
         &rules.verify_ignore,
@@ -449,7 +475,7 @@ pub fn find_leaks(
         .filter(|e| !e.tracked)
         .map(super::inventory::SurfaceEntry::rel_posix)
         .collect();
-    let core_excludes = core_excludes_from_snapshot(&snapshot);
+    let core_excludes = core_excludes_from_snapshot(snapshot);
     let mut leaks = Vec::new();
 
     for entry in &entries {

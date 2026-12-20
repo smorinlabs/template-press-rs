@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use super::clean::py_repr;
 use super::engine::rendered_replace_rules;
 use super::identity::ValidationError;
+use super::inventory::{SurfaceSnapshot, tracked_path_strings};
 use super::keep_names::{find_outside_kept, kept_spans, literal_occurs};
 use super::matcher::MatchMode;
 use super::pathing::translate_path;
@@ -252,12 +253,24 @@ pub fn preflight_reset_targets(
     target: &Path,
     ctx: &ScanContext<'_>,
 ) -> Result<(Vec<ResetPreview>, Vec<String>), SubstitutionError> {
+    preflight_reset_targets_with_snapshot(target, ctx, None)
+}
+
+/// Snapshot-reusing variant of [`preflight_reset_targets`].
+pub fn preflight_reset_targets_with_snapshot(
+    target: &Path,
+    ctx: &ScanContext<'_>,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<(Vec<ResetPreview>, Vec<String>), SubstitutionError> {
     if ctx.rules.reset.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
     let mut previews = Vec::new();
     let mut problems = Vec::new();
-    let tracked = tracked_paths(target)?;
+    let tracked = match snapshot {
+        Some(existing) => tracked_path_strings(existing),
+        None => tracked_paths(target)?,
+    };
     for rule in &ctx.rules.reset {
         let prefix = format!("reset {}: ", rule.file);
         let path = target.join(&rule.file);

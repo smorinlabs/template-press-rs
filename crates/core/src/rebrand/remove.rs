@@ -9,7 +9,9 @@ use std::process::Command;
 
 use super::clean::py_repr;
 use super::identity::Identity;
-use super::inventory::{IndexKind, SurfaceSnapshot, capture_surface_snapshot};
+use super::inventory::{
+    IndexKind, SurfaceSnapshot, capture_surface_snapshot, tracked_path_strings,
+};
 use super::pathing::{posix_normpath, translate_path};
 use super::receipt::{
     REMOVE_HISTORY_MAX_BYTES, read_receipt, removed_files_from_receipt, selected_directory_history,
@@ -1135,11 +1137,24 @@ pub fn preflight_remove_targets(
     rules: &Rules,
     previously_removed: &BTreeSet<String>,
 ) -> Result<Vec<String>, SafetyError> {
+    preflight_remove_targets_with_snapshot(target, rules, previously_removed, None)
+}
+
+/// Snapshot-reusing variant of [`preflight_remove_targets`].
+pub fn preflight_remove_targets_with_snapshot(
+    target: &Path,
+    rules: &Rules,
+    previously_removed: &BTreeSet<String>,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<String>, SafetyError> {
     if rules.remove.is_empty() {
         return Ok(Vec::new());
     }
     let mut problems = Vec::new();
-    let tracked = tracked_paths(target)?;
+    let tracked = match snapshot {
+        Some(existing) => tracked_path_strings(existing),
+        None => tracked_paths(target)?,
+    };
     for rule in &rules.remove {
         let prefix = format!("remove target {}: ", rule.file);
         let path = target.join(&rule.file);

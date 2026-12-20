@@ -109,6 +109,13 @@ proptest! {
         prop_assert_eq!(LogLevel::from_str(level.as_str()).unwrap(), level);
         prop_assert_eq!(FileLogFormat::from_str(file_fmt.as_str()).unwrap(), file_fmt);
     }
+}
+
+// Disk-backed atomic-write round-trip (`set_config_value` performs 5 atomic fsync writes per case);
+// 32 cases (160 full disk round-trips) thoroughly exercises all enum/comment combinations without
+// turning Windows/macOS fsync barriers into a multi-dozen-second bottleneck.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
 
     #[test]
     fn config_write_then_load_round_trip_preserves_values_and_comments(

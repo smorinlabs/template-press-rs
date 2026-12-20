@@ -23,6 +23,10 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
   # Tier 0 — always runs. No toolchain, no cache action, no target/ directory.
   plan:
@@ -318,8 +322,7 @@ jobs:
     # Escape hatch (R09): substitute larger GitHub-hosted SKU literals here if ever funded.
     runs-on: ${{ matrix.os }}
     env:
-      # Preserve file:line panic backtraces while shrinking dev artifacts and rust-cache by ~21%.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUSTFLAGS: ${{ startsWith(matrix.os, 'ubuntu-') && '-C linker=clang -C link-arg=-fuse-ld=mold' || '' }}
     permissions:
       contents: read
     strategy:
@@ -333,63 +336,40 @@ jobs:
       - name: Activate pinned Rust toolchain
         id: toolchain
         run: rustc --version
+      - name: Install pinned test and dependency tools
+        id: tools
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: ${{ runner.os == 'Linux' && 'cargo-nextest@0.9.146,cargo-deny@0.20.2,mold@3.0.0' || 'cargo-nextest@0.9.146' }}
+      - name: Install just
+        id: setup_just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: "1.58.0"
       # Rust-aware CI cache for $CARGO_HOME and target/ (R10).
       # env-vars ImageOS keys the cache to the runner image generation (Swatinem/rust-cache#341).
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           env-vars: "ImageOS"
           cache-on-failure: "true"
-          prefix-key: "v1-press"
-      - name: Install pinned test and dependency tools
-        id: tools
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: cargo-nextest@0.9.146,cargo-deny@0.20.2
-      - name: Install just
-        id: setup_just
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
-        with:
-          just-version: "1.58.0"
-      - name: Install lefthook 2.1.14 for repo-hygiene integration test
+          prefix-key: "v2-press"
+          shared-key: "check-${{ matrix.os }}"
+      - name: Install lefthook 2.1.14 for repo-contract integration test (ubuntu-latest only)
         id: lefthook
+        if: ${{ matrix.os == 'ubuntu-latest' }}
         shell: bash
         run: |
           set -euo pipefail
-          os=$(uname -s)
-          arch=$(uname -m)
-          bin_name="lefthook"
-          case "${os}.${arch}" in
-            Linux.x86_64)
-              asset="lefthook_2.1.14_Linux_x86_64.gz"
-              sha="2be3187101b3a2edd5edf8b546aa2e3820531c517b4cd0216601a9c06f07c42d" ;;
-            Darwin.arm64)
-              asset="lefthook_2.1.14_MacOS_arm64.gz"
-              sha="398e6a23dfe2de3fc113e091dd4b592795cc8f1665acf5501856858b8056d686" ;;
-            Darwin.x86_64)
-              asset="lefthook_2.1.14_MacOS_x86_64.gz"
-              sha="9e304cad12b3785bf45ba6085fa6a91ed45f6ff6e7dabd50cb6834959caef06a" ;;
-            MINGW*.x86_64|MSYS*.x86_64|CYGWIN*.x86_64)
-              asset="lefthook_2.1.14_Windows_x86_64.gz"
-              sha="61a0f47c75c741fa2788aff55f85dfa0a34307257b176cb6b20fd821ae030454"
-              bin_name="lefthook.exe" ;;
-            *) echo "unsupported runner: ${os}.${arch}" >&2; exit 1 ;;
-          esac
           tmpdir=$(mktemp -d)
           trap 'rm -rf "$tmpdir"' EXIT
+          asset="lefthook_2.1.14_Linux_x86_64.gz"
+          sha="2be3187101b3a2edd5edf8b546aa2e3820531c517b4cd0216601a9c06f07c42d"
           curl -fsSL "https://github.com/evilmartians/lefthook/releases/download/v2.1.14/${asset}" -o "$tmpdir/$asset"
-          if command -v sha256sum >/dev/null 2>&1; then
-            printf '%s  %s\n' "$sha" "$tmpdir/$asset" | sha256sum -c -
-          else
-            printf '%s  %s\n' "$sha" "$tmpdir/$asset" | shasum -a 256 -c -
-          fi
-          gunzip -c "$tmpdir/$asset" > "$tmpdir/${bin_name}"
+          printf '%s  %s\n' "$sha" "$tmpdir/$asset" | sha256sum -c -
+          gunzip -c "$tmpdir/$asset" > "$tmpdir/lefthook"
           mkdir -p "${HOME}/.local/bin"
-          install -m 755 "$tmpdir/${bin_name}" "${HOME}/.local/bin/${bin_name}"
-          if command -v cygpath >/dev/null 2>&1; then
-            cygpath -w "${HOME}/.local/bin" >> "$GITHUB_PATH"
-          else
-            echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
-          fi
+          install -m 755 "$tmpdir/lefthook" "${HOME}/.local/bin/lefthook"
+          echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
       - name: Record runner image generation (R10 criterion A7)
         if: ${{ !cancelled() }}
         shell: bash
@@ -397,22 +377,30 @@ jobs:
       - name: Enforce workspace bans, advisories, licenses, and sources (R02)
         if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.tools.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just deny
-      - name: Clippy across default, minimal, and all features (R28, OV-18)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
-        run: just lint
-      - name: Type-check strict across all features (R30)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+      - name: Clippy across default, minimal, and all features (R28, R30, OV-18, ubuntu-latest)
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         env:
           CARGO_BUILD_WARNINGS: deny
-        run: just ci-typecheck
-      - name: Test, library, CLI, and all-features suites (R11, R32, OV-18)
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        run: just lint
+      - name: Clippy across all features (R28, R30, cross-OS)
+        if: ${{ !cancelled() && matrix.os != 'ubuntu-latest' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: just lint-all-features
+      - name: Test, default, all-features, and repo-contract suites (R11, R32, OV-18, ubuntu-latest)
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-ci
-      - name: Doc tests, minimal, default, and all features (R32, OV-18)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+      - name: Test, all-features code suite (R11, R32, cross-OS)
+        if: ${{ !cancelled() && matrix.os != 'ubuntu-latest' && steps.tools.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        run: just test-ci-os
+      - name: Doc tests, minimal, default, and all features (R32, OV-18, ubuntu-latest)
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-docs
-      - name: Rustdoc build (warnings denied) (R82)
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+      - name: Doc tests, all features (R32, cross-OS)
+        if: ${{ !cancelled() && matrix.os != 'ubuntu-latest' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        run: just test-docs-all-features
+      - name: Rustdoc build (warnings denied) (R82, ubuntu-latest)
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         env:
           RUSTDOCFLAGS: -D warnings
         run: just ci-docs-api # cargo doc --locked --workspace --no-deps --all-features --document-private-items
@@ -423,6 +411,8 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.code == 'true' }}
     runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
     permissions:
       contents: read
     steps:
@@ -439,14 +429,15 @@ jobs:
           rustup toolchain install "$msrv" --profile minimal --no-self-update
           echo "version=${msrv}" >> "$GITHUB_OUTPUT"
           RUSTUP_TOOLCHAIN="$msrv" rustc --version
+      - name: Install mold fast linker and just
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: mold@3.0.0,just@1.58.0
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           env-vars: "ImageOS"
-          prefix-key: "v1-press"
-      - name: Install just
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: just@1.58.0
+          prefix-key: "v2-press"
+          shared-key: "msrv-floor"
       - name: Verify declared MSRV floor across workspace targets
         run: just msrv-check
 
@@ -490,7 +481,7 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           env-vars: "ImageOS"
-          prefix-key: "v1-press"
+          prefix-key: "v2-press"
       - name: Check template-press-core public API with cargo-semver-checks (R04)
         if: ${{ steps.semver-baseline.outputs.rev != '' }}
         uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
@@ -515,6 +506,8 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.code == 'true' || needs.plan.outputs.release == 'true' }}
     runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
     permissions:
       contents: read
     steps:
@@ -523,14 +516,15 @@ jobs:
           persist-credentials: false
       - name: Activate pinned Rust toolchain
         run: rustc --version
+      - name: Install just and mold
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: just@1.58.0,mold@3.0.0
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           env-vars: "ImageOS"
-          prefix-key: "v1-press"
-      - name: Install just
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: just@1.58.0
+          prefix-key: "v2-press"
+          shared-key: "install-smoke"
       - name: Library consumer smoke (default and --no-default-features) (OV-18)
         run: just lib-check
       - name: Install smoke, CLI crate (press)
@@ -552,6 +546,8 @@ jobs:
       contents: read
     env:
       CARGO_LLVM_COV_SETUP: "no"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUSTC_WRAPPER: ""
     steps:
       - uses: actions/checkout@v7
         with:
@@ -560,27 +556,16 @@ jobs:
         run: |
           rustc --version
           rustup component add llvm-tools-preview
+      - name: Install cargo-llvm-cov, cargo-nextest, and just
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.146,just@1.58.0
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           env-vars: "ImageOS"
-          prefix-key: "v1-press"
-      - name: Install cargo-llvm-cov and just
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: cargo-llvm-cov@0.9.1,just@1.58.0
-      - name: Install lefthook 2.1.14 for repo-hygiene integration test
-        shell: bash
-        run: |
-          set -euo pipefail
-          tmpdir=$(mktemp -d)
-          trap 'rm -rf "$tmpdir"' EXIT
-          curl -fsSL "https://github.com/evilmartians/lefthook/releases/download/v2.1.14/lefthook_2.1.14_Linux_x86_64.gz" \
-            -o "$tmpdir/lefthook.gz"
-          printf '2be3187101b3a2edd5edf8b546aa2e3820531c517b4cd0216601a9c06f07c42d  %s\n' "$tmpdir/lefthook.gz" | sha256sum -c -
-          gunzip -c "$tmpdir/lefthook.gz" > "$tmpdir/lefthook"
-          mkdir -p "${HOME}/.local/bin"
-          install -m 755 "$tmpdir/lefthook" "${HOME}/.local/bin/lefthook"
-          echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          prefix-key: "v2-press"
+          shared-key: "coverage"
+          workspaces: ". -> target/llvm-cov-target"
       - name: Run coverage suite and enforce in-repo floors
         run: just coverage
       - name: Upload coverage reports

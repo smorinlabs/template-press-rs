@@ -209,6 +209,7 @@ struct ConfigSourceState {
     shared_indexes: Vec<SharedIndexStamp>,
     include_paths: Vec<PathBuf>,
     info_exclude: PathBuf,
+    has_core_excludes: bool,
 }
 
 struct RepositoryPaths {
@@ -619,6 +620,7 @@ fn active_gitignore_paths(
     target: &Path,
     entries: &[SurfaceEntry],
     core_excludes: Option<&Path>,
+    info_exclude_has_rules: bool,
 ) -> Result<ActiveGitignoreScan, SafetyError> {
     let mut found = BTreeSet::new();
     let mut embedded_repos = BTreeSet::new();
@@ -744,7 +746,11 @@ fn active_gitignore_paths(
                 repo_markers.insert(marker_path);
             }
         }
-        let ignored = ignored_directories(target, &children, core_excludes)?;
+        let ignored = if found.is_empty() && core_excludes.is_none() && !info_exclude_has_rules {
+            BTreeSet::new()
+        } else {
+            ignored_directories(target, &children, core_excludes)?
+        };
         children.sort();
         pending.clear();
         for child in children {
@@ -935,7 +941,9 @@ fn resolve_config_include_path(
     resolve_abs(&joined, "resolve include")
 }
 
-fn config_source_paths(target: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, String), SafetyError> {
+fn config_source_paths(
+    target: &Path,
+) -> Result<(Vec<PathBuf>, Vec<PathBuf>, String, bool), SafetyError> {
     let out = run_git(
         target,
         &["config", "--includes", "--show-origin", "--null", "--list"],
@@ -962,8 +970,16 @@ fn config_source_paths(target: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, Str
     let mut includes = BTreeSet::new();
     let mut unconditional = BTreeSet::new();
     let mut origin_aliases: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
+    let mut has_core_excludes = false;
 
     for pair in records.as_chunks::<2>().0 {
+        let raw_key = match pair[1].iter().position(|&b| b == b'\n') {
+            Some(pos) => &pair[1][..pos],
+            None => pair[1],
+        };
+        if raw_key.eq_ignore_ascii_case(b"core.excludesfile") {
+            has_core_excludes = true;
+        }
         let Some(file_bytes) = pair[0].strip_prefix(b"file:") else {
             continue;
         };
@@ -1016,7 +1032,12 @@ fn config_source_paths(target: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, Str
 
     let all_sources: Vec<PathBuf> = origins.union(&unconditional).cloned().collect();
     let all_includes: Vec<PathBuf> = includes.into_iter().collect();
-    Ok((all_sources, all_includes, sha256_hex(&out.stdout)))
+    Ok((
+        all_sources,
+        all_includes,
+        sha256_hex(&out.stdout),
+        has_core_excludes,
+    ))
 }
 
 fn config_source_stamp(path: &Path) -> Result<ConfigSourceStamp, SafetyError> {
@@ -1191,7 +1212,7 @@ fn repository_paths(target: &Path) -> Result<RepositoryPaths, SafetyError> {
 }
 
 fn config_source_state(target: &Path) -> Result<ConfigSourceState, SafetyError> {
-    let (sources, includes, effective_sha256) = config_source_paths(target)?;
+    let (sources, includes, effective_sha256, has_core_excludes) = config_source_paths(target)?;
     let mut parents = BTreeSet::new();
     for inc in &includes {
         parents.insert(nearest_real_parent(inc)?);
@@ -1239,6 +1260,7 @@ fn config_source_state(target: &Path) -> Result<ConfigSourceState, SafetyError> 
         shared_indexes: shared_stamps,
         include_paths: includes,
         info_exclude: repo.info_exclude,
+        has_core_excludes,
     })
 }
 
@@ -1284,28 +1306,41 @@ fn assert_real_ancestors(path: &Path) -> Result<bool, SafetyError> {
     Ok(true)
 }
 
-fn fingerprint_visibility(
+fn ignore_bytes_have_rules(data: &[u8]) -> bool {
+    data.split(|&b| b == b'\n').any(|raw| {
+        let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+        !line.is_empty() && !line.starts_with(b"#")
+    })
+}
+
+fn fingerprint_visibility_with_rules(
     origin: VisibilityOrigin,
     path: &Path,
-) -> Result<VisibilityInput, SafetyError> {
+) -> Result<(VisibilityInput, bool), SafetyError> {
     let abs = resolve_abs(path, "resolve visibility path")?;
     if !assert_real_ancestors(&abs)? {
-        return Ok(VisibilityInput {
-            origin,
-            path: abs,
-            kind: WorktreeKind::Missing,
-            sha256: None,
-            link_text: None,
-        });
+        return Ok((
+            VisibilityInput {
+                origin,
+                path: abs,
+                kind: WorktreeKind::Missing,
+                sha256: None,
+                link_text: None,
+            },
+            false,
+        ));
     }
     let Ok(meta) = fs::symlink_metadata(&abs) else {
-        return Ok(VisibilityInput {
-            origin,
-            path: abs,
-            kind: WorktreeKind::Missing,
-            sha256: None,
-            link_text: None,
-        });
+        return Ok((
+            VisibilityInput {
+                origin,
+                path: abs,
+                kind: WorktreeKind::Missing,
+                sha256: None,
+                link_text: None,
+            },
+            false,
+        ));
     };
     let ft = meta.file_type();
     if ft.is_symlink() {
@@ -1317,49 +1352,72 @@ fn fingerprint_visibility(
                 ),
             });
         }
-        return Ok(VisibilityInput {
-            origin,
-            link_text: Some(readlink_nofollow(&abs)?),
-            path: abs,
-            kind: WorktreeKind::Symlink,
-            sha256: None,
-        });
+        return Ok((
+            VisibilityInput {
+                origin,
+                link_text: Some(readlink_nofollow(&abs)?),
+                path: abs,
+                kind: WorktreeKind::Symlink,
+                sha256: None,
+            },
+            true,
+        ));
     }
     if is_reparse_or_symlink(&meta) {
-        return Ok(VisibilityInput {
-            origin,
-            path: abs,
-            kind: WorktreeKind::Other,
-            sha256: None,
-            link_text: None,
-        });
+        return Ok((
+            VisibilityInput {
+                origin,
+                path: abs,
+                kind: WorktreeKind::Other,
+                sha256: None,
+                link_text: None,
+            },
+            true,
+        ));
     }
     if ft.is_dir() {
-        return Ok(VisibilityInput {
-            origin,
-            path: abs,
-            kind: WorktreeKind::Directory,
-            sha256: None,
-            link_text: None,
-        });
+        return Ok((
+            VisibilityInput {
+                origin,
+                path: abs,
+                kind: WorktreeKind::Directory,
+                sha256: None,
+                link_text: None,
+            },
+            true,
+        ));
     }
     if !ft.is_file() {
-        return Ok(VisibilityInput {
-            origin,
-            path: abs,
-            kind: WorktreeKind::Other,
-            sha256: None,
-            link_text: None,
-        });
+        return Ok((
+            VisibilityInput {
+                origin,
+                path: abs,
+                kind: WorktreeKind::Other,
+                sha256: None,
+                link_text: None,
+            },
+            true,
+        ));
     }
     let data = read_regular_nofollow(&abs)?;
-    Ok(VisibilityInput {
-        origin,
-        path: abs,
-        kind: WorktreeKind::File,
-        sha256: Some(sha256_hex(&data)),
-        link_text: None,
-    })
+    let has_rules = ignore_bytes_have_rules(&data);
+    Ok((
+        VisibilityInput {
+            origin,
+            path: abs,
+            kind: WorktreeKind::File,
+            sha256: Some(sha256_hex(&data)),
+            link_text: None,
+        },
+        has_rules,
+    ))
+}
+
+fn fingerprint_visibility(
+    origin: VisibilityOrigin,
+    path: &Path,
+) -> Result<VisibilityInput, SafetyError> {
+    Ok(fingerprint_visibility_with_rules(origin, path)?.0)
 }
 
 fn visibility_inputs(
@@ -1368,20 +1426,19 @@ fn visibility_inputs(
     core_excludes: Option<&Path>,
     info_exclude: &Path,
 ) -> Result<VisibilityState, SafetyError> {
+    let (info_item, info_exclude_has_rules) =
+        fingerprint_visibility_with_rules(VisibilityOrigin::InfoExclude, info_exclude)?;
     let ActiveGitignoreScan {
         gitignore_paths,
         active_dirs,
         embedded_repos,
         repo_markers,
-    } = active_gitignore_paths(target, entries, core_excludes)?;
+    } = active_gitignore_paths(target, entries, core_excludes, info_exclude_has_rules)?;
     let mut items = Vec::with_capacity(gitignore_paths.len() + 2);
     for p in &gitignore_paths {
         items.push(fingerprint_visibility(VisibilityOrigin::Gitignore, p)?);
     }
-    items.push(fingerprint_visibility(
-        VisibilityOrigin::InfoExclude,
-        info_exclude,
-    )?);
+    items.push(info_item);
     if let Some(ce) = core_excludes {
         items.push(fingerprint_visibility(
             VisibilityOrigin::CoreExcludesFile,
@@ -1530,7 +1587,11 @@ fn capture_candidate(
     seed_entries: Option<&[SurfaceEntry]>,
 ) -> Result<SurfaceSnapshot, SafetyError> {
     let config_before = config_source_state(target)?;
-    let core_excludes_before = core_excludes_path(target)?;
+    let core_excludes_before = if config_before.has_core_excludes {
+        core_excludes_path(target)?
+    } else {
+        None
+    };
     let seeded: Vec<SurfaceEntry>;
     let seed_slice = if let Some(s) = seed_entries {
         s
@@ -1545,7 +1606,11 @@ fn capture_candidate(
         &config_before.info_exclude,
     )?;
     let entries = enumerate_entries(target, core_excludes_before.as_deref())?;
-    let core_excludes_after = core_excludes_path(target)?;
+    let core_excludes_after = if config_before.has_core_excludes {
+        core_excludes_path(target)?
+    } else {
+        None
+    };
     let visibility_after = visibility_inputs(
         target,
         &entries,

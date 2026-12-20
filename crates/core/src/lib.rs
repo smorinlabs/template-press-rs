@@ -114,7 +114,9 @@ pub use rebrand::discovery::{
     discover, manifest_warnings, mismatches, node_proposal,
 };
 #[cfg(feature = "config")]
-pub use rebrand::doctor::{FindLeaksOptions, Leak, find_leaks, render_leak_report};
+pub use rebrand::doctor::{
+    FindLeaksOptions, Leak, find_leaks, find_leaks_with_snapshot, render_leak_report,
+};
 #[cfg(feature = "config")]
 pub use rebrand::engine::{
     ApplyOptions, ApplyReport, CONTROL_MARKERS, PathEntry, PathEntryKind, Plan, PlanItem,
@@ -189,25 +191,28 @@ pub use rebrand::receipt::{
 pub use rebrand::regen::{
     COMMAND_ENV_BASE, EditPlan, GitVisibilityState, RegenerationPlan, ScanContext,
     changed_identity_pairs, command_env, execute_edits, execute_regenerations,
-    final_validation_pass, has_uncommitted_changes, plan_edits, plan_regenerate_commands,
-    preflight_edit_targets, preflight_excluded_files, preflight_regenerate_outputs,
-    render_edit_plan, render_regenerate_plan, resolve_executable, restore_control_files,
-    scan_regenerated_output, snapshot_control_files, snapshot_visibility_state,
-    stale_argv_elements, tracked_paths, validate_control_files, validate_visibility_state,
+    final_validation_pass, git_visibility_state_from_snapshot, has_uncommitted_changes, plan_edits,
+    plan_regenerate_commands, preflight_edit_targets, preflight_edit_targets_with_snapshot,
+    preflight_excluded_files, preflight_excluded_files_with_snapshot, preflight_regenerate_outputs,
+    preflight_regenerate_outputs_with_snapshot, render_edit_plan, render_regenerate_plan,
+    resolve_executable, restore_control_files, scan_regenerated_output, snapshot_control_files,
+    snapshot_visibility_state, stale_argv_elements, tracked_paths, validate_control_files,
+    validate_visibility_state, validate_visibility_state_with_snapshot,
 };
 pub use rebrand::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
 #[cfg(feature = "config")]
 pub use rebrand::remove::{
     RemovalReceiptMetadata, RemoveMode, RemovePreview, apply_removal_plan, apply_removals,
     frozen_remove_command_conflicts, plan_removals, plan_removals_with_snapshot,
-    preflight_remove_targets, removal_receipt_metadata, removal_receipt_text, removal_rules_view,
-    remove_command_conflicts, render_frozen_remove_plan, render_remove_plan,
-    translate_removal_plan, validate_removal_conflicts, validate_removal_plan,
+    preflight_remove_targets, preflight_remove_targets_with_snapshot, removal_receipt_metadata,
+    removal_receipt_text, removal_rules_view, remove_command_conflicts, render_frozen_remove_plan,
+    render_remove_plan, translate_removal_plan, validate_removal_conflicts, validate_removal_plan,
 };
 #[cfg(feature = "config")]
 pub use rebrand::reset::{
     ResetPreview, VERBOSE_PREVIEW_LINES, apply_resets, load_stub_content, preflight_reset_targets,
-    read_reset_target_text, render_reset_plan, scan_reset_path, scan_stub_text,
+    preflight_reset_targets_with_snapshot, read_reset_target_text, render_reset_plan,
+    scan_reset_path, scan_stub_text,
 };
 #[cfg(feature = "config")]
 pub use rebrand::rules::{
@@ -246,11 +251,11 @@ pub use rebrand::substitutions::{
     HuntConsumer, HuntPolicy, Provenance, ProvenanceKind, RenamePlan, RenameStep,
     RenderedSubstitution, SPLIT_PATH_ROW_SUFFIX, SPLIT_RUST_ROW_SUFFIX, Scope, ScopeCoordinates,
     SplitSpelling, SubstitutionError, SubstitutionTable, Surface, active_cargo_splits,
-    cargo_path_splits, cargo_split_target_problems, check_target_keep_names,
-    check_target_keep_names_with_snapshot, compile_substitution_table, declared_rule_triples,
-    hunt_occurs, identity_row_rewriter, matching_hunts, revalidate_rename_plan,
-    revalidate_substitution_table, revalidate_visibility_inputs, rewrite_file, rewrite_with_row,
-    row_matches_scope, split_spelling, validate_reset_visibility,
+    cargo_path_splits, cargo_split_target_problems, cargo_split_target_problems_with_snapshot,
+    check_target_keep_names, check_target_keep_names_with_snapshot, compile_substitution_table,
+    declared_rule_triples, hunt_occurs, identity_row_rewriter, matching_hunts,
+    revalidate_rename_plan, revalidate_substitution_table, revalidate_visibility_inputs,
+    rewrite_file, rewrite_with_row, row_matches_scope, split_spelling, validate_reset_visibility,
 };
 #[cfg(feature = "config")]
 pub use rebrand::synthesize::synthesize_dest;

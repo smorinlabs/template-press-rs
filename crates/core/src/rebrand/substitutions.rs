@@ -1615,15 +1615,24 @@ pub fn active_cargo_splits(
         .collect()
 }
 
-fn content_surface_paths(target: &Path, rules: &Rules) -> Result<Vec<String>, SafetyError> {
-    let snapshot = capture_surface_snapshot(target)?;
+fn content_surface_paths_from_snapshot(snapshot: &SurfaceSnapshot, rules: &Rules) -> Vec<String> {
     let rc = root_control_set();
-    Ok(
-        select_content_rewrite_entries(&snapshot, &rules.exclude_files, &rules.exclude_dirs, &rc)
-            .into_iter()
-            .map(|entry| entry.rel_posix())
-            .collect(),
-    )
+    select_content_rewrite_entries(snapshot, &rules.exclude_files, &rules.exclude_dirs, &rc)
+        .into_iter()
+        .map(|entry| entry.rel_posix())
+        .collect()
+}
+
+fn content_surface_paths(
+    target: &Path,
+    rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<String>, SafetyError> {
+    if let Some(snap) = snapshot {
+        return Ok(content_surface_paths_from_snapshot(snap, rules));
+    }
+    let owned = capture_surface_snapshot(target)?;
+    Ok(content_surface_paths_from_snapshot(&owned, rules))
 }
 
 fn split_rows(
@@ -1704,6 +1713,7 @@ fn identity_rows(
     destination: &Identity,
     rules: &Rules,
     target: Option<&Path>,
+    snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<Vec<RenderedSubstitution>, SubstitutionError> {
     let source_ordered = source.as_ordered_fields();
     let dest_map: BTreeMap<&str, String> = destination.as_ordered_fields().into_iter().collect();
@@ -1807,9 +1817,10 @@ fn identity_rows(
     if splits.is_empty() {
         return Ok(rows);
     }
-    let paths = match target {
-        Some(root) => content_surface_paths(root, rules)?,
-        None => Vec::new(),
+    let paths = match (snapshot, target) {
+        (Some(snap), _) => content_surface_paths_from_snapshot(snap, rules),
+        (None, Some(root)) => content_surface_paths(root, rules, None)?,
+        (None, None) => Vec::new(),
     };
     let by_field: BTreeMap<String, &CargoSplit> = splits
         .iter()
@@ -2294,10 +2305,11 @@ fn compiled_rows(
     destination: &Identity,
     target: Option<&Path>,
     rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<Vec<RenderedSubstitution>, SubstitutionError> {
     let mut declared = manifest_name_rows(source, destination, target, rules);
     declared.extend(declared_rows(source, destination, rules)?);
-    let mut id_rows = identity_rows(source, destination, rules, target)?;
+    let mut id_rows = identity_rows(source, destination, rules, target, snapshot)?;
     id_rows.extend(hyphen_rows(source, destination, target, rules));
     id_rows.sort_by_key(|a| std::cmp::Reverse(a.from_value.chars().count()));
     Ok(normalize_rows(declared, id_rows, rules))
@@ -2310,7 +2322,7 @@ pub fn identity_row_rewriter(
     target: Option<&Path>,
     rules: &Rules,
 ) -> Result<impl Fn(&str) -> Result<String, ValidationError> + use<>, SubstitutionError> {
-    let mut id_rows = identity_rows(source, destination, rules, target)?;
+    let mut id_rows = identity_rows(source, destination, rules, target, None)?;
     id_rows.extend(hyphen_rows(source, destination, target, rules));
     id_rows.sort_by_key(|a| std::cmp::Reverse(a.from_value.chars().count()));
     let active: Vec<RenderedSubstitution> = normalize_rows(Vec::new(), id_rows, rules)
@@ -2889,28 +2901,29 @@ pub fn cargo_path_splits(
 ) -> Result<Vec<String>, SubstitutionError> {
     let snapshot = capture_surface_snapshot(target)?;
     let rc = root_control_set();
-    let (rows, plan) = match compiled_rows(source, destination, Some(target), rules) {
-        Ok(r) => {
-            let rename_snap = SurfaceSnapshot {
-                entries: select_rename_entries(
-                    &snapshot,
-                    &rules.exclude_files,
-                    &rules.exclude_dirs,
-                    &rc,
-                ),
-                visibility_inputs: snapshot.visibility_inputs.clone(),
-                git_config_inputs: Vec::new(),
-                git_config_effective_sha256: String::new(),
-                git_config_include_paths: Vec::new(),
-            };
-            match compile_rename_plan(&r, &rename_snap, &rules.keep_names) {
-                Ok(p) => (r, p),
-                Err(_) => return Ok(Vec::new()),
+    let (rows, plan) =
+        match compiled_rows(source, destination, Some(target), rules, Some(&snapshot)) {
+            Ok(r) => {
+                let rename_snap = SurfaceSnapshot {
+                    entries: select_rename_entries(
+                        &snapshot,
+                        &rules.exclude_files,
+                        &rules.exclude_dirs,
+                        &rc,
+                    ),
+                    visibility_inputs: snapshot.visibility_inputs.clone(),
+                    git_config_inputs: Vec::new(),
+                    git_config_effective_sha256: String::new(),
+                    git_config_include_paths: Vec::new(),
+                };
+                match compile_rename_plan(&r, &rename_snap, &rules.keep_names) {
+                    Ok(p) => (r, p),
+                    Err(_) => return Ok(Vec::new()),
+                }
             }
-        }
-        Err(SubstitutionError::Validation(_)) => return Ok(Vec::new()),
-        Err(err @ SubstitutionError::Safety(_)) => return Err(err),
-    };
+            Err(SubstitutionError::Validation(_)) => return Ok(Vec::new()),
+            Err(err @ SubstitutionError::Safety(_)) => return Err(err),
+        };
 
     let rewritten: BTreeSet<String> =
         select_content_rewrite_entries(&snapshot, &rules.exclude_files, &rules.exclude_dirs, &rc)
@@ -3354,17 +3367,36 @@ pub fn cargo_split_target_problems(
     destination: &Identity,
     rules: &Rules,
 ) -> Result<Vec<String>, SubstitutionError> {
+    cargo_split_target_problems_with_snapshot(target, source, destination, rules, None)
+}
+
+/// Snapshot-reusing variant of [`cargo_split_target_problems`].
+pub fn cargo_split_target_problems_with_snapshot(
+    target: &Path,
+    source: &Identity,
+    destination: &Identity,
+    rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<String>, SubstitutionError> {
     let splits = active_cargo_splits(source, destination, rules);
     if splits.is_empty() {
         return Ok(Vec::new());
     }
+    let owned_snapshot;
+    let active_snapshot = match snapshot {
+        Some(existing) => existing,
+        None => {
+            owned_snapshot = capture_surface_snapshot(target)?;
+            &owned_snapshot
+        }
+    };
     let removed: BTreeSet<String> = rules.remove.iter().map(|r| r.file.clone()).collect();
     let removed_dirs: Vec<String> = rules
         .remove_dirs
         .iter()
         .map(|r| format!("{}/", r.dir))
         .collect();
-    let paths: Vec<String> = content_surface_paths(target, rules)?
+    let paths: Vec<String> = content_surface_paths_from_snapshot(active_snapshot, rules)
         .into_iter()
         .filter(|path| !is_removed(path, &removed, &removed_dirs))
         .collect();
@@ -3384,12 +3416,18 @@ pub fn cargo_split_target_problems(
         return Ok(problems);
     }
 
-    let rows = compiled_rows(source, destination, Some(target), rules)?;
-    let rename_snapshot = capture_surface_snapshot(target)?;
+    let rows = compiled_rows(
+        source,
+        destination,
+        Some(target),
+        rules,
+        Some(active_snapshot),
+    )?;
+    let rename_snapshot = active_snapshot;
     let rc = root_control_set();
     let rename_only = SurfaceSnapshot {
         entries: select_rename_entries(
-            &rename_snapshot,
+            rename_snapshot,
             &rules.exclude_files,
             &rules.exclude_dirs,
             &rc,
@@ -3405,7 +3443,7 @@ pub fn cargo_split_target_problems(
         .iter()
         .map(SurfaceEntry::rel_posix)
         .collect();
-    let directories = collect_parent_dirs(&rename_snapshot);
+    let directories = collect_parent_dirs(rename_snapshot);
     let content_rows: Vec<&RenderedSubstitution> = rows
         .iter()
         .filter(|r| r.rewrite_surfaces.contains(&Surface::Content))
@@ -3729,9 +3767,15 @@ pub fn check_target_keep_names_with_snapshot(
     snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<KeepCheck, SubstitutionError> {
     let mut rows = declared_rows(source, destination, rules)?;
-    rows.extend(identity_rows(source, destination, rules, Some(target))?);
+    rows.extend(identity_rows(
+        source,
+        destination,
+        rules,
+        Some(target),
+        snapshot,
+    )?);
     rows.extend(hyphen_rows(source, destination, Some(target), rules));
-    let compiled = compiled_rows(source, destination, Some(target), rules)?;
+    let compiled = compiled_rows(source, destination, Some(target), rules, snapshot)?;
 
     let rc = root_control_set();
     let surfaces = rewrite_surface_texts_with_snapshot(
@@ -3812,7 +3856,7 @@ pub fn compile_substitution_table(
 ) -> Result<SubstitutionTable, SubstitutionError> {
     source.validate()?;
     destination.validate()?;
-    let rows = compiled_rows(source, destination, target, rules)?;
+    let rows = compiled_rows(source, destination, target, rules, Some(snapshot))?;
     refuse_cargo_owner_stale_output(&rows, destination)?;
     let rc = root_control_set();
     let rename_snapshot = SurfaceSnapshot {
