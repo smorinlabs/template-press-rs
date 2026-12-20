@@ -17,18 +17,20 @@ use template_press::{
     FsyncPolicy, Identity, Language, LanguageDecision, NodeManifest, OriginDecision, OwnedSandbox,
     PressHistoryState, RECEIPT_REL, ReceiptData, RegenerationPlan, RemovalPlan, RemoveMode,
     RenamePreflight, ReplaceRule, ResetRule, Rules, SOURCE_CONFIG_REL, SafeRelPath, SafetyError,
-    ScanContext, SelectedRules, SubstitutionError, SubstitutionTable, apply_removal_plan,
-    apply_resets, apply_with_options, build_plan_with_snapshot, capture_surface_snapshot,
-    cargo_ident, cargo_identity_problem, cargo_problems, cargo_proposal, cargo_role_table,
-    cargo_split_problems, cargo_split_roles, cargo_split_target_problems, cargo_warnings,
+    ScanContext, SelectedRules, SubstitutionError, SubstitutionTable, SurfaceSnapshot,
+    apply_removal_plan, apply_resets, apply_with_options, build_plan_with_snapshot,
+    capture_surface_snapshot, cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot,
+    cargo_proposal, cargo_role_table, cargo_split_problems, cargo_split_roles,
+    cargo_split_target_problems_with_snapshot, cargo_warnings,
     check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv, discover,
-    execute_edits, execute_regenerations, final_validation_pass, find_leaks,
+    execute_edits, execute_regenerations, final_validation_pass, find_leaks_with_snapshot,
     frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt, load_answers,
     load_selected_rules, load_source_config, make_sandbox_with_sync, manifest_warnings, mismatches,
     node_proposal, plan_edits, plan_regenerate_commands, plan_removals_with_snapshot,
-    preflight_edit_targets, preflight_excluded_files, preflight_receipt,
-    preflight_regenerate_outputs, preflight_remove_targets, preflight_rename_noreplace,
-    preflight_reset_targets, py_repr, receipt_present, removal_receipt_metadata,
+    preflight_edit_targets_with_snapshot, preflight_excluded_files_with_snapshot,
+    preflight_receipt, preflight_regenerate_outputs_with_snapshot,
+    preflight_remove_targets_with_snapshot, preflight_rename_noreplace,
+    preflight_reset_targets_with_snapshot, py_repr, receipt_present, removal_receipt_metadata,
     removal_receipt_text, removal_rules_view, removed_files_from_receipt, render_edit_plan,
     render_frozen_remove_plan, render_ignored_languages, render_leak_report,
     render_regenerate_plan, render_reset_plan, render_source_config, render_stale,
@@ -36,7 +38,7 @@ use template_press::{
     scrubbed_git_env, shell_join, snapshot_control_files, snapshot_visibility_state,
     translate_removal_plan, validate_control_files, validate_keep_names,
     validate_removal_conflicts, validate_removal_plan, validate_reset_visibility,
-    validate_visibility_state, write_control, write_receipt,
+    validate_visibility_state_with_snapshot, write_control, write_receipt,
 };
 
 use crate::exit::Exit;
@@ -475,6 +477,7 @@ fn resolve_source(
     accept_origin_mismatch: bool,
     languages: &LanguageDecision,
     rules: &Rules,
+    cached_snapshot: &mut Option<SurfaceSnapshot>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<ResolveOutcome> {
@@ -675,7 +678,16 @@ fn resolve_source(
         accept_origin_mismatch,
     );
     if found.cargo.is_some() {
-        problems.extend(cargo_problems(target, &source, dest, rules)?);
+        if cached_snapshot.is_none() {
+            *cached_snapshot = Some(capture_surface_snapshot(target)?);
+        }
+        problems.extend(cargo_problems_with_snapshot(
+            target,
+            &source,
+            dest,
+            rules,
+            cached_snapshot.as_ref(),
+        )?);
     }
     if !problems.is_empty() {
         let _ = writeln!(
@@ -910,10 +922,10 @@ fn pressed_tree_fails_verify(
     stderr: &mut dyn Write,
 ) -> bool {
     let mut captured = Vec::new();
-    let mut exit_code: Option<Exit> = None;
 
-    let run_res: anyhow::Result<()> = (|| {
+    let run_res: anyhow::Result<Exit> = (|| {
         let owned = OwnedSandbox::new(Some(target))?;
+        // Files may have become visible since the leak scan.
         let sandbox = make_sandbox_with_sync(target, owned.path(), FsyncPolicy::SkipSync)?;
         let src_rel = SafeRelPath::new(SOURCE_CONFIG_REL)?;
         let _ = write_control(&sandbox.path, &src_rel, &render_source_config(dest))?;
@@ -945,17 +957,21 @@ fn pressed_tree_fails_verify(
         );
         captured.extend_from_slice(&out_buf);
         captured.extend_from_slice(&err_buf);
-        exit_code = Some(code);
-        Ok(())
+        Ok(code)
     })();
 
-    if run_res.is_err() && exit_code != Some(Exit::Runtime) {
-        return false;
+    match run_res {
+        Ok(Exit::Success) => return false,
+        Ok(_) => {
+            let _ = stderr.write_all(&captured);
+        }
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "error: could not prepare verification sandbox: {err}"
+            );
+        }
     }
-    if exit_code != Some(Exit::Runtime) {
-        return false;
-    }
-    let _ = stderr.write_all(&captured);
     let _ = writeln!(
         stderr,
         "error: press verify would fail \u{2014} no receipt written"
@@ -1023,12 +1039,14 @@ fn run_press_apply(
     let mut mutation_incomplete = false;
 
     let mut run_body = || -> Result<Exit> {
-        revalidate_substitution_table(target, active_table)?;
         let reset_pairs: Vec<(String, String)> = resets
             .iter()
             .map(|(r, stub)| (r.file.clone(), stub.clone()))
             .collect();
-        validate_reset_visibility(target, &active_table.rename_plan, &reset_pairs)?;
+        if !resets.is_empty() {
+            revalidate_substitution_table(target, active_table)?;
+            validate_reset_visibility(target, &active_table.rename_plan, &reset_pairs)?;
+        }
 
         mutation_incomplete = true;
         let reset_done = apply_resets(target, resets)?;
@@ -1113,12 +1131,25 @@ fn run_press_apply(
             return Ok(Exit::Runtime);
         }
 
+        let mut post_snapshot: Option<SurfaceSnapshot> = None;
         if any_command {
             let mut post_problems =
                 final_validation_pass(target, regen_plans, resets, edit_plans, &scan_ctx)?;
             post_problems.extend(validate_control_files(target, &control_snapshot));
             if let Some(ref vis_snap) = visibility_snapshot {
-                post_problems.extend(validate_visibility_state(target, vis_snap));
+                match capture_surface_snapshot(target) {
+                    Ok(snap) => {
+                        post_problems.extend(validate_visibility_state_with_snapshot(
+                            target, vis_snap, &snap,
+                        ));
+                        post_snapshot = Some(snap);
+                    }
+                    Err(err) => {
+                        post_problems.push(format!(
+                            "effective Git visibility could not be revalidated after declared commands: {err}"
+                        ));
+                    }
+                }
             }
             if !post_problems.is_empty() {
                 let restore_problems = restore_control_files(target, &control_snapshot);
@@ -1136,6 +1167,10 @@ fn run_press_apply(
             }
             restore_controls_on_error = false;
         }
+        let post_snapshot = match post_snapshot {
+            Some(snap) => snap,
+            None => capture_surface_snapshot(target)?,
+        };
 
         let defaults = Rules::default();
         let mut doctor_rules = Rules {
@@ -1151,7 +1186,7 @@ fn run_press_apply(
             ..Rules::default()
         };
         doctor_rules.display_forms.clone_from(&rules.display_forms);
-        let leaks = find_leaks(
+        let leaks = find_leaks_with_snapshot(
             target,
             source,
             &doctor_rules,
@@ -1163,6 +1198,7 @@ fn run_press_apply(
                 renamed: &report.renamed,
                 table: Some(active_table),
             },
+            Some(&post_snapshot),
         )?;
         if !leaks.is_empty() {
             let _ = writeln!(stderr, "{}", render_leak_report(&leaks, 20));
@@ -1290,6 +1326,7 @@ pub(crate) fn run_rebrand(
             None => None,
         };
 
+        let mut cached_plan_snapshot: Option<SurfaceSnapshot> = None;
         let (source, write_pending, origin, found) = match resolve_source(
             &target,
             source_override.as_deref(),
@@ -1297,6 +1334,7 @@ pub(crate) fn run_rebrand(
             opts.accept_origin_mismatch,
             &languages,
             &rules,
+            &mut cached_plan_snapshot,
             stdout,
             stderr,
         )? {
@@ -1378,7 +1416,17 @@ pub(crate) fn run_rebrand(
         }
 
         validate_keep_names(&rules.keep_names, &source, &dest, DestOrigin::Real)?;
-        let split_target = cargo_split_target_problems(&target, &source, &dest, &rules)?;
+        let plan_snapshot = match cached_plan_snapshot {
+            Some(snap) => snap,
+            None => capture_surface_snapshot(&target)?,
+        };
+        let split_target = cargo_split_target_problems_with_snapshot(
+            &target,
+            &source,
+            &dest,
+            &rules,
+            Some(&plan_snapshot),
+        )?;
         if !split_target.is_empty() {
             let _ = writeln!(
                 stderr,
@@ -1390,7 +1438,6 @@ pub(crate) fn run_rebrand(
             return Ok(Exit::Usage);
         }
 
-        let plan_snapshot = capture_surface_snapshot(&target)?;
         let prior_removed = removed_files_from_receipt(receipt_text.as_deref());
         let removal_plan = plan_removals_with_snapshot(
             &target,
@@ -1472,11 +1519,23 @@ pub(crate) fn run_rebrand(
         }
 
         let renamed_keys: BTreeSet<String> = plan.renames.keys().cloned().collect();
-        let mut gate_problems = preflight_excluded_files(&target, &effective_rules)?;
-        gate_problems.extend(preflight_edit_targets(&target, &rules)?);
+        let mut gate_problems = preflight_excluded_files_with_snapshot(
+            &target,
+            &effective_rules,
+            Some(&plan_snapshot),
+        )?;
+        gate_problems.extend(preflight_edit_targets_with_snapshot(
+            &target,
+            &rules,
+            Some(&plan_snapshot),
+        )?);
         let (edit_plans, edit_problems) = plan_edits(&target, &rules.edit, &renamed_keys, None);
         gate_problems.extend(edit_problems);
-        gate_problems.extend(preflight_regenerate_outputs(&target, &rules)?);
+        gate_problems.extend(preflight_regenerate_outputs_with_snapshot(
+            &target,
+            &rules,
+            Some(&plan_snapshot),
+        )?);
         let (regen_plans, plan_problems) =
             plan_regenerate_commands(&target, &rules.regenerate, &renamed_keys, None);
         gate_problems.extend(plan_problems);
@@ -1489,13 +1548,15 @@ pub(crate) fn run_rebrand(
             rendered_rules: Some(&plan.rendered_rules),
             table: plan.table.as_ref(),
         };
-        let (reset_previews, reset_problems) = preflight_reset_targets(&target, &reset_ctx)?;
+        let (reset_previews, reset_problems) =
+            preflight_reset_targets_with_snapshot(&target, &reset_ctx, Some(&plan_snapshot))?;
         gate_problems.extend(reset_problems);
         let prior_removed_keys: BTreeSet<String> = prior_removed.keys().cloned().collect();
-        gate_problems.extend(preflight_remove_targets(
+        gate_problems.extend(preflight_remove_targets_with_snapshot(
             &target,
             &rules,
             &prior_removed_keys,
+            Some(&plan_snapshot),
         )?);
         gate_problems.extend(frozen_remove_command_conflicts(
             &rules,
@@ -1703,6 +1764,44 @@ mod tests {
             cli_name: None,
             cargo_names: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn final_verification_refreshes_inventory_and_refuses_setup_failure() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo = super::resolve_path(Path::new("."), tmp.path());
+        assert!(
+            std::process::Command::new("git")
+                .env_clear()
+                .envs(scrubbed_git_env(None, None))
+                .args(git_hardening_args())
+                .args(["init", "-q"])
+                .current_dir(&repo)
+                .status()
+                .expect("git init")
+                .success()
+        );
+        std::fs::write(repo.join("first.txt"), "visible").expect("write");
+        let _ = super::capture_surface_snapshot(&repo).expect("leak scan");
+        std::fs::write(repo.join("late.txt"), "new").expect("late file");
+        let mut err = Vec::new();
+        let saw_late_file = std::cell::Cell::new(false);
+        let failed = super::pressed_tree_fails_verify(
+            &repo,
+            &base_id("acme"),
+            &|sandbox| {
+                saw_late_file.set(sandbox.join("late.txt").is_file());
+                Err(SafetyError::Violation {
+                    detail: "receipt setup failed".to_owned(),
+                }
+                .into())
+            },
+            &mut err,
+        );
+        assert!(saw_late_file.get(), "sandbox missed the new file");
+        assert!(failed, "setup error must block the receipt");
+        let msg = String::from_utf8(err).expect("utf8");
+        assert!(msg.contains("receipt setup failed") && msg.contains("no receipt written"));
     }
 
     #[test]

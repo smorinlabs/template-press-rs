@@ -18,14 +18,19 @@ use super::identity::{
     CARGO_IDENT_PREFIX, Identity, PYTHON_IDENTIFIER_RE, ValidationError, cargo_ident, occurs,
     token_occurs, validate_cargo_name, validate_cargo_role,
 };
-use super::inventory::{capture_surface_snapshot, rewrite_surface_texts, tracked_path_strings};
+use super::inventory::{
+    SurfaceSnapshot, capture_surface_snapshot, rewrite_surface_texts_with_snapshot,
+    tracked_path_strings,
+};
 use super::languages::Language;
 use super::node_manifest::{NodeManifest, read_node_manifest, unscoped};
 use super::pathing::ROOT_CONTROL;
 use super::press_config::toml_string;
 use super::rules::{Rules, regenerate_suggestion};
 use super::safety::{git_hardening_args, scrubbed_git_env};
-use super::substitutions::{SubstitutionError, cargo_path_splits, identity_row_rewriter};
+use super::substitutions::{
+    SubstitutionError, cargo_path_splits_with_snapshot, identity_row_rewriter_with_snapshot,
+};
 
 const CARGO_NAME_PATTERN: &str = r"^(?=.*[A-Za-z0-9])[A-Za-z_][A-Za-z0-9_-]*$";
 const CARGO_ROLE_PATTERN: &str = r"^(?!.*_upper$)[a-z][a-z0-9_]*$";
@@ -444,6 +449,7 @@ fn identifier_on_surface(
     target: &Path,
     ident: &str,
     rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<bool, SubstitutionError> {
     let removed_dirs: Vec<String> = rules
         .remove_dirs
@@ -453,12 +459,13 @@ fn identifier_on_surface(
     let rc: BTreeSet<String> = ROOT_CONTROL.iter().map(|s| (*s).to_owned()).collect();
     let skip_paths: BTreeSet<String> = rules.remove.iter().map(|r| r.file.clone()).collect();
     let field = format!("{CARGO_IDENT_PREFIX}crate");
-    for (path, _where, text) in rewrite_surface_texts(
+    for (path, _where, text) in rewrite_surface_texts_with_snapshot(
         target,
         &rules.exclude_files,
         &rules.exclude_dirs,
         &rc,
         &skip_paths,
+        snapshot,
     )? {
         if removed_dirs.iter().any(|prefix| path.starts_with(prefix)) {
             continue;
@@ -476,6 +483,7 @@ fn unmapped_name_is_broken(
     rewrite: &dyn Fn(&str) -> Result<String, ValidationError>,
     changing: &BTreeMap<String, String>,
     rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<bool, SubstitutionError> {
     if rules.keep_names.iter().any(|k| k == name)
         || !unmapped_name_is_related(name, changing, rules)?
@@ -497,7 +505,7 @@ fn unmapped_name_is_broken(
     if new_name == name {
         return Ok(true);
     }
-    identifier_on_surface(target, &ident, rules)
+    identifier_on_surface(target, &ident, rules, snapshot)
 }
 
 fn declared_path_problems(
@@ -505,21 +513,33 @@ fn declared_path_problems(
     source: &Identity,
     dest: &Identity,
     rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<Vec<String>, SubstitutionError> {
-    Ok(cargo_path_splits(target, source, dest, rules)?
-        .into_iter()
-        .map(|split| format!("cargo paths: {split}."))
-        .collect())
+    Ok(
+        cargo_path_splits_with_snapshot(target, source, dest, rules, snapshot)?
+            .into_iter()
+            .map(|split| format!("cargo paths: {split}."))
+            .collect(),
+    )
 }
 
 fn undeclared_lock_problem(
     target: &Path,
     rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<Option<String>, SubstitutionError> {
     if rules.regenerate.iter().any(|r| r.file == "Cargo.lock") {
         return Ok(None);
     }
-    let tracked = tracked_path_strings(&capture_surface_snapshot(target)?);
+    let owned_snapshot;
+    let snap = match snapshot {
+        Some(s) => s,
+        None => {
+            owned_snapshot = capture_surface_snapshot(target)?;
+            &owned_snapshot
+        }
+    };
+    let tracked = tracked_path_strings(snap);
     if !tracked.contains("Cargo.lock") {
         return Ok(None);
     }
@@ -538,9 +558,26 @@ pub fn cargo_problems(
     dest: Option<&Identity>,
     rules: &Rules,
 ) -> Result<Vec<String>, SubstitutionError> {
+    cargo_problems_with_snapshot(target, source, dest, rules, None)
+}
+
+/// Fatal Cargo manifest and `cargo_names` consistency checks, optionally reusing a verified [`SurfaceSnapshot`].
+pub fn cargo_problems_with_snapshot(
+    target: &Path,
+    source: &Identity,
+    dest: Option<&Identity>,
+    rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<String>, SubstitutionError> {
     let facts = read_cargo_facts(target)?;
     let moved = match dest {
-        Some(d) => Some(identity_row_rewriter(source, d, Some(target), rules)?),
+        Some(d) => Some(identity_row_rewriter_with_snapshot(
+            source,
+            d,
+            Some(target),
+            rules,
+            snapshot,
+        )?),
         None => None,
     };
     if let Some(ref rewrite) = moved {
@@ -569,12 +606,12 @@ pub fn cargo_problems(
         let changing = changing_values(source, Some(d));
         let mut broken = Vec::new();
         for name in &facts.names {
-            if unmapped_name_is_broken(name, target, rewrite, &changing, rules)? {
+            if unmapped_name_is_broken(name, target, rewrite, &changing, rules, snapshot)? {
                 broken.push(name.clone());
             }
         }
         if broken.is_empty() {
-            return declared_path_problems(target, source, d, rules);
+            return declared_path_problems(target, source, d, rules, snapshot);
         }
         let remedy = if unloadable_names(&facts).is_empty() {
             "Declare the table:\n"
@@ -595,7 +632,7 @@ pub fn cargo_problems(
         .map(|n| cargo_ident(n))
         .collect();
     let mut out = Vec::new();
-    if let Some(lock_problem) = undeclared_lock_problem(target, rules)? {
+    if let Some(lock_problem) = undeclared_lock_problem(target, rules, snapshot)? {
         out.push(lock_problem);
     }
     let discovered: BTreeSet<String> = facts.names.iter().map(|n| cargo_ident(n)).collect();
@@ -688,7 +725,7 @@ pub fn cargo_problems(
             ));
         }
         if out.is_empty() {
-            out = declared_path_problems(target, source, d, rules)?;
+            out = declared_path_problems(target, source, d, rules, snapshot)?;
         }
     }
     Ok(out)

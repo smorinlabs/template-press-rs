@@ -16,7 +16,8 @@ use super::identity::{
     DISPLAY_FORM_NAMES, Identity, ValidationError, cargo_name_pairs, display_forms,
 };
 use super::inventory::{
-    GitConfigInput, IndexKind, VisibilityInput, capture_surface_snapshot, tracked_path_strings,
+    GitConfigInput, IndexKind, SurfaceSnapshot, VisibilityInput, capture_surface_snapshot,
+    tracked_path_strings,
 };
 use super::keep_names::{find_outside_kept, kept_spans, literal_occurs};
 use super::matcher::MatchMode;
@@ -648,14 +649,34 @@ pub fn tracked_paths(target: &Path) -> Result<BTreeSet<String>, SafetyError> {
     Ok(tracked_path_strings(&capture_surface_snapshot(target)?))
 }
 
+// An ignored file and a clean tracked file both have empty status. Keep the
+// live index record so write preflights can positively establish tracking.
+fn clean_index_entries(target: &Path, rel: &str) -> Result<Option<String>, SafetyError> {
+    let status = git_stdout_lossy(
+        target,
+        &["--literal-pathspecs", "status", "--porcelain", "--", rel],
+    )?;
+    if !status.is_empty() {
+        return Ok(None);
+    }
+    git_stdout_lossy(
+        target,
+        &["--literal-pathspecs", "ls-files", "-v", "-z", "--", rel],
+    )
+    .map(Some)
+}
+
+/// Require exactly one normal tracked file, even if planning used an earlier index.
+pub(super) fn is_clean_tracked_file(target: &Path, rel: &str) -> Result<bool, SafetyError> {
+    Ok(clean_index_entries(target, rel)?.is_some_and(|entries| entries == format!("H {rel}\0")))
+}
+
 /// Return `true` if `rel` has staged/unstaged changes or assume-unchanged / skip-worktree bits.
 pub fn has_uncommitted_changes(target: &Path, rel: &str) -> Result<bool, SafetyError> {
-    let status = git_stdout_lossy(target, &["status", "--porcelain", "--", rel])?;
-    if !status.trim().is_empty() {
+    let Some(flags) = clean_index_entries(target, rel)? else {
         return Ok(true);
-    }
-    let flags = git_stdout_lossy(target, &["ls-files", "-v", "--", rel])?;
-    Ok(flags.lines().any(|line| {
+    };
+    Ok(flags.split('\0').any(|line| {
         line.as_bytes()
             .first()
             .is_some_and(|b| b.is_ascii_lowercase() || *b == b'S')
@@ -667,11 +688,23 @@ pub fn preflight_regenerate_outputs(
     target: &Path,
     rules: &Rules,
 ) -> Result<Vec<String>, SafetyError> {
+    preflight_regenerate_outputs_with_snapshot(target, rules, None)
+}
+
+/// Snapshot-reusing variant of [`preflight_regenerate_outputs`].
+pub fn preflight_regenerate_outputs_with_snapshot(
+    target: &Path,
+    rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<String>, SafetyError> {
     if rules.regenerate.is_empty() {
         return Ok(Vec::new());
     }
     let mut problems = Vec::new();
-    let tracked = tracked_paths(target)?;
+    let tracked = match snapshot {
+        Some(existing) => tracked_path_strings(existing),
+        None => tracked_paths(target)?,
+    };
     for rule in &rules.regenerate {
         let prefix = format!("regenerate output {}: ", rule.file);
         let path = target.join(&rule.file);
@@ -698,7 +731,7 @@ pub fn preflight_regenerate_outputs(
             ));
             continue;
         }
-        if has_uncommitted_changes(target, &rule.file)? {
+        if !is_clean_tracked_file(target, &rule.file)? {
             problems.push(format!(
                 "{prefix}has uncommitted changes \u{2014} refused even under --allow-dirty \
                  (git restores only committed content)"
@@ -719,12 +752,28 @@ pub fn preflight_regenerate_outputs(
 
 /// Plan-time state preflight for declared `[[edit]]` targets (E4).
 pub fn preflight_edit_targets(target: &Path, rules: &Rules) -> Result<Vec<String>, SafetyError> {
+    preflight_edit_targets_with_snapshot(target, rules, None)
+}
+
+/// Snapshot-reusing variant of [`preflight_edit_targets`].
+pub fn preflight_edit_targets_with_snapshot(
+    target: &Path,
+    rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<String>, SafetyError> {
     if rules.edit.is_empty() {
         return Ok(Vec::new());
     }
     let mut problems = Vec::new();
-    let snapshot = capture_surface_snapshot(target)?;
-    let tracked = tracked_path_strings(&snapshot);
+    let owned_snapshot;
+    let snapshot = match snapshot {
+        Some(existing) => existing,
+        None => {
+            owned_snapshot = capture_surface_snapshot(target)?;
+            &owned_snapshot
+        }
+    };
+    let tracked = tracked_path_strings(snapshot);
     let mut visibility_nodes: BTreeMap<(u64, u64), &VisibilityInput> = BTreeMap::new();
     let mut visibility_paths: BTreeMap<PathBuf, &VisibilityInput> = BTreeMap::new();
     for item in &snapshot.visibility_inputs {
@@ -787,7 +836,7 @@ pub fn preflight_edit_targets(target: &Path, rules: &Rules) -> Result<Vec<String
             ));
             continue;
         }
-        if has_uncommitted_changes(target, &rule.file)? {
+        if !is_clean_tracked_file(target, &rule.file)? {
             problems.push(format!(
                 "{prefix}has uncommitted changes \u{2014} refused even under --allow-dirty \
                  (git restores only committed content)"
@@ -810,11 +859,24 @@ fn suggestion_note(rel: &str) -> String {
 /// Plan-time excluded-file contract preflight (P04 D5): every tracked excluded file must
 /// be regenerated, reset, removed, or listed under `verify_ignore`.
 pub fn preflight_excluded_files(target: &Path, rules: &Rules) -> Result<Vec<String>, SafetyError> {
+    preflight_excluded_files_with_snapshot(target, rules, None)
+}
+
+/// Snapshot-reusing variant of [`preflight_excluded_files`].
+pub fn preflight_excluded_files_with_snapshot(
+    target: &Path,
+    rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<String>, SafetyError> {
     let regenerated: BTreeSet<&str> = rules.regenerate.iter().map(|r| r.file.as_str()).collect();
     let reset_files: BTreeSet<&str> = rules.reset.iter().map(|r| r.file.as_str()).collect();
     let removed_files: BTreeSet<&str> = rules.remove.iter().map(|r| r.file.as_str()).collect();
     let mut problems = Vec::new();
-    for rel in tracked_paths(target)? {
+    let tracked = match snapshot {
+        Some(existing) => tracked_path_strings(existing),
+        None => tracked_paths(target)?,
+    };
+    for rel in tracked {
         if !rules.exclude_files.contains(&rel) {
             continue;
         }
@@ -1127,26 +1189,32 @@ pub fn final_validation_pass(
     Ok(problems)
 }
 
-/// Fingerprint effective Git visibility state before the first declared command runs.
-pub fn snapshot_visibility_state(target: &Path) -> Result<GitVisibilityState, SafetyError> {
-    let snapshot = capture_surface_snapshot(target)?;
+/// Build a [`GitVisibilityState`] projection from an already-captured [`SurfaceSnapshot`].
+#[must_use]
+pub fn git_visibility_state_from_snapshot(snapshot: &SurfaceSnapshot) -> GitVisibilityState {
     let index_entries = snapshot
         .entries
-        .into_iter()
+        .iter()
         .filter_map(|entry| {
             entry
                 .tracked
                 .then_some(entry.index_kind)
                 .flatten()
-                .map(|kind| (entry.rel, kind))
+                .map(|kind| (entry.rel.clone(), kind))
         })
         .collect();
-    Ok(GitVisibilityState {
-        exclusion_inputs: snapshot.visibility_inputs,
-        config_inputs: snapshot.git_config_inputs,
-        config_effective_sha256: snapshot.git_config_effective_sha256,
+    GitVisibilityState {
+        exclusion_inputs: snapshot.visibility_inputs.clone(),
+        config_inputs: snapshot.git_config_inputs.clone(),
+        config_effective_sha256: snapshot.git_config_effective_sha256.clone(),
         index_entries,
-    })
+    }
+}
+
+/// Fingerprint effective Git visibility state before the first declared command runs.
+pub fn snapshot_visibility_state(target: &Path) -> Result<GitVisibilityState, SafetyError> {
+    let snapshot = capture_surface_snapshot(target)?;
+    Ok(git_visibility_state_from_snapshot(&snapshot))
 }
 
 fn relative_to_posix(target: &Path, path: &Path) -> String {
@@ -1215,14 +1283,24 @@ fn visibility_delta(
 /// Refuse any command-phase mutation to Git ignore policy, repository config, or index.
 #[must_use]
 pub fn validate_visibility_state(target: &Path, snapshot: &GitVisibilityState) -> Vec<String> {
-    let current = match snapshot_visibility_state(target) {
-        Ok(c) => c,
-        Err(err) => {
-            return vec![format!(
-                "effective Git visibility could not be revalidated after declared commands: {err}"
-            )];
+    match capture_surface_snapshot(target) {
+        Ok(current_surface) => {
+            validate_visibility_state_with_snapshot(target, snapshot, &current_surface)
         }
-    };
+        Err(err) => vec![format!(
+            "effective Git visibility could not be revalidated after declared commands: {err}"
+        )],
+    }
+}
+
+/// Snapshot-reusing variant of [`validate_visibility_state`].
+#[must_use]
+pub fn validate_visibility_state_with_snapshot(
+    target: &Path,
+    snapshot: &GitVisibilityState,
+    current_surface: &SurfaceSnapshot,
+) -> Vec<String> {
+    let current = git_visibility_state_from_snapshot(current_surface);
     if current == *snapshot {
         return Vec::new();
     }

@@ -442,6 +442,11 @@ lint:
 
 alias l := lint
 
+# Run Clippy check-only across workspace targets with all features (cross-OS CI leg; Windows-shell compatible)
+[group('dev')]
+lint-all-features:
+    cargo clippy --workspace --all-targets --locked --all-features -- -D warnings
+
 # Apply machine-applicable Clippy fixes on a clean working tree (opt-in, R28)
 [group('dev')]
 lint-fix:
@@ -462,10 +467,10 @@ alias tc := typecheck
 ci-typecheck:
     cargo check --workspace --all-targets --all-features --locked --keep-going
 
-# Run workspace unit, integration, and doc tests with cargo-nextest (R32 rev 3; covers default, minimal library, and all-features)
+# Run workspace unit, integration, and doc tests with cargo-nextest (R32 rev 3; covers default, minimal library, and all-features; runs repo contracts once)
 [group('test'), group('dev')]
 test *options:
-    cargo nextest run --locked --workspace {{options}}
+    cargo nextest run --locked --profile ci-code --no-tests=pass --workspace {{options}}
     cargo nextest run --locked --workspace --all-features {{options}}
     cargo test --doc --locked -p template-press-core --no-default-features
     cargo test --doc --locked -p template-press --no-default-features
@@ -474,11 +479,20 @@ test *options:
 
 alias t := test
 
-# Run CI nextest suites across core/root/cli and workspace all-features (Windows-shell compatible)
+# Code-surface test targets (excludes the 8 feature-invariant repo-contract binaries so
+# cross-OS legs and the default-feature pass avoid compiling and linking skipped binaries).
+code_test_targets := "--lib --bins --test config_and_secrets_contract --test error_contract --test http_adapter_boundary --test ports_contract --test properties --test acceptance --test cli --test contracts --test help_snapshots --test press_cli --test telemetry_contract"
+
+# Run CI nextest suites across default code and all-features workspace including 1x repo contracts (ubuntu-latest)
 [group('test')]
 test-ci:
-    cargo nextest run --locked --profile ci -p template-press -p template-press-core -p template-press-cli
+    cargo nextest run --locked --profile ci-code -p template-press -p template-press-core -p template-press-cli {{code_test_targets}}
     cargo nextest run --locked --profile ci --workspace --all-features
+
+# Run cross-OS CI nextest code suite across workspace with all features (Windows-shell compatible)
+[group('test')]
+test-ci-os:
+    cargo nextest run --locked --profile ci-code --workspace --all-features {{code_test_targets}}
 
 # Run workspace doc tests across minimal, default, and all features (Windows-shell compatible)
 [group('test')]
@@ -486,6 +500,11 @@ test-docs:
     cargo test --doc --locked -p template-press-core --no-default-features
     cargo test --doc --locked -p template-press --no-default-features
     cargo test --doc --locked --workspace
+    cargo test --doc --locked --workspace --all-features
+
+# Run workspace doc tests with all features (cross-OS CI leg; Windows-shell compatible)
+[group('test')]
+test-docs-all-features:
     cargo test --doc --locked --workspace --all-features
 
 # Run ignored slow tests only (R32 M5)
@@ -506,10 +525,12 @@ test-all:
 
 # One instrumented run, three reports, gate last so the reports exist when it fails (R35).
 # Every report line carries --workspace: without it, report measures the root package only.
+# NEXTEST_PROFILE=ci-code runs code tests in parallel via nextest (skipping feature-invariant
+# repo-contract subprocess tests that add 0 lines of src/ coverage).
 [group('test'), group('dev')]
 coverage:
     cargo llvm-cov clean --workspace
-    cargo llvm-cov --no-report --locked --workspace --all-features
+    NEXTEST_PROFILE=ci-code cargo llvm-cov nextest --no-report --locked --workspace --all-features
     cargo llvm-cov report --workspace --html
     cargo llvm-cov report --workspace --lcov --output-path target/llvm-cov/lcov.info
     cargo llvm-cov report --workspace --show-missing-lines {{coverage_fail_under}}
@@ -519,13 +540,14 @@ coverage:
 lib-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    meta=$(cargo metadata --no-deps --format-version 1)
+    meta=$(cargo metadata --no-deps --format-version 1 --offline --locked)
     ver=$(python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"]=="template-press"))' <<<"$meta")
     target_dir=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<<"$meta")
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
 
-    cargo package -p template-press-core -p template-press --locked --allow-dirty --no-verify
+    cargo fetch --locked --offline --quiet 2>/dev/null || cargo fetch --locked --quiet
+    cargo package -p template-press-core -p template-press --locked --allow-dirty --no-verify --offline
     for pkg in template-press-core template-press; do
         archive="${target_dir}/package/${pkg}-${ver}.crate"
         test -f "$archive"
@@ -534,6 +556,7 @@ lib-check:
 
     # 1. Downstream consumer with default features (http + config)
     mkdir -p "${scratch}/consumer-default/src"
+    cp Cargo.lock "${scratch}/consumer-default/Cargo.lock"
     cat > "${scratch}/consumer-default/Cargo.toml" <<EOF
     [package]
     name = "downstream-default"
@@ -574,10 +597,11 @@ lib-check:
         );
     }
     EOF
-    cargo run --manifest-path "${scratch}/consumer-default/Cargo.toml" --target-dir "${target_dir}/lib-check"
+    cargo run --offline --manifest-path "${scratch}/consumer-default/Cargo.toml" --target-dir "${target_dir}"
 
     # 2. Downstream consumer with default-features = false (minimal core + traits)
     mkdir -p "${scratch}/consumer-minimal/src"
+    cp Cargo.lock "${scratch}/consumer-minimal/Cargo.lock"
     cat > "${scratch}/consumer-minimal/Cargo.toml" <<EOF
     [package]
     name = "downstream-minimal"
@@ -610,8 +634,8 @@ lib-check:
         assert_eq!(svc.list_projects(&ProjectQuery::default()).unwrap().len(), 1);
     }
     EOF
-    cargo run --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --target-dir "${target_dir}/lib-check"
-    tree=$(cargo tree --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --edges normal --prefix none)
+    cargo run --offline --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --target-dir "${target_dir}"
+    tree=$(cargo tree --offline --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --edges normal --prefix none)
     for forbidden in "ureq " "toml " "toml_edit " "etcetera " "clap " "axum " "tokio " "arboard "; do
         if grep -q "$forbidden" <<<"$tree"; then
             echo "lib-check: minimal consumer pulled forbidden crate '${forbidden}'" >&2
@@ -626,7 +650,7 @@ lib-check:
         let _ = InternalMarker;
     }
     EOF
-    if cargo check --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --target-dir "${target_dir}/lib-check" >/dev/null 2>&1; then
+    if cargo check --offline --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --target-dir "${target_dir}" >/dev/null 2>&1; then
         echo "lib-check: private module template_press::internal unexpectedly compiled" >&2
         exit 1
     fi
@@ -637,13 +661,14 @@ lib-check:
 install-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    meta=$(cargo metadata --no-deps --format-version 1)
+    meta=$(cargo metadata --no-deps --format-version 1 --offline --locked)
     ver=$(python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"]=="template-press"))' <<<"$meta")
     target_dir=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<<"$meta")
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
 
-    cargo package -p template-press-core -p template-press -p template-press-cli --locked --no-verify
+    cargo fetch --locked --offline --quiet 2>/dev/null || cargo fetch --locked --quiet
+    cargo package -p template-press-core -p template-press -p template-press-cli --locked --no-verify --offline
     for pkg in template-press-core template-press template-press-cli; do
         archive="${target_dir}/package/${pkg}-${ver}.crate"
         test -f "$archive"
@@ -660,9 +685,10 @@ install-check:
         --path "${scratch}/template-press-cli-${ver}" \
         --root "${scratch}/root" \
         --locked \
+        --offline \
         --debug \
         --no-track \
-        --target-dir "${target_dir}/install-check" \
+        --target-dir "${target_dir}" \
         --config "${scratch}/patch.toml"
 
     test -x "${scratch}/root/bin/{{app_name}}"
@@ -871,8 +897,7 @@ ci-local *args:
         echo "  - just check-gitleaks"
         echo "  - just check-committed"
         echo "  - just deny"
-        echo "  - just lint"
-        echo "  - just typecheck"
+        echo "  - CARGO_BUILD_WARNINGS=deny just lint"
         echo "  - just test"
         echo "  - just docs-api"
         echo "  - just check-packaging"
@@ -982,8 +1007,7 @@ ci-local *args:
     just check-gitleaks
     just check-committed
     just deny
-    just lint
-    just typecheck
+    CARGO_BUILD_WARNINGS=deny just lint
     just test
     just docs-api
     just check-packaging
