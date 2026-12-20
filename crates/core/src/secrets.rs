@@ -518,9 +518,6 @@ pub(crate) fn write_atomic_0600(target: &Path, bytes: &[u8]) -> io::Result<()> {
 
     let write_res = (|| -> io::Result<()> {
         file.write_all(bytes)?;
-        #[cfg(unix)]
-        rustix::fs::fsync(&file).map_err(io::Error::from)?;
-        #[cfg(not(unix))]
         file.sync_all()?;
         Ok(())
     })();

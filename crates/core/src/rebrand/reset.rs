@@ -13,7 +13,7 @@ use super::inventory::{SurfaceSnapshot, tracked_path_strings};
 use super::keep_names::{find_outside_kept, kept_spans, literal_occurs};
 use super::matcher::MatchMode;
 use super::pathing::translate_path;
-use super::regen::{ScanContext, changed_identity_pairs, has_uncommitted_changes, tracked_paths};
+use super::regen::{ScanContext, changed_identity_pairs, is_clean_tracked_file, tracked_paths};
 use super::rules::{ReplaceRule, ResetRule, ResetStub, rule_matches_path};
 use super::safety::{
     HardlinkPolicy, SafeRelPath, SafetyError, assert_ancestors_real, assert_under_root,
@@ -291,7 +291,7 @@ pub fn preflight_reset_targets_with_snapshot(
             problems.push(format!("{prefix}not a regular file (no-follow check)"));
             continue;
         }
-        if has_uncommitted_changes(target, &rule.file)? {
+        if !is_clean_tracked_file(target, &rule.file)? {
             problems.push(format!(
                 "{prefix}has uncommitted changes \u{2014} refused even under --allow-dirty \
                  (a tracked file carrying unstaged work has no recoverable copy of that work)"

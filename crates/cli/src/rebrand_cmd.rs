@@ -25,8 +25,8 @@ use template_press::{
     check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv, discover,
     execute_edits, execute_regenerations, final_validation_pass, find_leaks_with_snapshot,
     frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt, load_answers,
-    load_selected_rules, load_source_config, make_sandbox_with_options, manifest_warnings,
-    mismatches, node_proposal, plan_edits, plan_regenerate_commands, plan_removals_with_snapshot,
+    load_selected_rules, load_source_config, make_sandbox_with_sync, manifest_warnings, mismatches,
+    node_proposal, plan_edits, plan_regenerate_commands, plan_removals_with_snapshot,
     preflight_edit_targets_with_snapshot, preflight_excluded_files_with_snapshot,
     preflight_receipt, preflight_regenerate_outputs_with_snapshot,
     preflight_remove_targets_with_snapshot, preflight_rename_noreplace,
@@ -919,20 +919,14 @@ fn pressed_tree_fails_verify(
     target: &Path,
     dest: &Identity,
     write_press_receipt: &dyn Fn(&Path) -> Result<PathBuf, SubstitutionError>,
-    target_snapshot: &SurfaceSnapshot,
     stderr: &mut dyn Write,
 ) -> bool {
     let mut captured = Vec::new();
-    let mut exit_code: Option<Exit> = None;
 
-    let run_res: anyhow::Result<()> = (|| {
+    let run_res: anyhow::Result<Exit> = (|| {
         let owned = OwnedSandbox::new(Some(target))?;
-        let sandbox = make_sandbox_with_options(
-            target,
-            owned.path(),
-            FsyncPolicy::SkipSync,
-            Some(target_snapshot),
-        )?;
+        // Files may have become visible since the leak scan.
+        let sandbox = make_sandbox_with_sync(target, owned.path(), FsyncPolicy::SkipSync)?;
         let src_rel = SafeRelPath::new(SOURCE_CONFIG_REL)?;
         let _ = write_control(&sandbox.path, &src_rel, &render_source_config(dest))?;
         let _ = write_press_receipt(&sandbox.path)?;
@@ -963,17 +957,21 @@ fn pressed_tree_fails_verify(
         );
         captured.extend_from_slice(&out_buf);
         captured.extend_from_slice(&err_buf);
-        exit_code = Some(code);
-        Ok(())
+        Ok(code)
     })();
 
-    if run_res.is_err() && exit_code != Some(Exit::Runtime) {
-        return false;
+    match run_res {
+        Ok(Exit::Success) => return false,
+        Ok(_) => {
+            let _ = stderr.write_all(&captured);
+        }
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "error: could not prepare verification sandbox: {err}"
+            );
+        }
     }
-    if exit_code != Some(Exit::Runtime) {
-        return false;
-    }
-    let _ = stderr.write_all(&captured);
     let _ = writeln!(
         stderr,
         "error: press verify would fail \u{2014} no receipt written"
@@ -1234,7 +1232,7 @@ fn run_press_apply(
             write_receipt(root, source, dest, &report, &data)
         };
 
-        if pressed_tree_fails_verify(target, dest, &write_press_receipt, &post_snapshot, stderr) {
+        if pressed_tree_fails_verify(target, dest, &write_press_receipt, stderr) {
             let _ = writeln!(stderr, "{}", report.render());
             return Ok(Exit::Runtime);
         }
@@ -1766,6 +1764,44 @@ mod tests {
             cli_name: None,
             cargo_names: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn final_verification_refreshes_inventory_and_refuses_setup_failure() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo = super::resolve_path(Path::new("."), tmp.path());
+        assert!(
+            std::process::Command::new("git")
+                .env_clear()
+                .envs(scrubbed_git_env(None, None))
+                .args(git_hardening_args())
+                .args(["init", "-q"])
+                .current_dir(&repo)
+                .status()
+                .expect("git init")
+                .success()
+        );
+        std::fs::write(repo.join("first.txt"), "visible").expect("write");
+        let _ = super::capture_surface_snapshot(&repo).expect("leak scan");
+        std::fs::write(repo.join("late.txt"), "new").expect("late file");
+        let mut err = Vec::new();
+        let saw_late_file = std::cell::Cell::new(false);
+        let failed = super::pressed_tree_fails_verify(
+            &repo,
+            &base_id("acme"),
+            &|sandbox| {
+                saw_late_file.set(sandbox.join("late.txt").is_file());
+                Err(SafetyError::Violation {
+                    detail: "receipt setup failed".to_owned(),
+                }
+                .into())
+            },
+            &mut err,
+        );
+        assert!(saw_late_file.get(), "sandbox missed the new file");
+        assert!(failed, "setup error must block the receipt");
+        let msg = String::from_utf8(err).expect("utf8");
+        assert!(msg.contains("receipt setup failed") && msg.contains("no receipt written"));
     }
 
     #[test]

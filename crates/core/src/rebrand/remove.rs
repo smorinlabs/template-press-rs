@@ -17,7 +17,7 @@ use super::receipt::{
     REMOVE_HISTORY_MAX_BYTES, read_receipt, removed_files_from_receipt, selected_directory_history,
     validate_directory_history,
 };
-use super::regen::{has_uncommitted_changes, tracked_paths};
+use super::regen::{is_clean_tracked_file, tracked_paths};
 use super::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
 use super::rules::{RemoveDirRule, RemoveRule, Rules, control_alias_key, reject_reserved};
 use super::safety::{
@@ -1184,7 +1184,7 @@ pub fn preflight_remove_targets_with_snapshot(
             problems.push(format!("{prefix}not a regular file (no-follow check)"));
             continue;
         }
-        if has_uncommitted_changes(target, &rule.file)? {
+        if !is_clean_tracked_file(target, &rule.file)? {
             problems.push(format!(
                 "{prefix}has uncommitted changes \u{2014} refused even under --allow-dirty \
                  (git restores only committed content)"
@@ -1528,6 +1528,42 @@ mod tests {
             cli_name: None,
             cargo_names: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn removal_refuses_ignored_replacement_after_planning() {
+        let (_td, repo) = canonical_tempdir();
+        init_repo(&repo);
+        let file = "template.txt";
+        write(&repo.join(file), "committed\n");
+        git(&repo, &["add", file]);
+        git(&repo, &["commit", "-q", "-m", "initial"]);
+        let snapshot = super::capture_surface_snapshot(&repo).expect("plan");
+        let mut rules = Rules::default();
+        rules.remove.push(RemoveRule {
+            file: file.to_owned(),
+            reason: "template only".to_owned(),
+        });
+        let preflight = || {
+            super::preflight_remove_targets_with_snapshot(
+                &repo,
+                &rules,
+                &BTreeSet::new(),
+                Some(&snapshot),
+            )
+            .expect("preflight")
+        };
+        assert!(preflight().is_empty());
+
+        git(&repo, &["rm", "-q", file]);
+        write(&repo.join(".gitignore"), "template.txt\n");
+        git(&repo, &["add", ".gitignore"]);
+        git(&repo, &["commit", "-q", "-m", "stop tracking"]);
+        write(&repo.join(file), "uncommitted replacement\n");
+        assert!(
+            !preflight().is_empty(),
+            "ignored replacement must be refused"
+        );
     }
 
     #[test]

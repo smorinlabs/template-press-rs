@@ -649,14 +649,34 @@ pub fn tracked_paths(target: &Path) -> Result<BTreeSet<String>, SafetyError> {
     Ok(tracked_path_strings(&capture_surface_snapshot(target)?))
 }
 
+// An ignored file and a clean tracked file both have empty status. Keep the
+// live index record so write preflights can positively establish tracking.
+fn clean_index_entries(target: &Path, rel: &str) -> Result<Option<String>, SafetyError> {
+    let status = git_stdout_lossy(
+        target,
+        &["--literal-pathspecs", "status", "--porcelain", "--", rel],
+    )?;
+    if !status.is_empty() {
+        return Ok(None);
+    }
+    git_stdout_lossy(
+        target,
+        &["--literal-pathspecs", "ls-files", "-v", "-z", "--", rel],
+    )
+    .map(Some)
+}
+
+/// Require exactly one normal tracked file, even if planning used an earlier index.
+pub(super) fn is_clean_tracked_file(target: &Path, rel: &str) -> Result<bool, SafetyError> {
+    Ok(clean_index_entries(target, rel)?.is_some_and(|entries| entries == format!("H {rel}\0")))
+}
+
 /// Return `true` if `rel` has staged/unstaged changes or assume-unchanged / skip-worktree bits.
 pub fn has_uncommitted_changes(target: &Path, rel: &str) -> Result<bool, SafetyError> {
-    let status = git_stdout_lossy(target, &["status", "--porcelain", "--", rel])?;
-    if !status.trim().is_empty() {
+    let Some(flags) = clean_index_entries(target, rel)? else {
         return Ok(true);
-    }
-    let flags = git_stdout_lossy(target, &["ls-files", "-v", "--", rel])?;
-    Ok(flags.lines().any(|line| {
+    };
+    Ok(flags.split('\0').any(|line| {
         line.as_bytes()
             .first()
             .is_some_and(|b| b.is_ascii_lowercase() || *b == b'S')
@@ -711,7 +731,7 @@ pub fn preflight_regenerate_outputs_with_snapshot(
             ));
             continue;
         }
-        if has_uncommitted_changes(target, &rule.file)? {
+        if !is_clean_tracked_file(target, &rule.file)? {
             problems.push(format!(
                 "{prefix}has uncommitted changes \u{2014} refused even under --allow-dirty \
                  (git restores only committed content)"
@@ -816,7 +836,7 @@ pub fn preflight_edit_targets_with_snapshot(
             ));
             continue;
         }
-        if has_uncommitted_changes(target, &rule.file)? {
+        if !is_clean_tracked_file(target, &rule.file)? {
             problems.push(format!(
                 "{prefix}has uncommitted changes \u{2014} refused even under --allow-dirty \
                  (git restores only committed content)"
