@@ -294,39 +294,51 @@ fn http_adapter_boundary_maps_statuses_and_rejects_schema_drift() {
     assert_eq!(conflict.error_code(), ErrorCode::Conflict);
 
     // Closed port -> Transport error (RSLB102 / exit 1).
+    // Run the 4 independent calls concurrently so Windows' ~2 s TCP SYN-retry per
+    // closed-port refusal overlaps instead of serializing to ~8 s.
     let closed_listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
     let closed_addr = closed_listener.local_addr().expect("local addr");
     drop(closed_listener);
-    let broken_port = HttpProjectsPort::new(format!("http://{closed_addr}"), Token::new("tok"));
-    let transport = broken_port
-        .get("any")
-        .expect_err("closed port must return Transport error");
-    assert_eq!(transport.error_code(), ErrorCode::Transport);
+    let broken_url = format!("http://{closed_addr}");
+    let (get_err, list_err, create_err, delete_err) = std::thread::scope(|scope| {
+        let g = scope.spawn(|| {
+            HttpProjectsPort::new(broken_url.clone(), Token::new("tok"))
+                .get("any")
+                .expect_err("closed port must return Transport error")
+        });
+        let l = scope.spawn(|| {
+            HttpProjectsPort::new(broken_url.clone(), Token::new("tok"))
+                .list(&ProjectQuery::default())
+                .expect_err("closed port list must return Transport error")
+        });
+        let c = scope.spawn(|| {
+            HttpProjectsPort::new(broken_url.clone(), Token::new("tok"))
+                .create(&CreateProjectInput {
+                    name: "x".to_owned(),
+                    workspace: None,
+                })
+                .expect_err("closed port create must return Transport error")
+        });
+        let d = scope.spawn(|| {
+            HttpProjectsPort::new(broken_url.clone(), Token::new("tok"))
+                .delete("any")
+                .expect_err("closed port delete must return Transport error")
+        });
+        (
+            g.join().expect("get thread"),
+            l.join().expect("list thread"),
+            c.join().expect("create thread"),
+            d.join().expect("delete thread"),
+        )
+    });
+    assert_eq!(get_err.error_code(), ErrorCode::Transport);
     assert_eq!(
-        DomainError::from(transport).error_code(),
+        DomainError::from(get_err).error_code(),
         ErrorCode::Transport
     );
-    assert_eq!(
-        broken_port
-            .list(&ProjectQuery::default())
-            .unwrap_err()
-            .error_code(),
-        ErrorCode::Transport
-    );
-    assert_eq!(
-        broken_port
-            .create(&CreateProjectInput {
-                name: "x".to_owned(),
-                workspace: None,
-            })
-            .unwrap_err()
-            .error_code(),
-        ErrorCode::Transport
-    );
-    assert_eq!(
-        broken_port.delete("any").unwrap_err().error_code(),
-        ErrorCode::Transport
-    );
+    assert_eq!(list_err.error_code(), ErrorCode::Transport);
+    assert_eq!(create_err.error_code(), ErrorCode::Transport);
+    assert_eq!(delete_err.error_code(), ErrorCode::Transport);
 
     // Debug (redacts token), base_url(), malformed list/create, 500 delete, empty gid wire error.
     let dbg_port = HttpProjectsPort::new(server.base_url(), Token::new("sk_live_NEVER_LEAK_HTTP"));

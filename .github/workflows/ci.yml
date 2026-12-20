@@ -393,6 +393,9 @@ jobs:
         run: just test-ci
       - name: Test, all-features code suite (R11, R32, cross-OS)
         if: ${{ !cancelled() && matrix.os != 'ubuntu-latest' && steps.tools.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        env:
+          # Windows tests are dominated by I/O-bound git.exe/Defender waits; oversubscribing 4 vCPUs to 8 threads overlaps them.
+          NEXTEST_TEST_THREADS: ${{ runner.os == 'Windows' && '8' || 'num-cpus' }}
         run: just test-ci-os
       - name: Doc tests, minimal, default, and all features (R32, OV-18, ubuntu-latest)
         if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
