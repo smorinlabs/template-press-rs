@@ -69,7 +69,8 @@ its own folder in `target/`.
 
 In everyday builds, a panic still reports its file and line, but the other
 backtrace frames show only function names. To run the tests with full debug
-info, use `just test --cargo-profile debugging`.
+info, use `just test --cargo-profile debugging`. Documentation tests still use
+the everyday profile.
 
 ## Disk Use
 
