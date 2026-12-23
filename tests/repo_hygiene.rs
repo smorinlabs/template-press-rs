@@ -289,19 +289,26 @@ fn lefthook_config_satisfies_r37_and_f161() {
         "scripts/check-large-files.sh --staged",
         "scripts/check-cargo-lock.sh",
         "gitleaks git --pre-commit --staged --no-banner --redact --config .gitleaks.toml .",
-        "gitleaks git --no-banner --redact --config .gitleaks.toml --log-opts=\"--branches --tags HEAD --not --remotes\" .",
+        "bash scripts/scan-pushed-commits.sh {1}",
         "committed --fixup --wip --commit-file {1}",
         "editorconfig-checker",
         "ryl",
         "typos --force-exclude",
         "actionlint",
         "RS_PROJECTS_PREPUSH_TESTS",
+        "post-merge:",
+        "python3 scripts/clean_target.py version ORIG_HEAD HEAD",
     ] {
         assert!(
             text.contains(required),
             "lefthook.yml missing required R37/R27/R28/R29/R31/R32/R38/R39/R40/R41/R14 entry `{required}`"
         );
     }
+
+    assert!(
+        !text.contains("post-checkout:"),
+        "switching to a branch must not run that branch's own commands"
+    );
 
     // Interim .githooks/pre-commit is replaced by lefthook.yml.
     assert!(
@@ -369,7 +376,10 @@ fn dprint_and_auxiliary_hygiene_configs_match_r29_r39_r40() {
 
     let ec_json = fs::read_to_string(root.join(".editorconfig-checker.json"))
         .expect("read .editorconfig-checker.json");
-    assert!(ec_json.contains("\"Version\": \"v4.0.2\""));
+    assert!(
+        !ec_json.contains("\"Version\""),
+        "a version here rejects either Flox's build (4.0.2) or the official one (v4.0.2) (ADR 0002)"
+    );
     assert!(ec_json.contains("\"Indentation\": true"));
     assert!(ec_json.contains("\"IndentSize\": true"));
 
@@ -613,4 +623,72 @@ fn devcontainer_and_vscode_configs_match_r44_and_r28() {
         fs::read_to_string(root.join(".vscode/launch.json")).expect("read .vscode/launch.json");
     assert!(launch.contains("\"type\": \"lldb\""));
     assert!(launch.contains("\"press\""));
+}
+
+/// P01-TS03: every VS Code launch target names a workspace package that has that binary, and
+/// builds it with a profile declared in the root `Cargo.toml`.
+#[test]
+fn vscode_launch_targets_exist_and_use_the_debugging_profile() {
+    let root = repo_root();
+    let read_manifest = |dir: &str| -> toml::Value {
+        let path = root.join(dir).join("Cargo.toml");
+        let text = fs::read_to_string(&path).expect("read workspace Cargo.toml");
+        toml::from_str(&text).expect("parse workspace Cargo.toml")
+    };
+    let root_manifest = read_manifest(".");
+    let members = root_manifest["workspace"]["members"]
+        .as_array()
+        .expect("workspace.members must be an array");
+    let targets: Vec<(String, String)> = members
+        .iter()
+        .map(|member| read_manifest(member.as_str().expect("member path must be a string")))
+        .flat_map(|manifest| {
+            let package = manifest["package"]["name"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned();
+            let bins = manifest.get("bin").and_then(toml::Value::as_array).cloned();
+            bins.unwrap_or_default().into_iter().map(move |bin| {
+                let name = bin["name"].as_str().unwrap_or("").to_owned();
+                (package.clone(), name)
+            })
+        })
+        .collect();
+
+    let launch: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(root.join(".vscode/launch.json")).expect("read .vscode/launch.json"),
+    )
+    .expect("parse .vscode/launch.json");
+    let configurations = launch["configurations"]
+        .as_array()
+        .expect("launch.json must list configurations");
+    assert!(!configurations.is_empty());
+
+    for configuration in configurations {
+        let name = &configuration["name"];
+        let args: Vec<&str> = configuration["cargo"]["args"]
+            .as_array()
+            .expect("each launch target must have cargo args")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        let value_of = |flag: &str| {
+            let index = args.iter().position(|arg| *arg == flag);
+            index.and_then(|index| args.get(index + 1)).copied()
+        };
+        let target = (
+            value_of("--package").unwrap_or("").to_owned(),
+            value_of("--bin").unwrap_or("").to_owned(),
+        );
+        assert!(
+            targets.contains(&target),
+            "{name} launches {target:?}, which is not a workspace binary; found: {targets:?}"
+        );
+        assert_eq!(
+            value_of("--profile"),
+            Some("debugging"),
+            "{name} must build with full debug info"
+        );
+    }
+    assert!(root_manifest["profile"].get("debugging").is_some());
 }

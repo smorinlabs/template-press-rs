@@ -8,6 +8,8 @@
       "cargo": {
         "args": [
           "build",
+          "--profile",
+          "debugging",
           "--package",
           "template-press-cli",
           "--bin",
@@ -24,6 +26,8 @@
       "cargo": {
         "args": [
           "build",
+          "--profile",
+          "debugging",
           "--package",
           "template-press-cli",
           "--bin",

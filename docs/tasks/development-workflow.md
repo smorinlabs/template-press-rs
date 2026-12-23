@@ -16,14 +16,94 @@ subcommands.
    just check
    ```
    `just check` executes `format-check`, `check-files`, `security`,
-   `check-hygiene`, `check-shell`, `lint`, `typecheck`, `test`, and `deny`
-   without modifying any file.
+   `check-hygiene`, `check-shell`, `check-tool-drift`, `lint`, `typecheck`,
+   `test`, and `deny` without modifying any file.
 3. **Optional fast local loops:**
    - Core/CLI iteration with opt-in Blaze (`just blaze-status`,
      `blaze test -p template-press-core`, `just blaze-check`). See
      [Blaze Local Accelerator](../tools/blaze.md).
    - Web service hot reload with `bacon` (`just serve`) or foreground runs
      (`just serve-once`).
+
+## Optional: Tools from mise or Flox
+
+`just setup` installs every development tool. If you already use
+[mise](https://mise.jdx.dev) or [Flox](https://flox.dev), you can get the same
+versions from it instead:
+
+| Tool manager | Command         | What it does                                                                   |
+| ------------ | --------------- | ------------------------------------------------------------------------------ |
+| mise         | `mise install`  | Installs the versions in `mise.toml`. On Intel Macs, `ryl` has no release.     |
+| Flox         | `flox activate` | Opens a shell with the tools in `.flox/env/manifest.toml`. Not for Intel Macs. |
+
+Both are optional. Rust itself always comes from `rustup`, and `just setup` still
+adds the Rust components and Git hooks.
+
+If mise already manages your shell, it reads `mise.toml` as soon as you enter the
+folder, and it can download a listed tool the first time you run it.
+
+To change a tool's version:
+
+1. Change it in `Justfile`, `mise.toml`, and `.flox/env/manifest.toml`. CI pins
+   some tools too.
+2. Run `flox activate` once, which updates `.flox/env/manifest.lock`.
+3. Run `just check-tool-drift`, which names any file that still differs. It needs
+   neither mise nor Flox, and also runs in `just check` and CI.
+
+`ryl` isn't in Flox's catalog, so `.flox/env/manifest.toml` points to a small
+recipe in `rs-launch-blueprint`, at a fixed commit. To update it, change the
+recipe there, and use the new commit in the manifest.
+
+## Build Profiles
+
+`just build <profile>` builds the library, core, and CLI. Each profile writes to
+its own folder in `target/`.
+
+| Command                | Use it for                                | Output              |
+| ---------------------- | ----------------------------------------- | ------------------- |
+| `just build`           | Everyday builds, with no debug info       | `target/debug/`     |
+| `just build debugging` | A debugger, or complete backtraces        | `target/debugging/` |
+| `just build profiling` | A profiler: optimized, with line tables   | `target/profiling/` |
+| `just build release`   | The optimized program                     | `target/release/`   |
+| `just build dist`      | The build `cargo-dist` uses for a release | `target/dist/`      |
+
+In everyday builds, a panic still reports its file and line, but the other
+backtrace frames show only function names. To run the tests with full debug
+info, use `just test --cargo-profile debugging`. Documentation tests still use
+the everyday profile.
+
+## Disk Use
+
+Everything in `target/` is a cache that Cargo can rebuild. Cargo never removes
+output from older versions of this project, so the folder grows.
+
+| Command           | What it removes                                                                 |
+| ----------------- | ------------------------------------------------------------------------------- |
+| `just clean`      | This project's own output, and the local check folders described below.         |
+| `just clean-all`  | Everything. The next build starts from nothing.                                 |
+| `just debug-info` | Nothing. It reports the size of `target/debug`, and warns when it is too large. |
+
+`just clean` keeps the third-party packages compiled for everyday builds. It
+removes the separate folders of `just lib-check`, `just install-check`,
+`just coverage`, and `just ci-local` whole. It leaves builds for another
+platform (`--target`) alone; use `just clean-all` for those.
+
+`just clean` and `just clean-all` wait for a running build. Plain `cargo clean`
+does not, and can break one.
+
+- **After a version change:** once Git hooks are installed, a pull that changes
+  the project version removes this project's old output. Compiled third-party
+  packages stay. After a rebase or a branch switch, run `just clean` yourself.
+- **Local CI:** `just ci-local` builds in `target/ci-local`. A pass deletes that
+  folder. A failure keeps it, so a retry is fast.
+- **Worktrees:** each has its own `target/`. Don't share one between worktrees,
+  because their builds would wait for each other. When a worktree's pull request
+  has merged, remove the worktree.
+- **A faster first build:** in a new worktree, run `just seed-target <checkout>`,
+  where `<checkout>` is another checkout of this repository that you have built.
+  It copies the third-party packages compiled there, so the first build compiles
+  only this project's own and any that differ. It refuses if a build is running
+  there, or if the new worktree already has a `target/`.
 
 ## Git Hooks (`lefthook`, `R37`–`R41`)
 
@@ -39,10 +119,15 @@ subcommands.
   schemas to verify `openapi/openapi.json` has not drifted.
 - **`commit-msg`:** `committed --fixup --wip --commit-file {1}` enforcing
   Conventional Commits (11 allowed types, 50/72/72 soft-line caps).
-- **`pre-push`:** `gitleaks` unpushed commit-range scan, plus an opt-in
+- **`pre-push`:** `gitleaks` scan of the commits being pushed, not of other
+  local branches (`scripts/scan-pushed-commits.sh`), plus an opt-in
   `just test` run when `RS_PROJECTS_PREPUSH_TESTS=1` is set (skipped by default
   so pushes remain fast; `cargo clippy` runs in `pre-commit` under
   `tags: [compiles]`).
+- **`post-merge`:** removes this project's old build output when a pull changes
+  the project version (see [Disk Use](#disk-use)). It skips the cleanup while a
+  build is running, and never makes a pull fail. There is no `post-checkout`
+  hook, because it would run the commands of any branch you switch to.
 
 Run the entire pre-commit suite across all tracked files at any time:
 
@@ -58,8 +143,9 @@ just hook-check        # Report-only readiness check for hook binaries
   runs `.devcontainer/post-create.sh` (`rustup toolchain install`,
   `make bootstrap`, `just setup`).
 - `.vscode/` configures `rust-analyzer` with Clippy as its check command,
-  recommends `rust-lang.rust-analyzer` and `vadimcn.vscode-lldb`, and provides a
-  ready-to-run LLDB launch profile for `press`.
+  recommends `rust-lang.rust-analyzer` and `vadimcn.vscode-lldb`, and provides
+  ready-to-run LLDB launch targets for `press`, built with the `debugging`
+  profile.
 
 ## Updating Dependencies & Packaging Checks
 

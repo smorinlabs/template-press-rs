@@ -9,7 +9,8 @@ app_name := "press"
 
 # Single authoritative declared dev-tool table (R42).
 # Format: <executable>:<install-tool spec>
-# Adding a tool edits this list only; `check-deps` and `setup` read it directly.
+# `check-deps` and `setup` read this list directly. mise.toml and .flox/env/manifest.toml repeat it
+# for people who use mise or Flox, and `just check-tool-drift` fails when they differ (ADR 0002).
 cargo_binstall_version := "1.23.0"
 ubi_cli_version := "0.12.0"
 lefthook_version := "2.1.14"
@@ -21,6 +22,10 @@ ubi_tools := "lefthook:ubi:evilmartians/lefthook@v2.1.14 gitleaks:ubi:gitleaks/g
 
 # Coverage floors (LLVM metrics). The ONLY place the threshold values live (R35).
 coverage_fail_under := "--fail-under-lines 95 --fail-under-functions 95 --fail-under-regions 90"
+
+# `just debug-info` warns when `target/debug` is larger than this. A clean `just check` leaves about
+# 2,800 MiB, so a larger folder holds output from older versions.
+debug_size_limit_mib := "4096"
 
 # List all available recipes
 [group('help')]
@@ -64,8 +69,8 @@ check-deps:
     done
     if command -v lefthook >/dev/null 2>&1; then
         got_lh=$(lefthook version 2>/dev/null || true)
-        if [ "$got_lh" != "{{lefthook_version}}" ]; then
-            printf 'PIN MISMATCH lefthook (got %s, want %s) -> RUN just install-tool ubi:evilmartians/lefthook@v%s\n' "$got_lh" "{{lefthook_version}}" "{{lefthook_version}}"
+        if ! bash scripts/lefthook-is-current.sh "{{lefthook_version}}"; then
+            printf 'TOO OLD lefthook (got %s, need %s or newer) -> RUN just install-tool ubi:evilmartians/lefthook@v%s\n' "$got_lh" "{{lefthook_version}}" "{{lefthook_version}}"
             missing=$((missing + 1))
         fi
     fi
@@ -114,19 +119,19 @@ install-tool spec:
             ;;
     esac
 
-# Assert the pinned lefthook version is on PATH before writing any git hook (R37)
-_lefthook-pin:
+# Assert that lefthook is the pinned version or newer before writing any git hook (R37)
+_lefthook-minimum:
     #!/usr/bin/env bash
     set -euo pipefail
     export PATH="${HOME}/.local/bin:${CARGO_HOME:-$HOME/.cargo}/bin:${PATH}"
-    if ! command -v lefthook >/dev/null 2>&1 || [ "$(lefthook version 2>/dev/null || true)" != "{{lefthook_version}}" ]; then
-        echo "lefthook {{lefthook_version}} required; run: just install-tool ubi:evilmartians/lefthook@v{{lefthook_version}}" >&2
+    if ! bash scripts/lefthook-is-current.sh "{{lefthook_version}}"; then
+        echo "lefthook {{lefthook_version}} or newer required; run: just install-tool ubi:evilmartians/lefthook@v{{lefthook_version}}" >&2
         exit 1
     fi
 
 # Re-wire git hooks via lefthook and set the Conventional Commits template (F145, F159, R37)
 [group('setup')]
-hooks-install: _lefthook-pin
+hooks-install: _lefthook-minimum
     #!/usr/bin/env bash
     set -euo pipefail
     export PATH="${HOME}/.local/bin:${CARGO_HOME:-$HOME/.cargo}/bin:${PATH}"
@@ -186,7 +191,7 @@ setup:
         need_install=0
         if ! command -v "$tool" >/dev/null 2>&1; then
             need_install=1
-        elif [ "$tool" = "lefthook" ] && [ "$(lefthook version 2>/dev/null || true)" != "{{lefthook_version}}" ]; then
+        elif [ "$tool" = "lefthook" ] && ! bash scripts/lefthook-is-current.sh "{{lefthook_version}}"; then
             need_install=1
         elif [ "$tool" = "committed" ] && [ "$(committed --version 2>/dev/null | awk '{print $2}' || true)" != "{{committed_version}}" ]; then
             need_install=1
@@ -452,6 +457,28 @@ lint-all-features:
 lint-fix:
     cargo clippy --fix --workspace --all-targets
 
+# Build with a Cargo profile: dev, debugging, profiling, release, or dist (e.g. `just build debugging`)
+[group('build'), group('dev')]
+[positional-arguments]
+build profile="dev" *args:
+    cargo build --locked --profile "$@"
+
+# Remove this workspace's own build output and the check folders; everyday third-party packages stay
+[group('build'), group('dev')]
+clean:
+    python3 scripts/clean_target.py workspace
+
+# Remove all build output, including compiled third-party packages
+[group('build')]
+clean-all:
+    python3 scripts/clean_target.py all
+
+# Fill a new worktree's empty cache with the third-party packages compiled in another checkout
+[group('build'), group('dev')]
+[positional-arguments]
+seed-target checkout:
+    python3 -B scripts/seed_target.py "$1"
+
 # Type-check every target in default, --no-default-features library, and --all-features configurations; warnings fail (R30, OV-18)
 [group('dev')]
 typecheck:
@@ -532,7 +559,7 @@ coverage:
     cargo llvm-cov clean --workspace
     NEXTEST_PROFILE=ci-code cargo llvm-cov nextest --no-report --locked --workspace --all-features
     cargo llvm-cov report --workspace --html
-    cargo llvm-cov report --workspace --lcov --output-path target/llvm-cov/lcov.info
+    cargo llvm-cov report --workspace --lcov --output-path "${CARGO_TARGET_DIR:-target}/llvm-cov/lcov.info"
     cargo llvm-cov report --workspace --show-missing-lines {{coverage_fail_under}}
 
 # Pack standalone library .crate archives, extract outside the repo, and verify downstream consumption (OV-18)
@@ -597,7 +624,7 @@ lib-check:
         );
     }
     EOF
-    cargo run --offline --manifest-path "${scratch}/consumer-default/Cargo.toml" --target-dir "${target_dir}"
+    cargo run --offline --manifest-path "${scratch}/consumer-default/Cargo.toml" --target-dir "${target_dir}/lib-check"
 
     # 2. Downstream consumer with default-features = false (minimal core + traits)
     mkdir -p "${scratch}/consumer-minimal/src"
@@ -634,7 +661,7 @@ lib-check:
         assert_eq!(svc.list_projects(&ProjectQuery::default()).unwrap().len(), 1);
     }
     EOF
-    cargo run --offline --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --target-dir "${target_dir}"
+    cargo run --offline --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --target-dir "${target_dir}/lib-check"
     tree=$(cargo tree --offline --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --edges normal --prefix none)
     for forbidden in "ureq " "toml " "toml_edit " "etcetera " "clap " "axum " "tokio " "arboard "; do
         if grep -q "$forbidden" <<<"$tree"; then
@@ -650,7 +677,7 @@ lib-check:
         let _ = InternalMarker;
     }
     EOF
-    if cargo check --offline --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --target-dir "${target_dir}" >/dev/null 2>&1; then
+    if cargo check --offline --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --target-dir "${target_dir}/lib-check" >/dev/null 2>&1; then
         echo "lib-check: private module template_press::internal unexpectedly compiled" >&2
         exit 1
     fi
@@ -688,7 +715,7 @@ install-check:
         --offline \
         --debug \
         --no-track \
-        --target-dir "${target_dir}" \
+        --target-dir "${target_dir}/install-check" \
         --config "${scratch}/patch.toml"
 
     test -x "${scratch}/root/bin/{{app_name}}"
@@ -796,6 +823,12 @@ audit:
 check-shell:
     bash scripts/check-shell.sh
 
+# Check that mise.toml, the Flox environment, and the other version pins agree (ADR 0002)
+[group('dev')]
+check-tool-drift:
+    python3 -B -m unittest discover -s scripts -p 'test_tool_drift.py'
+    python3 -B scripts/check_tool_drift.py
+
 # Validate GitHub Actions workflows with actionlint, zizmor, R08 permissions, and R20 SHA-pin comments
 [group('dev')]
 check-workflows:
@@ -806,7 +839,7 @@ check-workflows:
 
 # Run all non-compiling CI hygiene gates (formatting, ast-grep security, workflows, shell, mdBook, lychee)
 [group('dev')]
-ci-hygiene: format-check check-files security check-hygiene check-shell check-workflows
+ci-hygiene: format-check check-files security check-hygiene check-shell check-tool-drift check-workflows
     #!/usr/bin/env bash
     set -euo pipefail
     export PATH="${HOME}/.local/bin:${CARGO_HOME:-$HOME/.cargo}/bin:${PATH}"
@@ -1000,6 +1033,10 @@ ci-local *args:
         exit 1
     fi
 
+    # Build with ci.yml's settings in a separate folder. A pass cleans that folder. A failure keeps
+    # it, so that a retry is fast.
+    export CARGO_TARGET_DIR="${PWD}/target/ci-local" CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+
     just ci-hygiene
     just check-lockfile
     just check-large-files
@@ -1032,12 +1069,14 @@ ci-local *args:
         echo "[ci-local] SKIP (Linux-only): coverage (ci.yml coverage runs on ubuntu-latest)"
         echo "[ci-local] SKIP (Linux-only): install-smoke-wrappers (ci.yml PyPI/linux-x64 npm wrapper smoke runs on ubuntu-latest)"
     fi
+    # CARGO_TARGET_DIR limits this to `target/ci-local`.
+    python3 scripts/clean_target.py all
     echo "[ci-local] All ${target_os} CI parity checks passed!"
 
 # Run all read-only workspace quality gates in parallel (py P11; format-check then check-files first per R27/R29)
 [group('test'), group('dev'), group('quick start')]
 [parallel]
-@check: format-check check-files security check-hygiene check-shell lint typecheck test deny
+@check: format-check check-files security check-hygiene check-shell check-tool-drift lint typecheck test deny
     echo "All checks passed!"
 
 alias ca := check
@@ -1293,6 +1332,13 @@ debug-info:
     echo "- mdbook: $(mdbook --version 2>/dev/null || echo 'not found')"
     echo "- lychee: $(lychee --version 2>/dev/null || echo 'not found')"
     echo "- blaze (optional): $(blaze --version 2>/dev/null || echo 'not installed')"
+    echo ""
+    echo "### Build Output"
+    debug_mib=$(du -sk target/debug 2>/dev/null | awk '{ print int($1 / 1024) }' || true)
+    echo "- target/debug: ${debug_mib:-0} MiB"
+    if [ "${debug_mib:-0}" -gt "{{debug_size_limit_mib}}" ]; then
+        echo "- WARNING: target/debug is over {{debug_size_limit_mib}} MiB: run \`just clean\`"
+    fi
     echo ""
     echo "### Workspace Manifest"
     echo "- Package: {{package_name}}"

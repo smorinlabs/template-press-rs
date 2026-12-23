@@ -4,7 +4,7 @@ Track active initiatives and planned milestones here.
 
 ## In Progress
 
-- _None yet._
+- [x] **P01** — [Smaller build output and optional tool managers](projects/P01-build-output-and-tool-versions.md)
 
 ## Ready
 
