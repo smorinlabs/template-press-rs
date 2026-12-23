@@ -212,6 +212,7 @@ jobs:
         if: ${{ !cancelled() && steps.tools.outcome == 'success' && steps.install-action-tools.outcome == 'success' }}
         run: |
           just check-shell
+          just check-tool-drift
           bash scripts/test-check-shell.sh
           if [ -f scripts/test-chain-next.sh ]; then
             bash scripts/test-chain-next.sh
@@ -550,7 +551,6 @@ jobs:
       contents: read
     env:
       CARGO_LLVM_COV_SETUP: "no"
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
       RUSTC_WRAPPER: ""
     steps:
       - uses: actions/checkout@v7

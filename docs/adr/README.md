@@ -21,3 +21,4 @@ Start new records from [template.md](template.md) and register them in
 | ADR                                              | Title                                                 | Status   |
 | ------------------------------------------------ | ----------------------------------------------------- | -------- |
 | [0001](0001-library-first-workspace-topology.md) | Library-First Workspace Topology (`OVERRIDE (OV-18)`) | Accepted |
+| [0002](0002-optional-mise-and-flox-setups.md)    | Optional mise and Flox Setups (`OVERRIDE (OV-19)`)    | Accepted |
