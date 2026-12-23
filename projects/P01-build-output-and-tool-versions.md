@@ -1,4 +1,4 @@
-# [~] Project P01: Smaller build output and optional tool managers
+# [x] Project P01: Smaller build output and optional tool managers
 
 **References**
 

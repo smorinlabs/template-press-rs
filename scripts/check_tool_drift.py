@@ -31,12 +31,13 @@ TABLE_ENTRY = re.compile(rf"(?<![\w:/.-])(?!ubi:)([a-z][\w-]*):[\w:/.-]+@(?:[a-z
 
 def pin_pattern(tool: str) -> re.Pattern[str]:
     """Match `tool@1.2.3`, `tool_1.2.3`, `tool 1.2.3`, `tool_version := "1.2.3"`, `toolVersion: v1.2.3`,
+    `tool-version: 1.2.3`,
     `tool@<commit> # v1.2.3`, and `tool/releases/download/v1.2.3`."""
     name = re.escape(tool)
     underscored = re.escape(tool.replace("-", "_"))
     return re.compile(
         rf"(?<![\w.-])(?:{name}(?:-cli)?(?:@[0-9a-f]{{40}} # |(?:[@_ ]|/releases/download/)(?:{name}-)?)"
-        rf"|{underscored}_?version\W+){VERSION}",
+        rf"|{underscored}[_-]?version\W+){VERSION}",
         re.IGNORECASE,
     )
 

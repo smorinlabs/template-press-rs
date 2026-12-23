@@ -119,6 +119,7 @@ class ToolDriftSpec(unittest.TestCase):
             ".github/actions/url/action.yml": 'url="https://github.com/x/typos/releases/download/typos-v4.5.0/a"',
             "scripts/install-typos.sh ": "version=4.5.0",
             ".github/workflows/links.yml": "typosVersion: v4.5.0",
+            ".github/workflows/setup.yml": 'typos-version: "4.5.0"',
             ".github/workflows/next.yml": "tool: typos@4.5.6-rc1",
             ".github/workflows/build.yml": "tool: typos@4.5.6+x",
         }.items():

@@ -61,8 +61,14 @@ def seed(checkout: Path) -> None:
         release(locks)
         raise Refused(f"a build is running in {checkout}. Try again when it finishes")
 
+    try:
+        target.mkdir(parents=True)
+    except FileExistsError:
+        # A build created it since the check above. Cleaning up a failed copy would delete its output.
+        release(locks)
+        raise Refused(f"a build just created {target}") from None
     staging = target / "seeding"
-    staging.mkdir(parents=True)
+    staging.mkdir()
     try:
         # Cargo's tag comes first: `cargo clean` needs it to remove an unfinished copy.
         shutil.copy2(source / "CACHEDIR.TAG", target)
