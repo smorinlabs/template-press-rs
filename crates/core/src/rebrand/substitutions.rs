@@ -2072,7 +2072,16 @@ fn normalize_rows(
     for row in collapsed_identity {
         let dup_idx = identity_owners
             .iter()
-            .position(|prior| prior.from_value == row.from_value && prior.to_value == row.to_value);
+            .position(|prior| {
+                prior.from_value == row.from_value
+                    && prior.to_value == row.to_value
+                    && prior.matcher.substring == row.matcher.substring
+            })
+            .or_else(|| {
+                identity_owners.iter().position(|prior| {
+                    prior.from_value == row.from_value && prior.to_value == row.to_value
+                })
+            });
         let keep_separate = match dup_idx {
             None => true,
             Some(idx) => {
@@ -2080,7 +2089,7 @@ fn normalize_rows(
                 (matches!(row.provenance[0].name.as_str(), "npm_name" | "cli_name")
                     && row.rewrite_surfaces.contains(&Surface::Path)
                     && !prior.rewrite_surfaces.contains(&Surface::Path))
-                    || (row.matcher.substring && is_cargo_field(&prior.provenance[0].name))
+                    || (row.matcher.substring && !prior.matcher.substring)
                     || row.row_id.ends_with(SPLIT_PATH_ROW_SUFFIX)
                     || (!row.scope.files.is_empty() && row.scope != prior.scope)
             }
@@ -5195,5 +5204,50 @@ mod tests {
         .expect("keep check with snapshot");
         assert!(res.undeclared.is_empty());
         assert!(res.stale.is_empty());
+    }
+
+    #[test]
+    fn normalize_rows_preserves_substring_row_for_equal_identity() {
+        let source = Identity {
+            package_name: "coldwire".to_owned(),
+            repo_name: "coldwire".to_owned(),
+            app_name: "coldwire".to_owned(),
+            display_name: Some("Coldwire".to_owned()),
+            ..src_id()
+        };
+        let dest = Identity {
+            package_name: "nexttool".to_owned(),
+            repo_name: "nexttool".to_owned(),
+            app_name: "nexttool".to_owned(),
+            display_name: Some("Nexttool".to_owned()),
+            ..dst_id()
+        };
+        let rules = Rules {
+            substring_rewrite_fields: BTreeSet::from([
+                "app_name".to_owned(),
+                "app_name_upper".to_owned(),
+                "repo_name".to_owned(),
+            ]),
+            ..Rules::default()
+        };
+        let snap = SurfaceSnapshot {
+            entries: Vec::new(),
+            visibility_inputs: Vec::new(),
+            git_config_inputs: Vec::new(),
+            git_config_effective_sha256: String::new(),
+            git_config_include_paths: Vec::new(),
+        };
+        let table = super::compile_substitution_table(&source, &dest, &rules, &snap, None)
+            .expect("compile");
+        let has_substring_row = table.rows.iter().any(|row| {
+            row.from_value == "coldwire"
+                && row.to_value == "nexttool"
+                && row.matcher.substring
+                && row.rewrite_surfaces.contains(&Surface::Content)
+        });
+        assert!(
+            has_substring_row,
+            "expected substring content row for coldwire -> nexttool"
+        );
     }
 }

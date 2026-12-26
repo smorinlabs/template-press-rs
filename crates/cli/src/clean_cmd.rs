@@ -788,8 +788,8 @@ pub(crate) fn run_clean(
             let _ = writeln!(stdout, "{label}: {}", shell_join(cmd));
             let result = execute_clean(cmd, &target, None)?;
             started = true;
-            let _ = stdout.write_all(String::from_utf8_lossy(&result.stdout).as_bytes());
-            let _ = stderr.write_all(String::from_utf8_lossy(&result.stderr).as_bytes());
+            write_clean_output(stdout, &result.stdout, true);
+            write_clean_output(stderr, &result.stderr, false);
             if result.status_code != 0 {
                 bail!("git clean exited {}", result.status_code);
             }
@@ -807,6 +807,19 @@ pub(crate) fn run_clean(
         return if started { Exit::Runtime } else { Exit::Usage };
     }
     Exit::Success
+}
+
+fn write_clean_output(writer: &mut dyn Write, raw: &[u8], flush: bool) {
+    let text = String::from_utf8_lossy(raw);
+    if !text.is_empty() {
+        let _ = writer.write_all(text.as_bytes());
+        if !text.ends_with('\n') {
+            let _ = writer.write_all(b"\n");
+        }
+        if flush {
+            let _ = writer.flush();
+        }
+    }
 }
 
 #[cfg(test)]

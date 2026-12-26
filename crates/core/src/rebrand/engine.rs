@@ -814,7 +814,11 @@ pub fn removal_coverage_warnings(
 
     let mut warnings = Vec::new();
     for (dirname, mut files) in by_dir {
-        if dirname == "src" || dirname == "tests" || dirname == source.package_name {
+        if matches!(
+            dirname.as_str(),
+            "src" | "tests" | "crates" | "examples" | "benches" | ".config" | "ci"
+        ) || dirname == source.package_name
+        {
             continue;
         }
         if declared_dirs.contains(&dirname) || rules.verify_ignore.contains(&dirname) {
@@ -2114,12 +2118,18 @@ mod tests {
             "remdir/a.md".to_owned(),
             "rstdir/a.md".to_owned(),
             "rdir/a.md".to_owned(),
+            "crates/core/lib.rs".to_owned(),
+            "examples/demo.rs".to_owned(),
+            "benches/perf.rs".to_owned(),
+            ".config/nextest.toml".to_owned(),
+            "ci/expected.txt".to_owned(),
         ]);
         for i in 0..22 {
             tracked.insert(format!("archive/f{i:02}.md"));
         }
         let cov_warns = removal_coverage_warnings(&rules_cov, &src_id(), &tracked, &tracked);
         assert_eq!(cov_warns.len(), 1);
+        assert!(cov_warns[0].contains("archive/"));
         assert!(cov_warns[0].contains("and 2 more"));
 
         // Destination collision skips rename + cascades to child rename; absolute & escaping symlinks left alone.
