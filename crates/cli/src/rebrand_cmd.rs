@@ -915,6 +915,15 @@ fn preflight_directory_receipt(
     Ok(())
 }
 
+fn write_skipped_review(writer: &mut dyn Write, skipped: &[String]) {
+    if !skipped.is_empty() {
+        let _ = writeln!(writer, "skipped (review):");
+        for entry in skipped {
+            let _ = writeln!(writer, "  {entry}");
+        }
+    }
+}
+
 fn pressed_tree_fails_verify(
     target: &Path,
     dest: &Identity,
@@ -1234,6 +1243,7 @@ fn run_press_apply(
 
         if pressed_tree_fails_verify(target, dest, &write_press_receipt, stderr) {
             let _ = writeln!(stderr, "{}", report.render());
+            write_skipped_review(stderr, &report.skipped);
             return Ok(Exit::Runtime);
         }
 
@@ -1243,12 +1253,7 @@ fn run_press_apply(
         mutation_incomplete = false;
 
         let _ = writeln!(stdout, "{}", report.render());
-        if !report.skipped.is_empty() {
-            let _ = writeln!(stdout, "skipped (review):");
-            for entry in &report.skipped {
-                let _ = writeln!(stdout, "  {entry}");
-            }
-        }
+        write_skipped_review(stdout, &report.skipped);
         let _ = writeln!(
             stdout,
             "verified: no identity leftovers. receipt: {}",
@@ -2076,6 +2081,20 @@ mod tests {
         assert!(
             err2_text.contains("PARTIALLY rewritten"),
             "expected partial rewrite hint, got: {err2_text}"
+        );
+    }
+
+    #[test]
+    fn write_skipped_review_lists_entries_only_when_nonempty() {
+        let mut empty = Vec::new();
+        super::write_skipped_review(&mut empty, &[]);
+        assert!(empty.is_empty());
+
+        let mut buf = Vec::new();
+        super::write_skipped_review(&mut buf, &["notes/skipped.bin: binary content".to_owned()]);
+        assert_eq!(
+            String::from_utf8(buf).expect("utf8"),
+            "skipped (review):\n  notes/skipped.bin: binary content\n"
         );
     }
 }
