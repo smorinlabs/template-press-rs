@@ -390,6 +390,10 @@ impl Identity {
             "email" => Some(self.email.clone()),
             "owner" => Some(self.owner.clone()),
             "display_name" => self.display_name.clone(),
+            "display_name_pascal" => self
+                .display_name
+                .as_deref()
+                .map(|s| display_forms(s).pascal),
             "npm_name" => self.npm_name.clone(),
             "cli_name" => self.cli_name.clone(),
             _ => None,

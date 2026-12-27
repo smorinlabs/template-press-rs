@@ -70,6 +70,8 @@ pub struct ScanContext<'a> {
 /// One resolved `[[regenerate]]` command carrying its pinned absolute executable and env split.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegenerationPlan {
+    /// Source tree pinned before any edits, rechecked immediately before deletion.
+    directory_state: Option<TreeState>,
     /// Source rule declaration.
     pub rule: RegenerateRule,
     /// Pinned absolute path to the executable that will launch.
@@ -384,6 +386,17 @@ pub fn plan_regenerate_commands(
             base_env,
         ) {
             Ok(res) => plans.push(RegenerationPlan {
+                directory_state: if rule.raw_dir.is_some() {
+                    match directory_tree(target, &rule.file, true) {
+                        Ok(tree) => Some(tree),
+                        Err(problem) => {
+                            problems.push(problem);
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                },
                 rule: rule.clone(),
                 executable: res.executable,
                 env_present: res.env_present,
@@ -469,6 +482,19 @@ fn run_declared_command(
         return Ok(false);
     }
 
+    run_and_scan(target, spec, ctx, report, &out_rel, false)
+}
+
+fn run_and_scan(
+    target: &Path,
+    spec: &DeclaredCommandSpec<'_>,
+    ctx: &ScanContext<'_>,
+    report: &mut ApplyReport,
+    out_rel: &str,
+    dir: bool,
+) -> Result<bool, SubstitutionError> {
+    let file = spec.file;
+    let kind = spec.kind;
     let output = Command::new(spec.executable)
         .args(spec.command.get(1..).unwrap_or(&[]))
         .current_dir(target)
@@ -490,7 +516,11 @@ fn run_declared_command(
         return Ok(false);
     }
 
-    let problems = postcondition_problems(target, &out_rel, ctx, spec.scan_mode, spec.expect)?;
+    let problems = if dir {
+        directory_problems(target, out_rel, ctx, spec.scan_mode)?
+    } else {
+        postcondition_problems(target, out_rel, ctx, spec.scan_mode, spec.expect)?
+    };
     if !problems.is_empty() {
         for problem in problems {
             report.skipped.push(format!("{kind} {file} ({problem})"));
@@ -518,7 +548,20 @@ pub fn execute_regenerations(
             scan_mode: plan.rule.scan,
             expect: None,
         };
-        if run_declared_command(target, &spec, ctx, report)? {
+        let success = if let Some(expected) = &plan.directory_state {
+            let moved = translate_output_path(&plan.rule.file, ctx.renames, ctx.table)?;
+            let out = plan.rule.destination(&moved, ctx.dest)?;
+            match clear_generated_tree(target, &moved, &out, expected) {
+                Ok(()) => run_and_scan(target, &spec, ctx, report, &out, true)?,
+                Err(reason) => {
+                    report.skipped.push(reason);
+                    false
+                }
+            }
+        } else {
+            run_declared_command(target, &spec, ctx, report)?
+        };
+        if success {
             report.regenerated.push(plan.rule.file.clone());
         } else {
             failed.push(plan.rule.file.clone());
@@ -654,7 +697,14 @@ pub fn tracked_paths(target: &Path) -> Result<BTreeSet<String>, SafetyError> {
 fn clean_index_entries(target: &Path, rel: &str) -> Result<Option<String>, SafetyError> {
     let status = git_stdout_lossy(
         target,
-        &["--literal-pathspecs", "status", "--porcelain", "--", rel],
+        &[
+            "--literal-pathspecs",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            rel,
+        ],
     )?;
     if !status.is_empty() {
         return Ok(None);
@@ -683,6 +733,201 @@ pub fn has_uncommitted_changes(target: &Path, rel: &str) -> Result<bool, SafetyE
     }))
 }
 
+type TreeState = BTreeMap<String, super::safety::FileIdentity>;
+
+// A directory output is owned as a unit. Enumerate without descending
+// through links, even when Git ignores the entire tree.
+fn directory_tree(root: &Path, rel: &str, missing_ok: bool) -> Result<TreeState, String> {
+    let path = root.join(rel);
+    assert_under_root(&path, root).map_err(|e| e.to_string())?;
+    let mut nodes = BTreeMap::new();
+    if missing_ok && !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(nodes);
+    }
+    let mut queue = vec![path.clone()];
+    while let Some(dir) = queue.pop() {
+        assert_under_root(&dir, root).map_err(|e| e.to_string())?;
+        let tail = dir
+            .strip_prefix(&path)
+            .map_err(|e| e.to_string())?
+            .to_str()
+            .ok_or("invalid directory name")?
+            .replace('\\', "/");
+        nodes.insert(
+            format!("{tail}/"),
+            file_identity_nofollow(&dir).map_err(|e| e.to_string())?,
+        );
+        for entry in fs::read_dir(&dir).map_err(|e| format!("{rel}: directory unavailable: {e}"))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let child = entry.path();
+            let name = child
+                .strip_prefix(&path)
+                .map_err(|e| e.to_string())?
+                .to_str()
+                .ok_or("invalid output filename")?
+                .replace('\\', "/");
+            SafeRelPath::new(&name).map_err(|e| e.to_string())?;
+            assert_under_root(&child, root).map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if kind.is_dir() {
+                queue.push(child);
+                continue;
+            }
+            let id = file_identity_nofollow(&child).map_err(|e| e.to_string())?;
+            if !kind.is_file() || id.nlink > 1 {
+                return Err(format!("{rel}/{name}: linked or special file"));
+            }
+            nodes.insert(name, id);
+        }
+    }
+    Ok(nodes)
+}
+
+fn check_directory(
+    target: &Path,
+    rule: &RegenerateRule,
+    snapshot: &SurfaceSnapshot,
+) -> Result<(), String> {
+    let rel = &rule.file;
+    let path = target.join(rel);
+    let prefix = format!("{rel}/");
+    let tree = directory_tree(target, rel, true)?;
+    for entry in &snapshot.entries {
+        let name = entry.rel_posix();
+        if name == *rel
+            || (name.starts_with(&prefix)
+                && entry.tracked
+                && (entry.index_kind != Some(IndexKind::File)
+                    || !tree.contains_key(&name[prefix.len()..])))
+        {
+            return Err(format!("missing or unsafe tracked path {name}"));
+        }
+    }
+    for input in snapshot
+        .visibility_inputs
+        .iter()
+        .map(|i| &i.path)
+        .chain(snapshot.git_config_inputs.iter().map(|i| &i.path))
+        .chain(&snapshot.git_config_include_paths)
+    {
+        if input.starts_with(&path)
+            || file_identity_nofollow(input).is_ok_and(|id| {
+                id.ino != 0 && tree.values().any(|n| id.dev == n.dev && id.ino == n.ino)
+            })
+        {
+            return Err("contains an active Git visibility input".to_owned());
+        }
+    }
+    if has_uncommitted_changes(target, rel).map_err(|e| e.to_string())? {
+        return Err(
+            "has uncommitted or untracked changes, refused even under --allow-dirty".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+impl RegenerateRule {
+    /// Refuse a package placeholder resolving to a different, occupied directory.
+    pub fn check_destination(
+        &self,
+        target: &Path,
+        renames: &BTreeMap<String, String>,
+        dest: &Identity,
+    ) -> Result<(), ValidationError> {
+        if self.raw_dir.is_none() {
+            return Ok(());
+        }
+        let moved = translate_path(&self.file, renames)?;
+        let output = self.destination(&moved, dest)?;
+        let path = target.join(&output);
+        assert_under_root(&path, target).map_err(|e| ValidationError::new(e.to_string()))?;
+        if output != moved
+            && output != self.file
+            && path
+                .try_exists()
+                .map_err(|e| ValidationError::new(e.to_string()))?
+        {
+            return Err(ValidationError::new(format!(
+                "regenerate dir {output} already exists on disk"
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn clear_generated_tree(
+    root: &Path,
+    moved: &str,
+    out: &str,
+    expected: &TreeState,
+) -> Result<(), String> {
+    let dest = root.join(out);
+    assert_under_root(&dest, root).map_err(|e| e.to_string())?;
+    if out != moved && dest.try_exists().map_err(|e| e.to_string())? {
+        return Err(format!("{out} already exists"));
+    }
+    let current = directory_tree(root, moved, true)?;
+    if current != *expected {
+        return Err(format!("regenerate dir {moved} changed after preflight"));
+    }
+    if !current.is_empty() {
+        // Only remove nodes we checked. A late addition makes remove_dir fail.
+        let mut names: Vec<_> = current.keys().collect();
+        names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+        for name in names {
+            let path = if name == "/" {
+                root.join(moved)
+            } else {
+                root.join(moved).join(name.trim_end_matches('/'))
+            };
+            assert_under_root(&path, root).map_err(|e| e.to_string())?;
+            if name.ends_with('/') {
+                fs::remove_dir(&path)
+            } else {
+                fs::remove_file(&path)
+            }
+            .map_err(|e| format!("cannot clear {moved}/{name}: {e}"))?;
+        }
+        // A placeholder can move the package without moving its parent.
+        // Prune only empty, superseded ancestors, stopping at the shared tree.
+        if moved != out {
+            let mut stale = Path::new(moved).parent();
+            while let Some(parent) = stale {
+                if parent.as_os_str().is_empty() || Path::new(out).starts_with(parent) {
+                    break;
+                }
+                let path = root.join(parent);
+                assert_under_root(&path, root).map_err(|e| e.to_string())?;
+                if fs::remove_dir(&path).is_err() {
+                    break;
+                }
+                stale = parent.parent();
+            }
+        }
+    }
+    Ok(())
+}
+
+fn directory_problems(
+    target: &Path,
+    out: &str,
+    ctx: &ScanContext<'_>,
+    mode: RegenerateScanMode,
+) -> Result<Vec<String>, SubstitutionError> {
+    let nodes = match directory_tree(target, out, false) {
+        Ok(tree) => tree,
+        Err(e) => return Ok(vec![e]),
+    };
+    let mut problems = Vec::new();
+    for name in nodes.keys().filter(|n| !n.ends_with('/')) {
+        let rel = format!("{out}/{name}");
+        for problem in postcondition_problems(target, &rel, ctx, mode, None)? {
+            problems.push(format!("{rel}: {problem}"));
+        }
+    }
+    Ok(problems)
+}
+
 /// Plan-time state preflight for declared `[[regenerate]]` outputs.
 pub fn preflight_regenerate_outputs(
     target: &Path,
@@ -706,6 +951,19 @@ pub fn preflight_regenerate_outputs_with_snapshot(
         None => tracked_paths(target)?,
     };
     for rule in &rules.regenerate {
+        if rule.raw_dir.is_some() {
+            let owned;
+            let snapshot = if let Some(snap) = snapshot {
+                snap
+            } else {
+                owned = capture_surface_snapshot(target)?;
+                &owned
+            };
+            if let Err(problem) = check_directory(target, rule, snapshot) {
+                problems.push(format!("regenerate dir {}: {problem}", rule.file));
+            }
+            continue;
+        }
         let prefix = format!("regenerate output {}: ", rule.file);
         let path = target.join(&rule.file);
         if let Err(err) = assert_under_root(&path, target) {
@@ -1157,7 +1415,13 @@ pub fn final_validation_pass(
     }
     for plan in plans {
         let translated = translate_output_path(&plan.rule.file, ctx.renames, ctx.table)?;
-        for problem in postcondition_problems(target, &translated, ctx, plan.rule.scan, None)? {
+        let checks = if plan.rule.raw_dir.is_some() {
+            let out = plan.rule.destination(&translated, ctx.dest)?;
+            directory_problems(target, &out, ctx, plan.rule.scan)?
+        } else {
+            postcondition_problems(target, &translated, ctx, plan.rule.scan, None)?
+        };
+        for problem in checks {
             problems.push(format!("final pass: {}: {problem}", plan.rule.file));
         }
     }
@@ -1574,6 +1838,7 @@ mod tests {
             expect: "version = 0.0.0".to_owned(),
         });
         rules.regenerate.push(RegenerateRule {
+            raw_dir: None,
             file: "Cargo.lock".to_owned(),
             command: vec![format!("./{regen_script}")],
             env: Vec::new(),
@@ -1789,6 +2054,7 @@ mod tests {
             &repo,
             &[
                 RegenerateRule {
+                    raw_dir: None,
                     file: "Cargo.lock".to_owned(),
                     command: vec!["no-such-binary-xyz-999".to_owned()],
                     env: Vec::new(),
@@ -1797,6 +2063,7 @@ mod tests {
                     scan: RegenerateScanMode::Strict,
                 },
                 RegenerateRule {
+                    raw_dir: None,
                     file: "Cargo.lock".to_owned(),
                     command: vec!["scripts/missing.sh".to_owned()],
                     env: Vec::new(),
@@ -1826,6 +2093,7 @@ mod tests {
             "bin.lock",
         ] {
             bad_regen.regenerate.push(RegenerateRule {
+                raw_dir: None,
                 file: f.to_owned(),
                 command: vec!["true".to_owned()],
                 env: Vec::new(),
@@ -1923,6 +2191,7 @@ mod tests {
             &repo,
             &[
                 RegenerateRule {
+                    raw_dir: None,
                     file: "Cargo.lock".to_owned(),
                     command: vec![fail_script.clone()],
                     env: Vec::new(),
@@ -1931,6 +2200,7 @@ mod tests {
                     scan: RegenerateScanMode::Strict,
                 },
                 RegenerateRule {
+                    raw_dir: None,
                     file: "sym.lock".to_owned(),
                     command: vec![fail_script.clone()],
                     env: Vec::new(),
@@ -1939,6 +2209,7 @@ mod tests {
                     scan: RegenerateScanMode::Strict,
                 },
                 RegenerateRule {
+                    raw_dir: None,
                     file: "hard.lock".to_owned(),
                     command: vec![fail_script],
                     env: Vec::new(),
@@ -2022,5 +2293,88 @@ mod tests {
                 .any(|p| p.contains("no longer a regular file"))
         );
         assert!(cprobs.iter().any(|p| p.contains("press/press-source.toml")));
+    }
+
+    #[test]
+    fn directory_cleanup_rechecks_ownership_before_removing_anything() {
+        use super::{clear_generated_tree, directory_tree};
+
+        let (_td, root) = canonical_tempdir();
+        let old = "src/old/client";
+        let new = "src/new/client";
+        let generated = root.join(old).join("nested/code.py");
+        assert!(directory_tree(&root, old, true).expect("absent").is_empty());
+        write(&generated, "generated");
+        let plan = directory_tree(&root, old, false).expect("preflight");
+        let pending = root.join(old).join("late.py");
+        write(&pending, "unfinished work");
+        let error = clear_generated_tree(&root, old, new, &plan).expect_err("late file");
+        assert!(error.contains("changed after preflight"), "{error}");
+        assert!(generated.is_file() && pending.is_file());
+
+        let plan = directory_tree(&root, old, false).expect("new preflight");
+        fs::create_dir_all(root.join(new)).expect("occupied destination");
+        let error = clear_generated_tree(&root, old, new, &plan).expect_err("occupied");
+        assert!(error.contains("already exists"), "{error}");
+        assert!(generated.is_file() && pending.is_file());
+        fs::remove_dir(root.join(new)).expect("vacate");
+        clear_generated_tree(&root, old, new, &plan).expect("clear approved tree");
+        assert!(!root.join("src/old").exists());
+        assert!(root.join("src/new").is_dir());
+
+        write(&generated, "generated");
+        let sibling = root.join("src/old/keep.py");
+        write(&sibling, "handwritten");
+        let plan = directory_tree(&root, old, false).expect("preflight");
+        clear_generated_tree(&root, old, new, &plan).expect("clear with sibling");
+        assert!(sibling.is_file());
+        assert!(!generated.exists());
+    }
+
+    #[test]
+    fn directory_preflight_rejects_missing_files_links_and_git_visibility_inputs() {
+        let (_td, root) = canonical_tempdir();
+        init_repo(&root);
+        let rel = "src/demo_widget/client";
+        let generated = root.join(rel).join("client.py");
+        write(&generated, "generated");
+        write(
+            &root.join("press/press-rules.toml"),
+            r#"
+            [[regenerate]]
+            dir = "src/{package_name}/client"
+            command = ["git", "version"]
+        "#,
+        );
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "seed"]);
+        let rules = crate::rebrand::rules::load_rules(&root)
+            .expect("rules")
+            .render_package_paths(&src_id())
+            .expect("render");
+        let problems = || {
+            preflight_regenerate_outputs(&root, &rules)
+                .expect("preflight")
+                .join("\n")
+        };
+        assert_eq!(problems(), "");
+        let dest = root.join("src/acme_tool/client");
+        fs::create_dir_all(&dest).expect("occupied");
+        let err = rules.regenerate[0]
+            .check_destination(&root, &BTreeMap::new(), &dst_id())
+            .expect_err("occupied");
+        assert!(err.to_string().contains("already exists on disk"), "{err}");
+
+        let alias = root.join("handwritten.py");
+        fs::hard_link(&generated, &alias).expect("hard link");
+        assert!(problems().contains("linked or special file"));
+        fs::remove_file(&alias).expect("unlink alias");
+        fs::remove_file(&generated).expect("missing tracked file");
+        assert!(problems().contains("missing or unsafe tracked path"));
+        write(&generated, "generated");
+        write(&root.join(rel).join(".gitignore"), "*.tmp\n");
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "keep ignore rules"]);
+        assert!(problems().contains("active Git visibility input"));
     }
 }

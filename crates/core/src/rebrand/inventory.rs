@@ -1689,6 +1689,14 @@ pub fn core_excludes_from_snapshot(snapshot: &SurfaceSnapshot) -> Option<&Path> 
         .map(|v| v.path.as_path())
 }
 
+// Directory exclusions carry a trailing slash so siblings with a shared prefix remain visible.
+fn covers_path(paths: &BTreeSet<String>, posix: &str) -> bool {
+    paths.contains(posix)
+        || posix
+            .match_indices('/')
+            .any(|(i, _)| paths.contains(&posix[..=i]))
+}
+
 fn is_entry_excluded(
     entry: &SurfaceEntry,
     exclude_files: &BTreeSet<String>,
@@ -1696,7 +1704,7 @@ fn is_entry_excluded(
     root_control: &BTreeSet<String>,
 ) -> bool {
     let posix = entry.rel_posix();
-    if root_control.contains(&posix) || exclude_files.contains(&posix) {
+    if root_control.contains(&posix) || covers_path(exclude_files, &posix) {
         return true;
     }
     entry.rel.components().any(|c| {
@@ -1793,7 +1801,7 @@ pub fn select_verifier_entries(
         .filter(|e| {
             let posix = e.rel_posix();
             !root_control.contains(&posix)
-                && !exempt_paths.contains(&posix)
+                && !covers_path(exempt_paths, &posix)
                 && !e.rel.components().any(|c| {
                     c.as_os_str()
                         .to_str()

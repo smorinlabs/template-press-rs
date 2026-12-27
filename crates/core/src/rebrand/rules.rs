@@ -87,6 +87,7 @@ const ROOT_KEYS: &[&str] = &[
 const REPLACE_KEYS: &[&str] = &["pattern", "files", "paths", "content", "reason"];
 const CARGO_SPLIT_KEYS: &[&str] = &["role", "package_files", "identifier_files"];
 const REGENERATE_KEYS: &[&str] = &[
+    "dir",
     "file",
     "command",
     "env",
@@ -223,6 +224,8 @@ pub struct CargoSplit {
 /// One declared `[[regenerate]]` rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegenerateRule {
+    /// Original directory template for a directory output. None for a file.
+    pub raw_dir: Option<String>,
     /// Canonical POSIX relative path in source coordinates.
     pub file: String,
     /// Exact argv to execute (no shell).
@@ -1004,6 +1007,160 @@ fn parse_cargo_splits(raw: Option<&Value>) -> Result<Vec<CargoSplit>, Validation
     Ok(splits)
 }
 
+const PACKAGE: &str = "{package_name}";
+
+fn validate_placeholder(path: &str) -> Result<(), ValidationError> {
+    if path.replace(PACKAGE, "").contains(['{', '}']) {
+        return Err(ValidationError::new(format!(
+            "{RULES_REL}: unknown or malformed placeholder in {path:?}. Only {PACKAGE} is supported"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_output(path: &str, dir: bool) -> Result<(), ValidationError> {
+    validate_placeholder(path)?;
+    reject_reserved("[[regenerate]]", path)?;
+    if dir
+        && (path.contains(['*', '?', '[', ']'])
+            || ROOT_CONTROL.iter().any(|p| path_at_or_below(p, path)))
+    {
+        return Err(ValidationError::new(format!(
+            "{RULES_REL}: unsafe regeneration directory {path:?}"
+        )));
+    }
+    Ok(())
+}
+
+impl RegenerateRule {
+    /// Compose an ancestor rename with package placeholders that did not move.
+    pub fn destination(&self, moved: &str, dest: &Identity) -> Result<String, ValidationError> {
+        let Some(raw) = &self.raw_dir else {
+            return Ok(moved.to_owned());
+        };
+        let parts: Vec<_> = raw
+            .split('/')
+            .zip(self.file.split('/'))
+            .zip(moved.split('/'))
+            .map(|((template, old), current)| {
+                if old == current && template.contains(PACKAGE) {
+                    template.replace(PACKAGE, &dest.package_name)
+                } else {
+                    current.to_owned()
+                }
+            })
+            .collect();
+        if parts.len() != raw.split('/').count() || parts.len() != moved.split('/').count() {
+            return Err(ValidationError::new("regeneration directory changed depth"));
+        }
+        let out = declared_rel_path_str("[[regenerate]] dir", &parts.join("/"))?;
+        validate_output(&out, true)?;
+        Ok(out)
+    }
+}
+
+impl Rules {
+    /// Render the selected rules with the current package, leaving the rules file reusable.
+    pub fn render_package_paths(mut self, source: &Identity) -> Result<Self, ValidationError> {
+        let render = |path: &str| {
+            declared_rel_path_str(
+                "regeneration path",
+                &path.replace(PACKAGE, &source.package_name),
+            )
+        };
+        self.exclude_files = self
+            .exclude_files
+            .iter()
+            .map(|s| {
+                if s.contains(PACKAGE) {
+                    render(s)
+                } else {
+                    Ok(s.clone())
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        for rule in &mut self.regenerate {
+            rule.file = render(&rule.file)?;
+            validate_output(&rule.file, rule.raw_dir.is_some())?;
+        }
+        let platforms = Platform::all_set();
+        let regen: Vec<_> = self
+            .regenerate
+            .iter()
+            .map(|r| (r.clone(), platforms.clone()))
+            .collect();
+        let edits: Vec<_> = self
+            .edit
+            .iter()
+            .map(|r| (r.clone(), platforms.clone()))
+            .collect();
+        let resets: Vec<_> = self
+            .reset
+            .iter()
+            .map(|r| (r.clone(), platforms.clone()))
+            .collect();
+        let remove: Vec<_> = self
+            .remove
+            .iter()
+            .cloned()
+            .map(RemoveKind::File)
+            .chain(self.remove_dirs.iter().cloned().map(RemoveKind::Dir))
+            .map(|r| (r, platforms.clone()))
+            .collect();
+        validate_writer_overlaps(&regen, &resets, &remove, &edits)?;
+        validate_exclude_membership(
+            &regen,
+            &resets,
+            &edits,
+            &self.exclude_files,
+            &self.exclude_dirs,
+        )?;
+        for r in self.regenerate.iter().filter(|r| r.raw_dir.is_some()) {
+            self.exclude_files.insert(format!("{}/", r.file));
+        }
+        Ok(self)
+    }
+
+    /// Report tracked generated BAML clients that would otherwise be text-rewritten.
+    pub fn baml_problems(
+        &self,
+        source: &Identity,
+        snapshot: &super::inventory::SurfaceSnapshot,
+    ) -> Vec<String> {
+        let mut problems = Vec::new();
+        for path in super::inventory::tracked_path_strings(snapshot) {
+            let Some((dir, marker)) = path.rsplit_once('/') else {
+                continue;
+            };
+            if posix_basename(dir) != "baml_client" {
+                continue;
+            }
+            let command = match marker {
+                "inlinedbaml.py" => r#"["uv", "run", "--offline", "baml-cli", "generate"]"#,
+                "inlinedbaml.ts" => r#"["npx", "baml-cli", "generate"]"#,
+                _ => continue,
+            };
+            if self.regenerate.iter().any(|r| {
+                r.file == path || (r.raw_dir.is_some() && path_at_or_below(&path, &r.file))
+            }) || self.remove.iter().any(|r| r.file == path)
+                || self
+                    .remove_dirs
+                    .iter()
+                    .any(|r| path_at_or_below(&path, &r.dir))
+            {
+                continue;
+            }
+            let template = dir
+                .split('/')
+                .map(|s| if s == source.package_name { PACKAGE } else { s })
+                .collect::<Vec<_>>()
+                .join("/");
+            problems.push(format!("baml client {dir} has no [[regenerate]] declaration, so it would be text-rewritten. Review this command before adding it to {RULES_REL}:\n  [[regenerate]]\n  dir = {template:?}\n  command = {command}\n  verify_exempt = true\n  reason = \"BAML client, rebuilt from baml_src\""));
+        }
+        problems
+    }
+}
+
 fn parse_regenerate(
     tbl: &toml::Table,
 ) -> Result<(RegenerateRule, BTreeSet<Platform>), ValidationError> {
@@ -1014,7 +1171,18 @@ fn parse_regenerate(
             unknown.join(", ")
         )));
     }
-    let file = declared_rel_path("[[regenerate]] file", tbl.get("file"))?;
+    if tbl.contains_key("dir") == tbl.contains_key("file") {
+        return Err(ValidationError::new(format!(
+            "{RULES_REL}: [[regenerate]] requires exactly one of file or dir"
+        )));
+    }
+    let key = if tbl.contains_key("dir") {
+        "dir"
+    } else {
+        "file"
+    };
+    let file = declared_rel_path(&format!("[[regenerate]] {key}"), tbl.get(key))?;
+    validate_output(&file, key == "dir")?;
     reject_reserved("[[regenerate]]", &file)?;
     let command = parse_command(tbl, "[[regenerate]]", &file)?;
     let env = parse_env(tbl, "[[regenerate]]", &file)?;
@@ -1066,6 +1234,7 @@ fn parse_regenerate(
     let platforms = parse_platforms(tbl, "[[regenerate]]", &file)?;
     Ok((
         RegenerateRule {
+            raw_dir: (key == "dir").then(|| file.clone()),
             file,
             command,
             env,
@@ -1355,6 +1524,33 @@ fn validate_writer_overlaps(
     remove: &[(RemoveKind, BTreeSet<Platform>)],
     edit: &[(EditRule, BTreeSet<Platform>)],
 ) -> Result<(), ValidationError> {
+    for (rule, plats) in regenerate.iter().filter(|(rule, _)| rule.raw_dir.is_some()) {
+        let paths = regenerate
+            .iter()
+            .filter(|(r, _)| !std::ptr::eq(r, rule))
+            .map(|(r, p)| (&r.file, p))
+            .chain(edit.iter().map(|(r, p)| (&r.file, p)))
+            .chain(reset.iter().map(|(r, p)| (&r.file, p)))
+            .chain(remove.iter().map(|(r, p)| {
+                (
+                    match r {
+                        RemoveKind::File(f) => &f.file,
+                        RemoveKind::Dir(d) => &d.dir,
+                    },
+                    p,
+                )
+            }));
+        for (path, platforms) in paths {
+            if !plats.is_disjoint(platforms)
+                && (path_at_or_below(path, &rule.file) || path_at_or_below(&rule.file, path))
+            {
+                return Err(ValidationError::new(format!(
+                    "{RULES_REL}: regenerate dir {:?} and {path:?} overlap",
+                    rule.file
+                )));
+            }
+        }
+    }
     let mut seen_regen = BTreeMap::new();
     for (rule, plats) in regenerate {
         check_duplicate_target(&mut seen_regen, "[[regenerate]]", &rule.file, plats)?;
@@ -1550,6 +1746,7 @@ fn validate_exclude_membership(
 ) -> Result<(), ValidationError> {
     let mut paired_files: Vec<&str> = regenerate
         .iter()
+        .filter(|(r, _)| r.raw_dir.is_none())
         .map(|(r, _)| r.file.as_str())
         .chain(reset.iter().map(|(r, _)| r.file.as_str()))
         .collect();
@@ -1578,7 +1775,7 @@ fn validate_exclude_membership(
         .collect();
 
     for (rg, _) in regenerate {
-        if !exclude_files.contains(&rg.file) {
+        if rg.raw_dir.is_none() && !exclude_files.contains(&rg.file) {
             return Err(ValidationError::new(format!(
                 "{RULES_REL}: [[regenerate]] output {:?} must be listed in \
                  exclude_files (add it to [rules] extra_exclude_files) \u{2014} a \
@@ -1794,7 +1991,7 @@ fn parse_rules_file(target: &Path) -> Result<ParsedRules, ValidationError> {
     let bad_substring: Vec<&str> = substring_fields
         .iter()
         .map(String::as_str)
-        .filter(|f| !ALLOWED_PLACEHOLDERS.contains(f))
+        .filter(|f| !ALLOWED_PLACEHOLDERS.contains(f) && *f != "display_name_pascal")
         .collect();
     if !bad_substring.is_empty() {
         return Err(ValidationError::new(format!(
@@ -1828,6 +2025,14 @@ fn parse_rules_file(target: &Path) -> Result<ParsedRules, ValidationError> {
     let mut exclude_dirs = defaults.exclude_dirs;
     exclude_dirs.extend(parse_str_list(table, "extra_exclude_dirs", &[])?);
 
+    for f in &exclude_files {
+        validate_placeholder(f)?;
+    }
+    if exclude_dirs.iter().any(|d| d.contains(['{', '}'])) {
+        return Err(ValidationError::new(
+            "extra_exclude_dirs does not support placeholders",
+        ));
+    }
     validate_writer_overlaps(&regenerate, &reset, &remove, &edit)?;
     validate_exclude_membership(&regenerate, &reset, &edit, &exclude_files, &exclude_dirs)?;
 
@@ -2324,5 +2529,72 @@ mod tests {
                 "expected refusal for:\n{bad}"
             );
         }
+    }
+
+    #[test]
+    fn directory_rules_reject_ambiguous_or_unsafe_writers() {
+        for (fields, expected) in [
+            ("dir = 'client'\nfile = 'client/code.py'", "exactly one"),
+            ("dir = 'src/{unknown}'", "unknown or malformed placeholder"),
+            ("dir = 'build/*'", "unsafe regeneration directory"),
+            (
+                "dir = 'build'\n[[remove]]\nfile = 'build/manifest'\nreason = 'obsolete'",
+                "overlap",
+            ),
+            (
+                "dir = 'build'\n[[remove]]\ndir = 'build/sub'\nreason = 'obsolete'",
+                "overlap",
+            ),
+            (
+                "dir = 'build'\n[[edit]]\nfile = 'build/meta'\ncommand = ['git']\nexpect = 'ok'",
+                "overlap",
+            ),
+            (
+                "dir = 'build'\n[[reset]]\nfile = 'build/meta'\nstub = 'clean'",
+                "overlap",
+            ),
+        ] {
+            let (_td, root) =
+                write_rules(&format!("[[regenerate]]\ncommand = ['git']\n{fields}\n"));
+            let error = load_rules(&root).expect_err("unsafe writer").to_string();
+            assert!(error.contains(expected), "{fields}: {error}");
+        }
+        let (_td, root) = write_rules("[rules]\nextra_exclude_dirs = ['{package_name}']\n");
+        let error = load_rules(&root)
+            .expect_err("directory placeholder")
+            .to_string();
+        assert!(error.contains("does not support placeholders"), "{error}");
+    }
+
+    #[test]
+    fn directory_placeholder_composes_with_an_independent_parent_rename() {
+        let (_td, root) = write_rules(
+            r#"
+            [rules]
+            extra_exclude_files = ["src/{package_name}/cache.txt"]
+            [[regenerate]]
+            dir = "src/{package_name}/client"
+            command = ["git"]
+        "#,
+        );
+        let src = sample_identity();
+        let rules = load_rules(&root)
+            .expect("rules")
+            .render_package_paths(&src)
+            .expect("render");
+        assert!(
+            rules
+                .exclude_files
+                .contains("src/py_launch_blueprint/cache.txt")
+        );
+        let rule = &rules.regenerate[0];
+        let mut dst = src;
+        dst.package_name = "next_tool".to_owned();
+        assert_eq!(
+            rule.destination("lib/py_launch_blueprint/client", &dst)
+                .expect("compose"),
+            "lib/next_tool/client"
+        );
+        assert!(rule.destination("lib/client", &dst).is_err());
     }
 }

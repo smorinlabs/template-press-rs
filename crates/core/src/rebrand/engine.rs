@@ -1923,6 +1923,7 @@ mod tests {
             content: true,
         });
         rules.regenerate.push(RegenerateRule {
+            raw_dir: None,
             file: "Cargo.lock".to_owned(),
             command: vec!["cargo".to_owned(), "generate-lockfile".to_owned()],
             env: Vec::new(),

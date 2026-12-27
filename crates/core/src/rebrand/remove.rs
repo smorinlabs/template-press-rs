@@ -1869,6 +1869,7 @@ mod tests {
 
         let mut r_regen = r_dir.clone();
         r_regen.regenerate.push(RegenerateRule {
+            raw_dir: None,
             file: "hist/a.txt".to_owned(),
             command: vec!["true".to_owned()],
             env: Vec::new(),

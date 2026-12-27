@@ -154,7 +154,7 @@ fn detect_one(target: &Path, language: Language) -> Result<bool, ValidationError
             };
             let keys: &[&str] = match language {
                 Language::Python => &["project"],
-                Language::Rust => &["package", "workspace"],
+                Language::Rust => &["package", "project", "workspace"],
                 Language::Node => unreachable!(),
             };
             let mut found = false;

@@ -14,8 +14,8 @@ use regex::{Regex, RegexBuilder};
 use toml::{Table, Value};
 
 use super::cargo_manifest::{
-    DeclaredPath, DeclaredPathKind, auto_discovered_bins, cargo_manifest_files,
-    declared_cargo_paths, inferred_target_paths, named_target_files, read_cargo_facts,
+    DeclaredPath, cargo_manifest_files, declared_cargo_paths, inferred_target_paths,
+    read_cargo_facts,
 };
 use super::identity::{
     CARGO_BIN_ENV_TAG, CARGO_EXACT_PREFIX, CARGO_IDENT_PREFIX, DISPLAY_FORM_NAMES, Identity,
@@ -70,12 +70,8 @@ static MANIFEST_NAME_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?m)^[ \t]*name[ \t]*=[ \t]*["'][^"'\r\n]+["']"#).expect("valid name line regex")
 });
 
-const TARGET_DIRS: &[(&str, &str)] = &[
-    ("src/bin", "autobins"),
-    ("tests", "autotests"),
-    ("benches", "autobenches"),
-    ("examples", "autoexamples"),
-];
+#[path = "cargo_targets.rs"]
+mod cargo_targets;
 
 /// Error returned while compiling, validating, or revalidating a substitution table.
 #[non_exhaustive]
@@ -2448,48 +2444,6 @@ fn count_bin_env_tokens(text: &str, name: &str) -> usize {
     count
 }
 
-fn bin_env_splits(
-    target: &Path,
-    manifest: &str,
-    data: &Table,
-    plan: &RenamePlan,
-    new_texts: &[(String, String, String)],
-    rewritten: &BTreeSet<String>,
-) -> Vec<String> {
-    let base = posix_dirname(manifest);
-    let mut problems = Vec::new();
-    let dir_path = if base.is_empty() {
-        target.to_path_buf()
-    } else {
-        target.join(base)
-    };
-    for (name, rel) in auto_discovered_bins(&dir_path, data) {
-        let moved = plan.translate(&posix_join(base, &rel), None);
-        let moved_leaf = posix_basename(&moved);
-        let new_name = if rel.ends_with(".rs") {
-            moved_leaf.strip_suffix(".rs").unwrap_or(moved_leaf)
-        } else {
-            moved_leaf
-        };
-        for (path, old_text, new_text) in new_texts {
-            if count_bin_env_tokens(old_text, &name) != count_bin_env_tokens(new_text, new_name) {
-                let advice = if rewritten.contains(path) {
-                    "Declare a cargo_names table that names this binary, so the \
-                     press rewrites the binary and its tokens together"
-                } else {
-                    "The file is excluded from rewriting; remove the exclusion \
-                     or edit the token by hand"
-                };
-                problems.push(format!(
-                    "{path}: CARGO_BIN_EXE_{name} tokens would not match the binary, \
-                     which its file would name {new_name:?}. {advice}"
-                ));
-            }
-        }
-    }
-    problems
-}
-
 fn collect_parent_dirs(snapshot: &SurfaceSnapshot) -> BTreeSet<String> {
     let mut dirs = BTreeSet::new();
     for entry in &snapshot.entries {
@@ -2604,87 +2558,9 @@ fn opens_with(re: &Regex, code: &str, start: usize) -> bool {
 
 fn compiled_rust_files(
     target: &Path,
-    crates: &[(String, Table)],
+    mut queue: Vec<String>,
     files: &BTreeSet<String>,
 ) -> BTreeSet<String> {
-    let mut queue: Vec<String> = Vec::new();
-    for (manifest, parsed) in crates {
-        let directory = posix_dirname(manifest);
-        let package = parsed.get("package").and_then(Value::as_table);
-        if package.is_none() && !parsed.contains_key("project") {
-            continue;
-        }
-        let lib = parsed.get("lib").and_then(Value::as_table);
-        let bins = parsed.get("bin").and_then(Value::as_array);
-        let build = package.and_then(|p| p.get("build"));
-        let mut roots: Vec<&str> = Vec::new();
-        if build.and_then(Value::as_bool) != Some(false) && !build.is_some_and(Value::is_str) {
-            roots.push("build.rs");
-        }
-        let lib_has_path = lib.and_then(|l| l.get("path")).is_some_and(Value::is_str);
-        let autolib = package
-            .and_then(|p| p.get("autolib"))
-            .and_then(Value::as_bool);
-        if !lib_has_path && (lib.is_some() || autolib != Some(false)) {
-            roots.push("src/lib.rs");
-        }
-        let pkg_name = package.and_then(|p| p.get("name")).and_then(Value::as_str);
-        let claimed = bins.is_some_and(|arr| {
-            pkg_name.is_some_and(|pname| {
-                arr.iter().any(|b| {
-                    b.as_table().is_some_and(|t| {
-                        t.get("name").and_then(Value::as_str) == Some(pname)
-                            && t.contains_key("path")
-                    })
-                })
-            })
-        });
-        let autobins = package
-            .and_then(|p| p.get("autobins"))
-            .and_then(Value::as_bool);
-        let any_unpathed_bin = bins.is_some_and(|arr| {
-            arr.iter()
-                .any(|b| !b.as_table().is_some_and(|t| t.contains_key("path")))
-        });
-        if (autobins != Some(false) && !claimed) || any_unpathed_bin {
-            roots.push("src/main.rs");
-        }
-        for root in roots {
-            queue.push(posix_normpath(&posix_join(directory, root)));
-        }
-        for declared in declared_cargo_paths(parsed) {
-            if matches!(
-                declared.kind,
-                DeclaredPathKind::Target | DeclaredPathKind::Build
-            ) {
-                queue.push(posix_normpath(&posix_join(directory, &declared.value)));
-            }
-        }
-        for file in named_target_files(parsed) {
-            queue.push(posix_normpath(&posix_join(directory, &file)));
-        }
-        for &(sub, auto_key) in TARGET_DIRS {
-            if package
-                .and_then(|p| p.get(auto_key))
-                .and_then(Value::as_bool)
-                == Some(false)
-            {
-                continue;
-            }
-            let prefix = format!("{}/", posix_join(directory, sub));
-            for file in files {
-                if let Some(rest) = file.strip_prefix(&prefix) {
-                    let parts: Vec<&str> = rest.split('/').collect();
-                    if (parts.len() == 1 && rest.ends_with(".rs"))
-                        || (parts.len() == 2 && parts[1] == "main.rs")
-                    {
-                        queue.push(file.clone());
-                    }
-                }
-            }
-        }
-    }
-
     let mut reached = BTreeSet::new();
     while let Some(path) = queue.pop() {
         if !files.contains(&path) || !reached.insert(path.clone()) {
@@ -2719,8 +2595,7 @@ fn compiled_rust_files(
             }
             let value = &text[item.literal.content_start..item.literal.content_end];
             if item.kind == PathKind::Include
-                && (!value.ends_with(".rs")
-                    || opens_with(&DATA_INCLUDE_RE, &code, item.literal.start))
+                && opens_with(&DATA_INCLUDE_RE, &code, item.literal.start)
             {
                 continue;
             }
@@ -2832,16 +2707,17 @@ fn rust_source_path_splits(
             continue;
         }
         let line = line_of(text, old_item.literal.start);
+        let quoted = super::clean::py_repr(value);
         if value != new_value {
             problems.push(format!(
-                "{path}:{line}: the Rust path {value:?} would become {new_value:?}, \
+                "{path}:{line}: the Rust path {quoted} would become {new_value:?}, \
                  but the press would not move the file it names to match. Rename the \
                  file so a press moves it, add the shared name to keep_names, or edit \
                  the path by hand before pressing"
             ));
         } else {
             problems.push(format!(
-                "{path}:{line}: the Rust path {value:?} sits inside a renamed inline \
+                "{path}:{line}: the Rust path {quoted} sits inside a renamed inline \
                  module, but the press would not move the file it names to match. Rename \
                  the directory so a press moves it, add the shared name to keep_names, or \
                  edit the module by hand before pressing"
@@ -2988,8 +2864,17 @@ pub(crate) fn cargo_path_splits_with_snapshot(
     )?;
 
     let mut problems = Vec::new();
-    let mut crates: Vec<(String, Table)> = Vec::new();
-    for manifest in cargo_manifest_files(target)? {
+    let manifests = cargo_manifest_files(target)?;
+    let mut cargo = cargo_targets::Targets::new(
+        target,
+        &plan,
+        snapshot,
+        &removed_files,
+        &removed_dirs,
+        &manifests,
+    );
+    for manifest in &manifests {
+        let manifest = manifest.clone();
         if is_removed(&manifest, &removed_files, &removed_dirs) {
             continue;
         }
@@ -3011,15 +2896,12 @@ pub(crate) fn cargo_path_splits_with_snapshot(
         };
         let parsed: Table = toml::from_str(&text)
             .map_err(|err| ValidationError::new(format!("{manifest}: invalid TOML: {err}")))?;
-        problems.extend(bin_env_splits(
-            target, &manifest, &parsed, &plan, &new_texts, &rewritten,
-        ));
         let declared = declared_cargo_paths(&parsed);
         let new_parsed: Table = match toml::from_str(&new_text) {
             Ok(t) => t,
             Err(err) => {
                 problems.push(format!("{manifest}: the rewrite breaks its TOML: {err}"));
-                crates.push((manifest, parsed));
+
                 continue;
             }
         };
@@ -3031,7 +2913,7 @@ pub(crate) fn cargo_path_splits_with_snapshot(
             target.join(manifest_dir)
         };
         let inferred = inferred_target_paths(&parsed, &new_parsed, &dir_path);
-        crates.push((manifest.clone(), parsed));
+        problems.extend(cargo.check(&manifest, &parsed, &new_parsed, &new_texts, &rewritten));
         let Some(inferred_pairs) = inferred else {
             problems.push(format!(
                 "{manifest}: the rewrite changes its declared paths"
@@ -3075,9 +2957,9 @@ pub(crate) fn cargo_path_splits_with_snapshot(
         .filter(|e| e.worktree_kind == WorktreeKind::File)
         .map(SurfaceEntry::rel_posix)
         .collect();
-    let mut source_problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for path in &rewritten {
-        if !path.ends_with(".rs") || is_removed(path, &removed_files, &removed_dirs) {
+    let compiled = compiled_rust_files(target, cargo.roots, &files);
+    for path in rewritten.intersection(&compiled) {
+        if is_removed(path, &removed_files, &removed_dirs) {
             continue;
         }
         let Ok(bytes) = read_regular_nofollow(&target.join(path)) else {
@@ -3104,17 +2986,7 @@ pub(crate) fn cargo_path_splits_with_snapshot(
                 &directories,
                 &split_tokens,
             );
-            if !found.is_empty() {
-                source_problems.insert(path.clone(), found);
-            }
-        }
-    }
-    if !source_problems.is_empty() {
-        let compiled = compiled_rust_files(target, &crates, &files);
-        for (path, found) in source_problems {
-            if compiled.contains(&path) {
-                problems.extend(found);
-            }
+            problems.extend(found);
         }
     }
     Ok(problems)
@@ -3872,14 +3744,39 @@ pub fn check_target_keep_names_with_snapshot(
         }
     };
 
-    Ok(check_keep_surfaces(
+    let mut result = check_keep_surfaces(
         &surfaces,
         source,
         &rules.keep_names,
-        Some(rewritten),
+        Some(&rewritten),
         &dep_names,
         &cargo_dep_names,
-    ))
+    );
+    let mut config = super::verify_config::load_verify_config(target)?;
+    if source.display_name.is_some() {
+        config.fields.push("display_name".to_owned());
+    }
+    for field in &rules.substring_rewrite_fields {
+        if !config.fields.contains(field) {
+            config.fields.push(field.clone());
+        }
+    }
+    config
+        .substring_fields
+        .extend(rules.substring_rewrite_fields.iter().cloned());
+    let mut fields = super::verifier::changed_fields(
+        source,
+        destination,
+        &config.fields,
+        &config.substring_fields,
+    );
+    fields.retain(|(f, _)| !is_cargo_field(f) && !matches!(f.as_str(), "npm_name" | "cli_name"));
+    fields.sort_by_key(|(f, v)| (std::cmp::Reverse(v.len()), f.clone()));
+    fields.dedup();
+    result.undeclared.extend(super::keep_names::embedded_names(
+        &surfaces, &fields, &config, rules, &rewritten,
+    )?);
+    Ok(result)
 }
 
 /// Render, validate, and compile all rebrand mechanisms for one target into a [`SubstitutionTable`].
@@ -4373,6 +4270,7 @@ mod tests {
         write(
             &repo.join("crates/demo_widget/Cargo.toml"),
             "[package]\nname = \"demo_widget\"\nversion = \"0.1.0\"\n\
+             edition = \"2021\"\n\
              build = \"unmoved_demo_widget_build.rs\"\n\
              [[bin]]\nname = \"demo_widget_cli\"\n",
         );
@@ -5202,7 +5100,16 @@ mod tests {
             Some(&snap),
         )
         .expect("keep check with snapshot");
-        assert!(res.undeclared.is_empty());
+        let names: BTreeSet<_> = res
+            .undeclared
+            .iter()
+            .map(|item| item.token.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            BTreeSet::from(["demo_widget_out"]),
+            "only the absolute symlink has no rewrite row for its embedded name"
+        );
         assert!(res.stale.is_empty());
     }
 

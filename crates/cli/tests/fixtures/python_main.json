@@ -1,0 +1,103 @@
+{
+  "full-main": {
+    "files": {
+      ".gitignore": "target/\nCargo.lock\n",
+      "Cargo.toml": "[package]\nname = \"main\"\nversion = \"0.1.0\"\nedition = \"2021\"\nauthors = [\"Acme Author <acme@example.test>\"]\nrepository = \"https://github.com/acmelabs/acme-repo\"\n",
+      "README.md": "Run acmectl from main-repo.\n",
+      "press/press-source.toml": "[identity]\npackage_name = \"main\"\nrepo_name = \"main-repo\"\napp_name = \"acmectl\"\nauthor = \"Acme Author\"\nemail = \"acme@example.test\"\nowner = \"acmelabs\"\n[identity.cargo_names]\ncore = \"main\"\n",
+      "src/main.rs": "fn main() {}\n"
+    },
+    "answers": "[answers]\npackage_name = \"zeta\"\nrepo_name = \"zeta-repo\"\napp_name = \"zetactl\"\nauthor = \"Zeta Author\"\nemail = \"zeta@example.test\"\nowner = \"zetalabs\"\n[answers.cargo_names]\ncore = \"zeta\"\n",
+    "origin": "https://github.com/acmelabs/main-repo.git",
+    "expected": 2
+  },
+  "full-bin_file_onto_dir": {
+    "files": {
+      ".gitignore": "target/\nCargo.lock\n",
+      "Cargo.toml": "[package]\nname = \"acme-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\nauthors = [\"Acme Author <acme@example.test>\"]\nrepository = \"https://github.com/acmelabs/acme-repo\"\nautobins = false\n\n[[bin]]\nname = \"acme-cli\"\n",
+      "README.md": "Run acmectl from acme-repo acme_core.\n",
+      "press/press-source.toml": "[identity]\npackage_name = \"acme_core\"\nrepo_name = \"acme-repo\"\napp_name = \"acmectl\"\nauthor = \"Acme Author\"\nemail = \"acme@example.test\"\nowner = \"acmelabs\"\n[identity.cargo_names]\ncore = \"acme-core\"\ncli = \"acme-cli\"\n",
+      "src/bin/acme-cli.rs": "fn main() {}\n",
+      "src/bin/zeta-cli/main.rs": "fn main() {}\n",
+      "src/lib.rs": "pub fn hi() -> &'static str {\n    \"hello\"\n}\n"
+    },
+    "answers": "[answers]\npackage_name = \"zeta_core\"\nrepo_name = \"zeta-repo\"\napp_name = \"zetactl\"\nauthor = \"Zeta Author\"\nemail = \"zeta@example.test\"\nowner = \"zetalabs\"\n[answers.cargo_names]\ncore = \"zeta-core\"\ncli = \"zeta-cli\"\n",
+    "origin": "https://github.com/acmelabs/acme-repo.git",
+    "expected": 2
+  },
+  "full-explicit": {
+    "files": {
+      ".gitignore": "target/\nCargo.lock\n",
+      "Cargo.toml": "[package]\nname = \"main\"\nversion = \"0.1.0\"\nedition = \"2021\"\nauthors = [\"Acme Author <acme@example.test>\"]\nrepository = \"https://github.com/acmelabs/acme-repo\"\n\n[[bin]]\nname = \"main\"\npath = \"src/main.rs\"\n",
+      "README.md": "Run acmectl from main-repo.\n",
+      "press/press-source.toml": "[identity]\npackage_name = \"main\"\nrepo_name = \"main-repo\"\napp_name = \"acmectl\"\nauthor = \"Acme Author\"\nemail = \"acme@example.test\"\nowner = \"acmelabs\"\n[identity.cargo_names]\ncore = \"main\"\n",
+      "src/main.rs": "fn main() {}\n"
+    },
+    "answers": "[answers]\npackage_name = \"zeta\"\nrepo_name = \"zeta-repo\"\napp_name = \"zetactl\"\nauthor = \"Zeta Author\"\nemail = \"zeta@example.test\"\nowner = \"zetalabs\"\n[answers.cargo_names]\ncore = \"zeta\"\n",
+    "origin": "https://github.com/acmelabs/main-repo.git",
+    "expected": 0
+  },
+  "baml-python": {
+    "files": {
+      ".gitignore": ".venv/\n__pycache__/\n",
+      "README.md": "# demo-widget\n\nCompress the archive before express delivery; do not let the pressure rise.\nRun `press --help`. Repo: https://github.com/demolabs/demo-widget\nMaintained by Demo Author <demo@example.com>.\n",
+      "baml_client/inlinedbaml.py": "_FILE_MAP = {\"clients.baml\": \"demo_widget\"}\n",
+      "baml_src/clients.baml": "client<llm> MainClient {\n  provider openai\n  options { model \"gpt-4o-mini\" }\n}\n",
+      "press/press-source.toml": "# press/press-source.toml \u2014 this repo's CURRENT identity (the FROM side\n# of a rebrand). Authoritative: press validates it against the repo\n# and refuses to run on mismatch. Commit this file.\n[identity]\npackage_name = \"demo_widget\"\nrepo_name = \"demo-widget\"\napp_name = \"press\"\nauthor = \"Demo Author\"\nemail = \"demo@example.com\"\nowner = \"demolabs\"\n",
+      "press_config.toml": "# press config for demo_widget\ntheme = \"dark\"\n",
+      "pyproject.toml": "[project]\nname = \"demo_widget\"\nversion = \"0.1.0\"\ndescription = \"Demo widget by Demo Author\"\nauthors = [{ name = \"Demo Author\", email = \"demo@example.com\" }]\nrequires-python = \">=3.12\"\n\n[project.scripts]\npress = \"demo_widget.cli:main\"\n",
+      "src/demo_widget/__init__.py": "\"\"\"demo_widget package.\"\"\"\n",
+      "src/demo_widget/cli.py": "\"\"\"demo_widget CLI (env prefix PRESS_*).\"\"\"\n\nimport os\n\n\ndef main() -> int:\n    level = os.environ.get(\"PRESS_LOG_LEVEL\", \"info\")\n    complete = os.environ.get(\"_PRESS_COMPLETE\")\n    print(f\"demo_widget cli level={level} complete={complete}\")\n    return 0\n"
+    },
+    "answers": "[answers]\npackage_name = \"potato_launcher\"\nrepo_name = \"potato-launcher\"\napp_name = \"potato\"\nauthor = \"Potato Farmer\"\nemail = \"potato@example.com\"\nowner = \"potatolabs\"\n",
+    "origin": "https://github.com/demolabs/demo-widget.git",
+    "expected": 2
+  },
+  "baml-node": {
+    "files": {
+      "baml_client/inlinedbaml.ts": "export const _FILE_MAP = { \"clients.baml\": \"demo_widget\" };\n",
+      "baml_src/clients.baml": "client<llm> MainClient {\n  provider openai\n  options { model \"gpt-4o-mini\" }\n}\n",
+      "package.json": "{\n  \"name\": \"demo-widget\",\n  \"version\": \"0.1.0\",\n  \"author\": \"Demo Author <demo@example.com>\"\n}\n",
+      "press/press-source.toml": "# press/press-source.toml \u2014 this repo's CURRENT identity (the FROM side\n# of a rebrand). Authoritative: press validates it against the repo\n# and refuses to run on mismatch. Commit this file.\n[identity]\npackage_name = \"demo_widget\"\nrepo_name = \"demo-widget\"\napp_name = \"press\"\nauthor = \"Demo Author\"\nemail = \"demo@example.com\"\nowner = \"demolabs\"\n"
+    },
+    "answers": "[answers]\npackage_name = \"potato_launcher\"\nrepo_name = \"potato-launcher\"\napp_name = \"potato\"\nauthor = \"Potato Farmer\"\nemail = \"potato@example.com\"\nowner = \"potatolabs\"\n",
+    "origin": "https://github.com/demolabs/demo-widget.git",
+    "expected": 2
+  },
+  "glued": {
+    "files": {
+      "README.md": "# Acme Widget\n",
+      "press/press-source.toml": "[identity]\npackage_name = \"acme_widget\"\nrepo_name = \"acme-widget\"\napp_name = \"acme\"\nauthor = \"Acme Author\"\nemail = \"acme@example.test\"\nowner = \"acmelabs\"\ndisplay_name = \"Acme Widget\"\n",
+      "pyproject.toml": "[project]\nname = \"acme_widget\"\nversion = \"0.1.0\"\nauthors = [{ name = \"Acme Author\", email = \"acme@example.test\" }]\n[project.scripts]\nacme = \"acme_widget:main\"\n",
+      "src/acme_widget/__init__.py": "\"\"\"Acme Widget.\"\"\"\ndef main() -> int:\n    return 0\n",
+      "src/acme_widget/config.py": "class AcmeWidgetConfig:\n    pass\n"
+    },
+    "answers": "[answers]\npackage_name = \"zeta_tool\"\nrepo_name = \"zeta-tool\"\napp_name = \"zeta\"\nauthor = \"Zeta Author\"\nemail = \"zeta@example.test\"\nowner = \"zetalabs\"\ndisplay_name = \"Zeta Tool\"\n",
+    "origin": "https://github.com/acmelabs/acme-widget.git",
+    "expected": 1
+  },
+  "declared": {
+    "files": {
+      "README.md": "# Acme Widget\n",
+      "press/press-rules.toml": "[rules]\nsubstring_rewrite_fields = [\"display_name_pascal\"]\n",
+      "press/press-source.toml": "[identity]\npackage_name = \"acme_widget\"\nrepo_name = \"acme-widget\"\napp_name = \"acme\"\nauthor = \"Acme Author\"\nemail = \"acme@example.test\"\nowner = \"acmelabs\"\ndisplay_name = \"Acme Widget\"\n",
+      "pyproject.toml": "[project]\nname = \"acme_widget\"\nversion = \"0.1.0\"\nauthors = [{ name = \"Acme Author\", email = \"acme@example.test\" }]\n[project.scripts]\nacme = \"acme_widget:main\"\n",
+      "src/acme_widget/__init__.py": "\"\"\"Acme Widget.\"\"\"\ndef main() -> int:\n    return 0\n",
+      "src/acme_widget/config.py": "class AcmeWidgetConfig:\n    pass\n"
+    },
+    "answers": "[answers]\npackage_name = \"zeta_tool\"\nrepo_name = \"zeta-tool\"\napp_name = \"zeta\"\nauthor = \"Zeta Author\"\nemail = \"zeta@example.test\"\nowner = \"zetalabs\"\ndisplay_name = \"Zeta Tool\"\n",
+    "origin": "https://github.com/acmelabs/acme-widget.git",
+    "expected": 0
+  },
+  "clean": {
+    "files": {
+      "README.md": "# Acme Widget\n",
+      "press/press-source.toml": "[identity]\npackage_name = \"acme_widget\"\nrepo_name = \"acme-widget\"\napp_name = \"acme\"\nauthor = \"Acme Author\"\nemail = \"acme@example.test\"\nowner = \"acmelabs\"\ndisplay_name = \"Acme Widget\"\n",
+      "pyproject.toml": "[project]\nname = \"acme_widget\"\nversion = \"0.1.0\"\nauthors = [{ name = \"Acme Author\", email = \"acme@example.test\" }]\n[project.scripts]\nacme = \"acme_widget:main\"\n",
+      "src/acme_widget/__init__.py": "\"\"\"Acme Widget.\"\"\"\ndef main() -> int:\n    return 0\n"
+    },
+    "answers": "[answers]\npackage_name = \"zeta_tool\"\nrepo_name = \"zeta-tool\"\napp_name = \"zeta\"\nauthor = \"Zeta Author\"\nemail = \"zeta@example.test\"\nowner = \"zetalabs\"\ndisplay_name = \"Zeta Tool\"\n",
+    "origin": "https://github.com/acmelabs/acme-widget.git",
+    "expected": 0
+  }
+}

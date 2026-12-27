@@ -23,6 +23,7 @@ pub const KNOWN_FIELDS: &[&str] = &[
     "owner",
     "app_name_upper",
     "display_name",
+    "display_name_pascal",
     "npm_name",
     "cli_name",
 ];

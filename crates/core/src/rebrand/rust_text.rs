@@ -160,11 +160,11 @@ struct DocLiteralsResult {
 }
 
 static CHAR_LITERAL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^'(?:\\u\{[0-9A-Fa-f_]+\}|\\x[0-9A-Fa-f]{2}|\\.|[^\\'\n])'")
+    Regex::new(r"^'(?:\\u\{[0-9A-Fa-f_]+\}|\\x[0-9A-Fa-f]{2}|\\.|[^\\'\r\n])'")
         .expect("valid char literal regex")
 });
 static CHAR_LITERAL_ANY_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"'(?:\\u\{[0-9A-Fa-f_]+\}|\\x[0-9A-Fa-f]{2}|\\.|[^\\'\n])'")
+    Regex::new(r"'(?:\\u\{[0-9A-Fa-f_]+\}|\\x[0-9A-Fa-f]{2}|\\.|[^\\'\r\n])'")
         .expect("valid char literal regex")
 });
 static FEATURE_BEFORE_RE: LazyLock<Regex> =
@@ -952,10 +952,17 @@ fn doc_lines(text: &str, mut start: usize, end: usize) -> Vec<Segment> {
     let mut out = Vec::new();
     while let Some(rel) = text[start..end].find('\n') {
         let nl = start + rel;
-        out.push((start, nl));
+        let end_of_line = nl - usize::from(nl > start && text.as_bytes()[nl - 1] == b'\r');
+        out.push((start, end_of_line));
         start = nl + 1;
     }
-    out.push((start, end));
+    let line_end = end
+        - usize::from(
+            end > start
+                && text.as_bytes()[end - 1] == b'\r'
+                && text.as_bytes().get(end) == Some(&b'\n'),
+        );
+    out.push((start, line_end));
     out
 }
 
@@ -1297,7 +1304,8 @@ pub fn compiled_markdown_lines(text: &str) -> BTreeSet<usize> {
     let mut loose = false;
     let mut unproven = false;
 
-    for (idx, line) in text.split('\n').enumerate() {
+    for (idx, raw) in text.split('\n').enumerate() {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
         let number = idx + 1;
         let body = line.trim_start_matches(' ');
         if unproven {

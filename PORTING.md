@@ -5,6 +5,30 @@ differences, and preserved quirks for the Rust port of
 `smorinlabs/template-press` (`v5.0.0`, commit `48628a0`, 24,383 LOC Python, 2,130 tests)
 per the `beautiful-rust` (`rust-port`) porting workflow.
 
+## Changes since Python 5.0.0
+
+The additional reference is `smorinlabs/template-press` at `96087a2`. Rust started at
+`smorinlabs/template-press-rs` commit `e81727e`. The original milestone log below records the
+earlier 5.0.0 port.
+
+| Python behavior                                                         | Rust implementation under `crates/core/src/rebrand`                | Regression coverage                                                                                                 |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Cargo source selection, implicit paths and binary environment variables | `cargo_manifest.rs`, `cargo_targets.rs`, `substitutions.rs`        | Offline metadata, inherited editions, ambiguous targets and explicit paths                                          |
+| Embedded identity names and PascalCase display names                    | `keep_names.rs`, `rules.rs`, `identity.rs`, `verifier.rs`          | Refusal before edits and successful `AcmeWidgetConfig` to `ZetaToolConfig` rewrite                                  |
+| Generated clients and reusable package paths                            | `rules.rs`, `inventory.rs`, `regen.rs`, `pathing.rs`, `receipt.rs` | Python and TypeScript BAML markers, directory replacement, untracked files, leaks, receipts and overlapping writers |
+
+Run `cargo test --locked -p template-press-cli --test acceptance` to exercise the CLI fixtures in
+`crates/cli/tests/acceptance.rs`. The offline suite needs no BAML installation. The separate live
+comparison used the Python tests in `tests/rebrand/test_baml_acceptance.py` with `baml-cli` 0.226.3.
+Those tests regenerate local examples without calling a model.
+
+Rust retains its stricter receipt check in `crates/cli/src/rebrand_cmd.rs`. A private verification
+sandbox must return success before Rust issues a receipt. Python's `_pressed_tree_fails_verify` in
+`src/template_press/rebrand/cli.py` allows exit code 2, which can mean a declared name is missing.
+For the Cargo comparisons, a separate Markdown file in each temporary Cargo fixture supplies the
+declared application name. This lets the tests reach Cargo validation and the final receipt check.
+The reference repository and the product rules are unchanged by that fixture adjustment.
+
 ## Status by Milestone
 
 | Milestone | Scope                                                                                                             | Status   |
@@ -85,7 +109,7 @@ per the `beautiful-rust` (`rust-port`) porting workflow.
 
 ## Deliberate Differences
 
-- **Binary name:** Ships primary binary `tpress` (matching Python `template-press`'s documented `tpress` alias) so it can run side-by-side with Python `press` during differential testing and benchmarking.
+- The Rust executable is `press`, declared in `crates/cli/Cargo.toml`. The Python reference at `96087a2` uses `tpress`.
 - **Platform support:** Full native support on Linux, macOS, and Windows (`x86_64-pc-windows-msvc`), all gated in CI and `cargo-dist` releases.
 - **Safety boundary:** Workspace enforces `unsafe_code = "forbid"` via `[workspace.lints.rust]`. POSIX no-follow descriptor operations (`openat`, `statat`, `fstat`, `readlinkat`, `fchmod`) and atomic no-replace renames (`renameat2` / `renameatx_np`) use `rustix`; Windows no-follow handle inspection (`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT`), reparse-point/junction guards, file-identity comparison (`BY_HANDLE_FILE_INFORMATION`), and atomic no-replace renames (`MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`) use `winapi-util` and `winsafe` with zero `unsafe` in workspace code.
 - **Linear-time matching:** Python `re` lookaround/backreference patterns are implemented via `regex` / `aho-corasick` plus explicit UTF-8/ASCII boundary helpers for guaranteed linear-time scanning.

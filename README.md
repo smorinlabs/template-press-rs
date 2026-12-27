@@ -1,8 +1,8 @@
 # `template-press` (`press`)
 
-A zero-`unsafe` Rust port of [`smorinlabs/template-press`](https://github.com/smorinlabs/template-press)
-(`v5.0.0`) delivering byte-for-byte behavioral parity with up to **9.6× faster `verify`** and
-**3.1× faster `--dry-run`** on large repositories.
+Template Press is a Rust port of [`smorinlabs/template-press`](https://github.com/smorinlabs/template-press).
+The original port targeted Python 5.0.0. [The porting ledger](PORTING.md) tracks subsequent changes
+and differences in verification behavior.
 
 ## Features
 
@@ -91,6 +91,36 @@ press rebrand --target /path/to/repo --config answers.toml --dry-run
 cargo build --release --locked --bin press
 ./target/release/press verify --target /path/to/repo --json
 ```
+
+## Rebranding generated clients
+
+If your template tracks `baml_client/inlinedbaml.py` or `baml_client/inlinedbaml.ts`, declare how
+to rebuild or remove it in `press/press-rules.toml`. Review the command before running
+`press rebrand`. A directory rule replaces the whole directory, including ignored files inside it.
+Keep hand-written code outside that directory.
+
+For a Python client generated inside the package, this rule follows the package through successive
+renames. It also rewrites a display name such as `Acme Widget` inside `AcmeWidgetConfig`.
+
+```toml
+[rules]
+substring_rewrite_fields = ["display_name_pascal"]
+
+[[regenerate]]
+dir = "src/{package_name}/baml_client"
+command = ["uv", "run", "--offline", "baml-cli", "generate"]
+verify_exempt = true
+reason = "BAML client rebuilt from baml_src"
+```
+
+`press verify` lists the exemption and never runs the generator. A real rebrand checks for dirty
+or untracked work before removing stale output. It scans every regenerated file for the old
+identity and records the source and destination directories in the receipt. The command must
+create the declared directory. A failed command or scan leaves no success receipt.
+
+For Cargo projects, `press` consults offline Cargo metadata when available and falls back to
+manifest rules. It refuses renames that break implicit entry points or create two source paths
+for the same target. Declare an explicit target path in `Cargo.toml` to resolve an ambiguity.
 
 ## Workspace layout
 
