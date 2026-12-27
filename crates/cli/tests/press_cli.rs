@@ -1119,7 +1119,7 @@ command = {exit1_cmd}
         ],
     );
     assert_eq!(rf_out.exit, Exit::Runtime);
-    assert!(rf_out.stderr.contains("lockfile regeneration failed"));
+    assert!(rf_out.stderr.contains("regeneration of gen.lock failed"));
 
     // 6. Post-command control-file tampering caught & restored -> exit 1.
     let tamper_repo = make_python_template(&base, "tamper_repo");

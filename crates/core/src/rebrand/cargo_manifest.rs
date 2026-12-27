@@ -3,9 +3,12 @@
 //! Ported from `template_press.rebrand.cargo_manifest`. Every manifest is read no-follow as
 //! regular UTF-8 and every workspace member is checked for containment before reading.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::{Read, Seek};
 use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use toml::{Table, Value};
 
@@ -14,6 +17,120 @@ use super::pathing::{fnmatch_case, posix_normpath};
 use super::safety::{
     assert_under_root, is_regular_lstat, read_regular_nofollow, resolve_path_non_strict,
 };
+
+pub(super) struct PackageTargets {
+    pub(super) roots: Vec<String>,
+    pub(super) bins: Vec<String>,
+    pub(super) edition: String,
+}
+
+pub(super) fn relative(root: &Path, raw: &str) -> Option<String> {
+    let rel = Path::new(raw).strip_prefix(root).ok()?;
+    if rel
+        .components()
+        .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(rel.to_str()?.replace('\\', "/"))
+}
+
+/// Query Cargo without building or resolving dependencies. The temporary file
+/// keeps a full pipe from blocking the timeout. Only accept in-tree packages.
+pub(super) fn metadata(target: &Path, manifest: &str) -> Option<BTreeMap<String, PackageTargets>> {
+    let root = super::safety::canonicalize_clean(target).ok()?;
+    let path = root.join(manifest);
+    if assert_under_root(&path, &root).is_err() || !is_regular_lstat(&path) {
+        return None;
+    }
+    let mut output = tempfile::tempfile().ok()?;
+    let mut cmd = Command::new("cargo");
+    cmd.env_clear();
+    for key in [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "SystemRoot",
+        "RUSTUP_HOME",
+        "RUSTUP_TOOLCHAIN",
+        "CARGO_HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    let mut child = cmd
+        .current_dir(&root)
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("CARGO_TERM_COLOR", "never")
+        .env("RUSTUP_AUTO_INSTALL", "0")
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--no-deps",
+            "--offline",
+            "--manifest-path",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(output.try_clone().ok()?)
+        .spawn()
+        .ok()?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if start.elapsed() < Duration::from_secs(10) => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    output.rewind().ok()?;
+    let json: serde_json::Value = serde_json::from_reader(output.take(16 * 1024 * 1024)).ok()?;
+    relative(&root, json.get("workspace_root")?.as_str()?)?;
+    let mut all = BTreeMap::new();
+    for pkg in json.get("packages")?.as_array()? {
+        let key = relative(&root, pkg.get("manifest_path")?.as_str()?)?;
+        let roots = pkg
+            .get("targets")?
+            .as_array()?
+            .iter()
+            .map(|item| relative(&root, item.get("src_path")?.as_str()?))
+            .collect::<Option<Vec<_>>>()?;
+        let bins = pkg
+            .get("targets")?
+            .as_array()?
+            .iter()
+            .filter(|t| {
+                t.get("kind")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|kinds| kinds.iter().any(|k| k == "bin"))
+            })
+            .map(|t| Some(t.get("name")?.as_str()?.to_owned()))
+            .collect::<Option<Vec<_>>>()?;
+        let edition = pkg.get("edition")?.as_str()?.to_owned();
+        all.insert(
+            key,
+            PackageTargets {
+                roots,
+                bins,
+                edition,
+            },
+        );
+    }
+    Some(all)
+}
 
 const MANIFEST: &str = "Cargo.toml";
 const DEPENDENCY_SECTIONS: &[&str] = &[
@@ -376,6 +493,9 @@ fn auto_bins(directory: &Path, claimed: &BTreeSet<String>) -> Vec<String> {
         let Some(name_str) = name.to_str() else {
             continue;
         };
+        if name_str.starts_with('.') {
+            continue;
+        }
         if ft.is_file() {
             if let Some(stem) = name_str.strip_suffix(".rs") {
                 let rel = format!("src/bin/{name_str}");
@@ -394,15 +514,43 @@ fn auto_bins(directory: &Path, claimed: &BTreeSet<String>) -> Vec<String> {
     stems
 }
 
-fn package_bins(directory: &Path, data: &Table, package: &Table, pkg_name: &str) -> Vec<String> {
+pub(super) fn edition<'a>(pkg: &'a Table, ws: Option<&'a Table>) -> &'a str {
+    match pkg.get("edition") {
+        Some(Value::String(e)) => e,
+        Some(Value::Table(t)) if t.get("workspace").and_then(Value::as_bool) == Some(true) => ws
+            .and_then(|w| w.get("edition"))
+            .and_then(Value::as_str)
+            .unwrap_or("2015"),
+        _ => "2015",
+    }
+}
+
+pub(super) fn auto_enabled(
+    data: &Table,
+    pkg: &Table,
+    section: &str,
+    flag: &str,
+    edition: &str,
+) -> bool {
+    pkg.get(flag)
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| edition != "2015" || !data.get(section).is_some_and(Value::is_array))
+}
+
+fn package_bins(
+    directory: &Path,
+    data: &Table,
+    package: &Table,
+    pkg_name: &str,
+    ws: Option<&Table>,
+) -> Vec<String> {
     let entries = bin_entries(data);
     let mut bins: Vec<String> = entries
         .iter()
         .filter_map(|e| opt_text(e.get("name")))
         .collect();
     let claimed = claimed_bin_paths(&entries);
-    let autobins_disabled = package.get("autobins").and_then(Value::as_bool) == Some(false);
-    if !autobins_disabled {
+    if auto_enabled(data, package, "bin", "autobins", edition(package, ws)) {
         let main_path = directory.join("src").join("main.rs");
         if is_regular_lstat(&main_path) && !claimed.contains("src/main.rs") {
             bins.push(pkg_name.to_owned());
@@ -415,10 +563,10 @@ fn package_bins(directory: &Path, data: &Table, package: &Table, pkg_name: &str)
 /// `(name, rel_path)` of each auto-discovered `src/bin` binary under `directory`.
 #[must_use]
 pub fn auto_discovered_bins(directory: &Path, data: &Table) -> Vec<(String, String)> {
-    let Some(package) = as_table(data.get("package")) else {
+    let Some(package) = as_table(data.get("package").or_else(|| data.get("project"))) else {
         return Vec::new();
     };
-    if package.get("autobins").and_then(Value::as_bool) == Some(false) {
+    if !auto_enabled(data, package, "bin", "autobins", edition(package, None)) {
         return Vec::new();
     }
     let claimed = claimed_bin_paths(&bin_entries(data));
@@ -688,7 +836,7 @@ pub fn declared_cargo_paths(data: &Table) -> Vec<DeclaredPath> {
             }
         }
     }
-    if let Some(package) = as_table(data.get("package")) {
+    if let Some(package) = as_table(data.get("package").or_else(|| data.get("project"))) {
         if let Some(build) = package.get("build").and_then(Value::as_str) {
             found.push(DeclaredPath {
                 kind: DeclaredPathKind::Build,
@@ -846,6 +994,7 @@ pub fn read_cargo_facts(target: &Path) -> Result<CargoFacts, ValidationError> {
         .cloned();
 
     let manifests = workspace_manifests(&root, root_data)?;
+    let targets = metadata(&root, MANIFEST).unwrap_or_default();
 
     let mut packages = Vec::new();
     let mut names = BTreeSet::new();
@@ -855,7 +1004,7 @@ pub fn read_cargo_facts(target: &Path) -> Result<CargoFacts, ValidationError> {
     let mut primary: Option<String> = None;
 
     for (directory, data) in &manifests {
-        let Some(package) = as_table(data.get("package")) else {
+        let Some(package) = as_table(data.get("package").or_else(|| data.get("project"))) else {
             continue;
         };
         let Some(name) = opt_text(package.get("name")) else {
@@ -872,8 +1021,17 @@ pub fn read_cargo_facts(target: &Path) -> Result<CargoFacts, ValidationError> {
         if let Some(lib_name) = as_table(data.get("lib")).and_then(|t| opt_text(t.get("name"))) {
             names.insert(lib_name);
         }
-        for bin in package_bins(directory, data, package, &name) {
-            bins.insert(bin);
+        let rel = rel_posix(&directory.join(MANIFEST), &root);
+        if let Some(found) = targets.get(&rel) {
+            bins.extend(found.bins.iter().cloned());
+        } else {
+            bins.extend(package_bins(
+                directory,
+                data,
+                package,
+                &name,
+                workspace_package.as_ref(),
+            ));
         }
         if author == (None, None) {
             author = parse_author(inherited_or_own(
@@ -979,7 +1137,7 @@ mod tests {
             &format!(
                 "{}[[bin]]\nname = \"declared\"\npath = \"./src/bin/one.rs\"\n\
                  [[bin]]\nname = \"mainbin\"\npath = \"src/main.rs\"\n",
-                pkg("acme-widget", "")
+                pkg("acme-widget", "edition = \"2021\"\n")
             ),
         );
         let claimed = read_cargo_facts(&dir).expect("claimed facts");

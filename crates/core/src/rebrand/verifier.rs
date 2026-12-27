@@ -387,20 +387,18 @@ fn rule_scan_specs(
     Ok(specs)
 }
 
-fn changed_fields(
+pub(crate) fn changed_fields(
     source: &Identity,
     dest: &Identity,
     fields: &[String],
     substring_fields: &BTreeSet<String>,
 ) -> Vec<(String, String)> {
-    let src: BTreeMap<&str, String> = source.as_ordered_fields().into_iter().collect();
-    let dst: BTreeMap<&str, String> = dest.as_ordered_fields().into_iter().collect();
     let mut changed = Vec::new();
     for f in fields {
-        if let (Some(sv), Some(dv)) = (src.get(f.as_str()), dst.get(f.as_str()))
+        if let (Some(sv), Some(dv)) = (source.field_value(f), dest.field_value(f))
             && sv != dv
         {
-            changed.push((f.clone(), sv.clone()));
+            changed.push((f.clone(), sv));
         }
     }
     let mut hunted: BTreeSet<String> = changed

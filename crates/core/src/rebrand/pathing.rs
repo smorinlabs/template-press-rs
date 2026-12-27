@@ -369,7 +369,10 @@ pub fn exempt_regenerated_paths(
 ) -> Result<Vec<(String, String)>, ValidationError> {
     let mut outputs = Vec::new();
     for rule in &rules.regenerate {
-        let translated = translate_path(&rule.file, renamed)?;
+        let mut translated = translate_path(&rule.file, renamed)?;
+        if rule.raw_dir.is_some() {
+            translated.push('/');
+        }
         if rule.verify_exempt {
             outputs.push((
                 translated,

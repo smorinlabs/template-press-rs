@@ -41,6 +41,9 @@ pub struct UndeclaredName {
     pub where_found: String,
     /// Source identity field name (`"npm_name"`, `"cli_name"`, or a `cargo_*` tag).
     pub field: String,
+    /// Source spelling of a core field embedded in a longer identifier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
     /// Observed undeclared token string.
     pub token: String,
 }
@@ -769,6 +772,7 @@ where
                 {
                     undeclared_order.push(key);
                     slot.insert(UndeclaredName {
+                        value: None,
                         path: path.clone(),
                         where_found: where_found.clone(),
                         field: field.to_owned(),
@@ -804,6 +808,7 @@ where
                     {
                         undeclared_order.push(key);
                         slot.insert(UndeclaredName {
+                            value: None,
                             path: "package.json".to_owned(),
                             where_found: "content".to_owned(),
                             field: field.clone(),
@@ -844,6 +849,7 @@ where
                     {
                         undeclared_order.push(key);
                         slot.insert(UndeclaredName {
+                            value: None,
                             path: "Cargo.toml".to_owned(),
                             where_found: "content".to_owned(),
                             field: field.clone(),
@@ -875,16 +881,55 @@ pub fn render_undeclared(findings: &[UndeclaredName], source: &Identity) -> Stri
     } else {
         "npm_name or cli_name"
     };
-    let mut lines = vec![format!(
-        "error: {} undeclared name(s) contain a declared {declared}; nothing written, no receipt.",
-        findings.len()
-    )];
+    let mut lines = if findings.iter().all(|item| item.value.is_some()) {
+        vec![
+            "error: source names would survive inside identifiers. Nothing written, no receipt."
+                .to_owned(),
+        ]
+    } else {
+        vec![format!(
+            "error: {} undeclared name(s) contain a declared {declared}; nothing written, no receipt.",
+            findings.len()
+        )]
+    };
     for item in findings.iter().take(REPORT_LIMIT) {
         let path = if item.path.chars().all(is_python_printable) {
             item.path.clone()
         } else {
             format!("{:?}", item.path)
         };
+        if let Some(value) = &item.value {
+            let token = &item.token;
+            lines.push(format!(
+                "error: {path}: {token} extends {} {}",
+                item.field,
+                json_quote_str(value)
+            ));
+            let suggestion = match item.field.as_str() {
+                "display_name" => token
+                    .contains(&display_forms(value).pascal)
+                    .then_some("display_name_pascal"),
+                f if token.contains(value) => Some(f),
+                "app_name" if token.contains(&source.app_name_upper()) => Some("app_name_upper"),
+                _ => None,
+            };
+            if let Some(field) = suggestion {
+                lines.push(format!(
+                    "  rewrite it:  substring_rewrite_fields = [\"{field}\"]"
+                ));
+            }
+            if !is_identity_spelling(token, &identity)
+                && contained_source_name(token, source).is_none()
+            {
+                let prefix = if suggestion.is_some() { "or " } else { "" };
+                lines.push(format!("  {prefix}keep it:  {}", keep_line(token)));
+            } else {
+                lines.push(
+                    "  this token cannot be kept. Rename it or add a [[replace]] rule.".to_owned(),
+                );
+            }
+            continue;
+        }
         lines.push(format!("  [{}] {path}: {}", item.where_found, item.token));
         if is_identity_spelling(&item.token, &identity) {
             lines.push(
@@ -923,6 +968,125 @@ pub fn render_stale(names: &[String]) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// Use the verifier's broader boundaries to catch identifiers the rewrite pass
+/// would leave behind. Keep spans and replacement literals are file-relative,
+/// including literals spanning multiple lines.
+#[cfg(feature = "config")]
+pub(crate) fn embedded_names(
+    surfaces: &[(String, String, String)],
+    fields: &[(String, String)],
+    config: &super::verify_config::VerifyConfig,
+    rules: &super::rules::Rules,
+    rewritten: &impl Fn(&str, &str, &str) -> RewrittenForms,
+) -> Result<Vec<UndeclaredName>, ValidationError> {
+    use super::verifier::Finding;
+    let mut hits = Vec::new();
+    let mut texts = BTreeMap::new();
+    let patterns: Vec<_> = fields
+        .iter()
+        .filter_map(|(field, value)| {
+            let mode = if config.substring_fields.contains(field) {
+                MatchMode::Substring
+            } else {
+                MatchMode::Boundary
+            };
+            Some((field, value, mode, build_matcher_regex(value, mode)?))
+        })
+        .collect();
+    for (path, place, text) in surfaces {
+        if path.split('/').any(|p| rules.verify_ignore.contains(p))
+            || !patterns.iter().any(|(_, _, _, re)| re.is_match(text))
+        {
+            continue;
+        }
+        let forms = rewritten(path, place, text);
+        let kept = kept_spans(text, &rules.keep_names);
+        let mut occupied = literal_spans(text, &forms.literals);
+        for row in &forms.matchers {
+            match row {
+                RowTokenMatcher::Substring { value } => {
+                    occupied.extend(text.match_indices(value).map(|(i, v)| (i, i + v.len())))
+                }
+                RowTokenMatcher::Conservative { field, value } => {
+                    let mut pos = 0;
+                    while let Some((start, end)) = find_token_span_from(text, field, value, pos)? {
+                        occupied.push((start, end));
+                        pos = end.max(pos + 1);
+                    }
+                }
+            }
+        }
+        occupied.sort_unstable();
+        let mut limit = 0;
+        for (_, end) in &mut occupied {
+            limit = limit.max(*end);
+            *end = limit;
+        }
+        let content = place == "content";
+        if content {
+            texts.insert(path.as_str(), text.as_str());
+        }
+        for &(field, value, mode, ref re) in &patterns {
+            for (start, end) in find_outside_kept_compiled(text, mode, re, &kept) {
+                let idx = occupied.partition_point(|&(lo, _)| lo <= start);
+                if idx > 0 && occupied[idx - 1].1 >= end {
+                    continue;
+                }
+                let (mut left, mut right) = (start, end);
+                while left > 0 && is_name_byte(text.as_bytes()[left - 1]) {
+                    left -= 1;
+                }
+                while right < text.len() && is_name_byte(text.as_bytes()[right]) {
+                    right += 1;
+                }
+                if (left, right) == (start, end) {
+                    continue;
+                }
+                let token = &text[left..right];
+                if place == "path" && text.starts_with("press/") && left == 0 {
+                    continue;
+                }
+                let line =
+                    content.then(|| text[..start].bytes().filter(|&b| b == b'\n').count() + 1);
+                hits.push(Finding {
+                    path: path.clone(),
+                    field: field.clone(),
+                    value: value.clone(),
+                    where_kind: place.clone(),
+                    line,
+                    col: Some(start),
+                    context: token.to_owned(),
+                    note: None,
+                });
+            }
+        }
+    }
+    let (visible, _) = super::ignores::apply_ignores(
+        &hits,
+        &config.ignores,
+        |p| Ok(p.to_owned()),
+        |p, n| {
+            texts
+                .get(p)?
+                .lines()
+                .nth(n.checked_sub(1)?)
+                .map(str::to_owned)
+        },
+    )?;
+    let mut seen = BTreeSet::new();
+    Ok(visible
+        .into_iter()
+        .filter(|h| seen.insert((h.path.clone(), h.where_kind.clone(), h.context.clone())))
+        .map(|h| UndeclaredName {
+            path: h.path,
+            where_found: h.where_kind,
+            field: h.field,
+            value: Some(h.value),
+            token: h.context,
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -1260,6 +1424,7 @@ mod tests {
         // contained source name, and npm/cli-only header.
         let mut many: Vec<super::UndeclaredName> = (0..22)
             .map(|i| super::UndeclaredName {
+                value: None,
                 path: if i == 0 {
                     "bad\x07path".to_owned()
                 } else {

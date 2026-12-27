@@ -160,6 +160,12 @@ fn preflight(
         return Ok((problems, honored));
     }
     let mut needles: Vec<(&str, &str)> = Vec::new();
+    let pascal = source.field_value("display_name_pascal");
+    if substring_fields.contains("display_name_pascal")
+        && let Some(ref name) = pascal
+    {
+        needles.push(("display_name_pascal", name));
+    }
     if check_display_name && let Some(ref display) = source.display_name {
         needles.push(("display_name", display.as_str()));
     }
@@ -180,6 +186,8 @@ fn preflight(
     if check_display_name
         && let Some(ref display) = source.display_name
         && absent_set.contains("display_name")
+        && (!substring_fields.contains("display_name_pascal")
+            || absent_set.contains("display_name_pascal"))
     {
         problems.push(format!(
             "declared display_name {} not found in target \u{2014} stale or mistyped?",
@@ -281,7 +289,10 @@ fn restage_sandbox(sandbox: &Path) -> Result<()> {
 
 #[derive(Serialize)]
 struct ExemptEntry<'a> {
-    file: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dir: Option<&'a str>,
     reason: &'a str,
 }
 
@@ -427,7 +438,7 @@ pub fn run_verify_with_sync(
 
     let preflight_out = (|| -> Result<_> {
         let selected = load_selected_rules(&target, None)?;
-        let rules = selected.rules;
+        let rules = selected.rules.render_package_paths(&source)?;
         let remove_files: Vec<&str> = rules.remove.iter().map(|r| r.file.as_str()).collect();
         let languages = check_target_languages(&target, rules.languages.as_deref(), &remove_files)?;
         let cfg = load_verify_config(&target)?;
@@ -697,7 +708,11 @@ pub fn run_verify_with_sync(
         let forward_map = build_forward_map(&report.renamed);
         let mut exempt = Vec::with_capacity(raw_exempt.len());
         for (file, reason) in raw_exempt {
-            let src_file = forward_map(&file)?;
+            let src_file = if let Some(dir) = file.strip_suffix('/') {
+                format!("{}/", forward_map(dir)?)
+            } else {
+                forward_map(&file)?
+            };
             exempt.push((src_file, reason));
         }
 
@@ -759,7 +774,11 @@ pub fn run_verify_with_sync(
                 .map(|(l, r)| [l.as_str(), r.as_str()]),
             exempt: exempt
                 .iter()
-                .map(|(file, reason)| ExemptEntry { file, reason })
+                .map(|(file, reason)| ExemptEntry {
+                    file: (!file.ends_with('/')).then_some(file.as_str()),
+                    dir: file.strip_suffix('/'),
+                    reason,
+                })
                 .collect(),
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {

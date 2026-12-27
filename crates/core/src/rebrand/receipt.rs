@@ -48,6 +48,8 @@ pub struct OriginDecision {
 pub struct ReceiptData<'a> {
     /// `(file, resolved_argv)` rows for `[[press.regenerate]]`.
     pub regenerations: &'a [(String, Vec<String>)],
+    /// Directory outputs as (destination, source, resolved command, exemption reason).
+    pub regenerate_dirs: &'a [(String, String, Vec<String>, String)],
     /// Declared `[[reset]]` source paths for `[[press.reset]]`.
     pub resets: &'a [String],
     /// `(file, reason)` rows for `[[press.remove]]`.
@@ -550,6 +552,21 @@ fn render_receipt(
         lines.push("[[press.regenerate]]".to_owned());
         lines.push(format!("file = {}", toml_string(file)));
         lines.push(format!("argv = [{}]", rendered_argv.join(", ")));
+    }
+    for (dir, source_dir, argv, reason) in data.regenerate_dirs {
+        let args: Vec<_> = argv.iter().map(|a| toml_string(a)).collect();
+        lines.push(String::new());
+        lines.push("[[press.regenerate_dir]]".to_owned());
+        lines.push(format!("dir = {}", toml_string(dir)));
+        lines.push(format!("source_dir = {}", toml_string(source_dir)));
+        lines.push(format!("argv = [{}]", args.join(", ")));
+        if !reason.is_empty() {
+            lines.push(format!("reason = {}", toml_string(reason)));
+            lines.push(String::new());
+            lines.push("[[press.exempt]]".to_owned());
+            lines.push(format!("dir = {}", toml_string(dir)));
+            lines.push(format!("reason = {}", toml_string(reason)));
+        }
     }
     for file in data.resets {
         lines.push(String::new());
@@ -1110,6 +1127,7 @@ mod tests {
         };
         let data = ReceiptData {
             regenerations: &regens,
+            regenerate_dirs: &[],
             resets: &resets,
             removals: &removals,
             exempt: &exempt,

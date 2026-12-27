@@ -1363,6 +1363,7 @@ serde = "1"
         regen_rules
             .regenerate
             .push(crate::rebrand::rules::RegenerateRule {
+                raw_dir: None,
                 file: "Cargo.lock".to_owned(),
                 command: vec!["cargo".to_owned(), "generate-lockfile".to_owned()],
                 reason: "r".to_owned(),

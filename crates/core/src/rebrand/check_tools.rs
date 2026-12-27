@@ -50,7 +50,34 @@ pub fn check_tools_report(
             };
         }
     };
-    let rules = &selected.rules;
+    let mut rules = selected.rules;
+    if rules
+        .regenerate
+        .iter()
+        .any(|r| r.file.contains("{package_name}"))
+        || rules
+            .exclude_files
+            .iter()
+            .any(|f| f.contains("{package_name}"))
+    {
+        let rendered = super::press_config::load_source_config(&resolved_target, None)
+            .map_err(|e| e.to_string())
+            .and_then(|src| {
+                src.ok_or_else(|| "press/press-source.toml required for {package_name}".to_owned())
+            })
+            .and_then(|src| rules.render_package_paths(&src).map_err(|e| e.to_string()));
+        match rendered {
+            Ok(r) => rules = r,
+            Err(err) => {
+                return CheckToolsReport {
+                    exit_code: 2,
+                    stdout_lines: Vec::new(),
+                    stderr_error: Some(format!("error: {err}")),
+                };
+            }
+        }
+    }
+    let rules = &rules;
     let mut missing = 0usize;
     let mut reports = vec![format!("Platform: {}", selected.platform.as_str())];
 

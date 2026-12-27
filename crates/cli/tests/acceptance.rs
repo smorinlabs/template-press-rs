@@ -800,3 +800,267 @@ display_name = "Acme Tool"
     let post_json: Value = serde_json::from_str(post.stdout.trim()).expect("post json");
     assert_eq!(post_json["verified"], Value::Bool(true));
 }
+
+/// Differential fixtures from the Python reference at 96087a2. Success must
+/// leave a receipt and a usable Cargo manifest. Rejection must be write-free.
+fn reference_fixture(name: &str) -> (TempDir, PathBuf, PathBuf, u64) {
+    let cases: Value =
+        serde_json::from_str(include_str!("fixtures/python_main.json")).expect("fixtures");
+    let case = &cases[name];
+    let (td, base) = canonical_tempdir();
+    let repo = base.join("fixture");
+    let (owner, project) = case["origin"]
+        .as_str()
+        .expect("origin")
+        .trim_start_matches("https://github.com/")
+        .trim_end_matches(".git")
+        .split_once('/')
+        .expect("project");
+    init_repo(&repo, owner, project);
+    for (path, contents) in case["files"].as_object().expect("files") {
+        write_file(&repo.join(path), contents.as_str().expect("text"));
+    }
+    commit_all(&repo, "seed fixture");
+    write_file(
+        &base.join("answers.toml"),
+        case["answers"].as_str().expect("answers"),
+    );
+    (td, base, repo, case["expected"].as_u64().expect("status"))
+}
+
+fn python_main_case(name: &str) {
+    let (_td, base, repo, expected) = reference_fixture(name);
+    let out = run_press(
+        &base,
+        &["rebrand", "--target", "fixture", "--config", "answers.toml"],
+    );
+    assert_eq!(
+        u64::from(out.exit.code()),
+        expected,
+        "{name}: {} {}",
+        out.stdout,
+        out.stderr
+    );
+    assert_eq!(
+        repo.join("press/press-receipt.toml").is_file(),
+        expected == 0,
+        "receipt must match success for {name}"
+    );
+    if expected != 0 {
+        let status = Command::new("git")
+            .current_dir(&repo)
+            .args(["status", "--porcelain", "-uall"])
+            .output()
+            .expect("git status");
+        assert!(
+            status.status.success() && status.stdout.is_empty(),
+            "{name}: {status:?}"
+        );
+    }
+    if repo.join("Cargo.toml").exists() {
+        let metadata = Command::new("cargo")
+            .current_dir(&repo)
+            .args([
+                "metadata",
+                "--format-version",
+                "1",
+                "--no-deps",
+                "--offline",
+            ])
+            .output()
+            .expect("cargo");
+        assert!(
+            metadata.status.success(),
+            "{}",
+            String::from_utf8_lossy(&metadata.stderr)
+        );
+    }
+    if name == "declared" {
+        assert!(
+            fs::read_to_string(repo.join("src/zeta_tool/config.py"))
+                .expect("config")
+                .contains("class ZetaToolConfig:"),
+            "expected the display name inside the class to be rewritten"
+        );
+    }
+}
+
+#[test]
+fn python_main_conventional_cargo_root_rename_is_refused() {
+    python_main_case("full-main");
+}
+#[test]
+fn python_main_inferred_target_two_candidate_collision_is_refused() {
+    python_main_case("full-bin_file_onto_dir");
+}
+#[test]
+fn python_main_explicit_path_presses() {
+    python_main_case("full-explicit");
+}
+
+#[test]
+fn missing_app_name_after_cargo_rename_withholds_receipt() {
+    let (_td, base, repo, _) = reference_fixture("full-explicit");
+    write_file(&repo.join("README.md"), "# main-repo\n");
+    commit_all(&repo, "omit application name");
+    let out = run_press(
+        &base,
+        &["rebrand", "--target", "fixture", "--config", "answers.toml"],
+    );
+    assert_eq!(out.exit, Exit::Runtime, "{} {}", out.stdout, out.stderr);
+    assert!(
+        out.stderr.contains("undiscoverable and absent"),
+        "{}",
+        out.stderr
+    );
+    assert!(repo.join("src/zeta.rs").is_file());
+    assert!(!repo.join("press/press-receipt.toml").exists());
+}
+
+#[test]
+fn python_main_tracked_python_baml_client_at_root_refused() {
+    python_main_case("baml-python");
+}
+#[test]
+fn python_main_tracked_ts_baml_client_at_root_refused() {
+    python_main_case("baml-node");
+}
+#[test]
+fn python_main_glued_display_name_refused_before_writes() {
+    python_main_case("glued");
+}
+#[test]
+fn python_main_display_name_pascal_rewrites() {
+    python_main_case("declared");
+}
+#[test]
+fn python_main_clean_target() {
+    python_main_case("clean");
+}
+
+#[cfg(unix)]
+fn generated_fixture(script: &str) -> (TempDir, PathBuf, PathBuf) {
+    let (td, base, repo, _) = reference_fixture("clean");
+    let rules = format!(
+        r#"[[regenerate]]
+dir = "src/{{package_name}}/baml_client"
+command = ["sh", "-c", {script:?}]
+verify_exempt = true
+reason = "rebuilt from BAML"
+"#
+    );
+    write_file(&repo.join("press/press-rules.toml"), &rules);
+    write_file(
+        &repo.join("src/acme_widget/baml_client/inlinedbaml.py"),
+        "class AcmeWidgetConfig: pass\n",
+    );
+    commit_all(&repo, "declare generated client");
+    (td, base, repo)
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_regeneration_replaces_stale_files_and_records_both_paths() {
+    let (_td, base, repo) = generated_fixture(
+        "mkdir -p src/zeta_tool/baml_client && echo zeta_tool > src/zeta_tool/baml_client/fresh.py",
+    );
+    let pre = run_press(&base, &["verify", "--target", "fixture", "--json"]);
+    assert_eq!(pre.exit, Exit::Success, "{} {}", pre.stdout, pre.stderr);
+    let data: Value = serde_json::from_str(&pre.stdout).expect("verification json");
+    assert_eq!(
+        data["exempt"][0]["dir"], "src/acme_widget/baml_client",
+        "source exemption"
+    );
+    let out = run_press(
+        &base,
+        &["rebrand", "--target", "fixture", "--config", "answers.toml"],
+    );
+    assert_eq!(out.exit, Exit::Success, "{} {}", out.stdout, out.stderr);
+    let dir = repo.join("src/zeta_tool/baml_client");
+    assert!(
+        !dir.join("inlinedbaml.py").exists(),
+        "stale client must be gone"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("fresh.py")).expect("fresh output"),
+        "zeta_tool\n",
+        "generated body"
+    );
+    let receipt = fs::read_to_string(repo.join("press/press-receipt.toml")).expect("receipt");
+    for expected in [
+        "[[press.regenerate_dir]]",
+        r#"dir = "src/zeta_tool/baml_client""#,
+        r#"source_dir = "src/acme_widget/baml_client""#,
+        "rebuilt from BAML",
+    ] {
+        assert!(receipt.contains(expected), "missing {expected} in receipt");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_regeneration_protects_hidden_untracked_files() {
+    let (_td, base, repo) = generated_fixture("exit 8");
+    let file = repo.join("src/acme_widget/baml_client/untracked.py");
+    write_file(&file, "local work\n");
+    git(&repo, &["config", "status.showUntrackedFiles", "no"]);
+    let out = run_press(
+        &base,
+        &[
+            "rebrand",
+            "--target",
+            "fixture",
+            "--config",
+            "answers.toml",
+            "--allow-dirty",
+        ],
+    );
+    assert_eq!(out.exit, Exit::Usage, "{} {}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("untracked"), "{}", out.stderr);
+    assert_eq!(
+        fs::read_to_string(file).expect("preserved user file"),
+        "local work\n",
+        "untracked output must survive"
+    );
+    assert!(
+        !repo.join("press/press-receipt.toml").exists(),
+        "no receipt on preflight failure"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_leak_blocks_receipt_even_when_exempt() {
+    let (_td, base, repo) = generated_fixture(
+        "mkdir -p src/zeta_tool/baml_client && echo acme_widget > src/zeta_tool/baml_client/leak.py",
+    );
+    let out = run_press(
+        &base,
+        &["rebrand", "--target", "fixture", "--config", "answers.toml"],
+    );
+    assert_eq!(out.exit, Exit::Runtime, "{} {}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("leak.py"), "{}", out.stderr);
+    assert!(
+        !repo.join("press/press-receipt.toml").exists(),
+        "unverified output cannot earn a receipt"
+    );
+}
+
+#[test]
+fn package_placeholder_must_not_overlap_an_existing_writer() {
+    let (_td, base, repo, _) = reference_fixture("clean");
+    write_file(
+        &repo.join("press/press-rules.toml"),
+        r#"[[regenerate]]
+dir = "src/{package_name}/generated"
+command = ["git", "version"]
+[[regenerate]]
+dir = "src/acme_widget/generated/subdir"
+command = ["git", "version"]
+"#,
+    );
+    commit_all(&repo, "overlapping generated paths");
+    let out = run_press(&base, &["check-tools", "--target", "fixture"]);
+    assert_eq!(out.exit, Exit::Usage, "{} {}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("overlap"), "{}", out.stderr);
+}

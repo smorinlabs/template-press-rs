@@ -19,6 +19,7 @@ src/models.rs
 src/paths.rs
 src/ports.rs
 src/rebrand/cargo_manifest.rs
+src/rebrand/cargo_targets.rs
 src/rebrand/check_tools.rs
 src/rebrand/clean.rs
 src/rebrand/discovery.rs

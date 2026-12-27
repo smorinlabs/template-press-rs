@@ -720,6 +720,7 @@ pub(crate) fn run_clean(
         let Some(source) = load_source_config(&target, None)? else {
             bail!("{SOURCE_CONFIG_REL} is required to render [[clean]] paths");
         };
+        let rules = rules.render_package_paths(&source)?;
         Ok(render_clean_paths(&rules.clean, &source)?)
     })() {
         Ok(p) => p,
@@ -788,8 +789,10 @@ pub(crate) fn run_clean(
             let _ = writeln!(stdout, "{label}: {}", shell_join(cmd));
             let result = execute_clean(cmd, &target, None)?;
             started = true;
-            write_clean_output(stdout, &result.stdout, true);
-            write_clean_output(stderr, &result.stderr, false);
+            // Preserve Git's diagnostic even if the stdout consumer closed its pipe.
+            let stdout_result = write_clean_output(stdout, &result.stdout, true);
+            write_clean_output(stderr, &result.stderr, false)?;
+            stdout_result?;
             if result.status_code != 0 {
                 bail!("git clean exited {}", result.status_code);
             }
@@ -809,17 +812,18 @@ pub(crate) fn run_clean(
     Exit::Success
 }
 
-fn write_clean_output(writer: &mut dyn Write, raw: &[u8], flush: bool) {
+fn write_clean_output(writer: &mut dyn Write, raw: &[u8], flush: bool) -> std::io::Result<()> {
     let text = String::from_utf8_lossy(raw);
     if !text.is_empty() {
-        let _ = writer.write_all(text.as_bytes());
+        writer.write_all(text.as_bytes())?;
         if !text.ends_with('\n') {
-            let _ = writer.write_all(b"\n");
+            writer.write_all(b"\n")?;
         }
         if flush {
-            let _ = writer.flush();
+            writer.flush()?;
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

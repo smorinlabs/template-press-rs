@@ -819,6 +819,7 @@ fn load_rules_and_removal_receipt(target: &Path) -> Result<(SelectedRules, Optio
 struct ReceiptPhases {
     edits: Vec<(String, Vec<String>, String)>,
     regenerations: Vec<(String, Vec<String>)>,
+    regenerate_dirs: Vec<(String, String, Vec<String>, String)>,
     resets: Vec<String>,
     exempt: Vec<(String, String)>,
 }
@@ -828,7 +829,9 @@ fn build_receipt_phases(
     regen_plans: &[RegenerationPlan],
     resets: &[String],
     regenerated: &[String],
-) -> ReceiptPhases {
+    dest: &Identity,
+    renames: &BTreeMap<String, String>,
+) -> Result<ReceiptPhases, template_press::ValidationError> {
     let edits = edit_plans
         .iter()
         .map(|plan| {
@@ -839,7 +842,9 @@ fn build_receipt_phases(
         .collect();
     let regenerations = regen_plans
         .iter()
-        .filter(|plan| regenerated.iter().any(|r| r == &plan.rule.file))
+        .filter(|plan| {
+            plan.rule.raw_dir.is_none() && regenerated.iter().any(|r| r == &plan.rule.file)
+        })
         .map(|plan| {
             let mut argv = vec![plan.executable.clone()];
             argv.extend(plan.rule.command.iter().skip(1).cloned());
@@ -847,7 +852,19 @@ fn build_receipt_phases(
         })
         .collect();
     let mut exempt = Vec::new();
+    let mut regenerate_dirs = Vec::new();
     for rel in regenerated {
+        if let Some(plan) = regen_plans
+            .iter()
+            .find(|p| p.rule.file == *rel && p.rule.raw_dir.is_some())
+        {
+            let mut argv = plan.rule.command.clone();
+            argv[0].clone_from(&plan.executable);
+            let translated = template_press::translate_path(rel, renames)?;
+            let output = plan.rule.destination(&translated, dest)?;
+            regenerate_dirs.push((output, rel.clone(), argv, plan.rule.reason.clone()));
+            continue;
+        }
         let reason = regen_plans
             .iter()
             .find(|p| p.rule.file == *rel && p.rule.verify_exempt)
@@ -867,12 +884,13 @@ fn build_receipt_phases(
             "reset to the declared stub (scanned at plan time)".to_owned(),
         ));
     }
-    ReceiptPhases {
+    Ok(ReceiptPhases {
         edits,
         regenerations,
+        regenerate_dirs,
         resets: resets.to_vec(),
         exempt,
-    }
+    })
 }
 
 #[expect(
@@ -897,10 +915,18 @@ fn preflight_directory_receipt(
     }
     let (removals, directories) = removal_receipt_metadata(removal_plan, previously_removed, None)?;
     let all_regen_files: Vec<String> = regen_plans.iter().map(|p| p.rule.file.clone()).collect();
-    let phases = build_receipt_phases(edit_plans, regen_plans, resets, &all_regen_files);
+    let phases = build_receipt_phases(
+        edit_plans,
+        regen_plans,
+        resets,
+        &all_regen_files,
+        dest,
+        renames,
+    )?;
     let clean_paths: Vec<Vec<String>> = rules.clean.iter().map(|r| r.paths.clone()).collect();
     let data = ReceiptData {
         regenerations: &phases.regenerations,
+        regenerate_dirs: &phases.regenerate_dirs,
         resets: &phases.resets,
         removals: &removals,
         exempt: &phases.exempt,
@@ -1124,9 +1150,7 @@ fn run_press_apply(
             let restore_problems = restore_control_files(target, &control_snapshot);
             let _ = writeln!(
                 stderr,
-                "error: lockfile regeneration failed for {} \u{2014} the lockfile still carries \
-                 the old identity and is exempt from the doctor scan, so this rebrand is \
-                 INCOMPLETE; no receipt written. Regenerate it, then re-run with --force.",
+                "error: regeneration of {} failed. No receipt written. Review the output before retrying.",
                 failed_locks.join(", ")
             );
             report_control_restore_problems(&restore_problems, stderr);
@@ -1221,13 +1245,20 @@ fn run_press_apply(
         let removed_set: BTreeSet<String> = report.removed.iter().cloned().collect();
         let (removals, all_directories): (Vec<(String, String)>, Vec<DirectoryRemoval>) =
             removal_receipt_metadata(&translated_rem, previously_removed, Some(&removed_set))?;
-        let phases =
-            build_receipt_phases(edit_plans, regen_plans, &report.reset, &report.regenerated);
+        let phases = build_receipt_phases(
+            edit_plans,
+            regen_plans,
+            &report.reset,
+            &report.regenerated,
+            dest,
+            &renamed_map,
+        )?;
         let clean_paths: Vec<Vec<String>> = rules.clean.iter().map(|r| r.paths.clone()).collect();
 
         let write_press_receipt = |root: &Path| -> Result<PathBuf, SubstitutionError> {
             let data = ReceiptData {
                 regenerations: &phases.regenerations,
+                regenerate_dirs: &phases.regenerate_dirs,
                 resets: &phases.resets,
                 removals: &removals,
                 exempt: &phases.exempt,
@@ -1322,7 +1353,7 @@ pub(crate) fn run_rebrand(
 
         let (selected, receipt_text) = load_rules_and_removal_receipt(&target)?;
         let rules = selected.rules;
-        active_rules = rules.clone();
+
         let remove_files: Vec<&str> = rules.remove.iter().map(|r| r.file.as_str()).collect();
         let languages = check_target_languages(&target, rules.languages.as_deref(), &remove_files)?;
 
@@ -1352,6 +1383,8 @@ pub(crate) fn run_rebrand(
             ResolveOutcome::EarlyExit(code) => return Ok(code),
         };
 
+        let rules = rules.render_package_paths(&source)?;
+        active_rules = rules.clone();
         for warning in manifest_warnings(&source, &found) {
             let _ = writeln!(stderr, "{warning}");
         }
@@ -1425,6 +1458,10 @@ pub(crate) fn run_rebrand(
             Some(snap) => snap,
             None => capture_surface_snapshot(&target)?,
         };
+        let baml = rules.baml_problems(&source, &plan_snapshot);
+        if !baml.is_empty() {
+            return Ok(fail(stderr, &baml.join("\n")));
+        }
         let split_target = cargo_split_target_problems_with_snapshot(
             &target,
             &source,
@@ -1541,6 +1578,9 @@ pub(crate) fn run_rebrand(
             &rules,
             Some(&plan_snapshot),
         )?);
+        for rule in &rules.regenerate {
+            rule.check_destination(&target, &plan.renames, &dest)?;
+        }
         let (regen_plans, plan_problems) =
             plan_regenerate_commands(&target, &rules.regenerate, &renamed_keys, None);
         gate_problems.extend(plan_problems);
@@ -1978,7 +2018,7 @@ mod tests {
         let err_text = String::from_utf8(run_err).expect("utf8 err");
         assert_eq!(exit, Exit::Runtime, "stderr: {err_text}");
         assert!(
-            err_text.contains("lockfile regeneration failed"),
+            err_text.contains("regeneration of gen.txt failed"),
             "got: {err_text}"
         );
 
