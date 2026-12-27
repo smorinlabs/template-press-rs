@@ -13,12 +13,12 @@ failure-output = "immediate-final"
 # Used across all feature/OS matrix legs and coverage so repo contracts run 1x instead of 7x.
 [profile.ci-code]
 inherits = "ci"
-default-filter = "not (package(=template-press) & binary(/^(community_contract|docs_contract|justfile_contract|press_source|release_contract|repo_hygiene|workflows_contract|workspace_edges)$/))"
+default-filter = "not (package(=template-press) & binary(/^(build_output_contract|community_contract|docs_contract|justfile_contract|press_source|release_contract|repo_hygiene|workflows_contract|workspace_edges)$/))"
 
 # Feature-invariant repo/workflow/docs/packaging contract tests — run 1x on ubuntu-latest.
 [profile.ci-contracts]
 inherits = "ci"
-default-filter = "package(=template-press) & binary(/^(community_contract|docs_contract|justfile_contract|press_source|release_contract|repo_hygiene|workflows_contract|workspace_edges)$/)"
+default-filter = "package(=template-press) & binary(/^(build_output_contract|community_contract|docs_contract|justfile_contract|press_source|release_contract|repo_hygiene|workflows_contract|workspace_edges)$/)"
 
 # A test in a `slow` module raises its own cap, like @pytest.mark.timeout(N).
 [[profile.default.overrides]]

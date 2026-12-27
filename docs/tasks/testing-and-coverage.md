@@ -41,7 +41,7 @@ cargo nextest run --locked --workspace --features web -E 'test(idempotency)'
 - **Repository contract & hygiene meta-tests:** `tests/workspace_edges.rs`,
   `tests/justfile_contract.rs`, `tests/repo_hygiene.rs`, `tests/workflows_contract.rs`,
   `tests/release_contract.rs`, `tests/community_contract.rs`, `tests/press_source.rs`,
-  and `tests/docs_contract.rs` keep configuration, hooks, workflows, and docs in
+  `tests/build_output_contract.rs`, and `tests/docs_contract.rs` keep configuration, hooks, workflows, and docs in
   lockstep.
 - **Timeouts & CI profile:** `.config/nextest.toml` sets a 60-second per-test
   timeout and retries/junit settings for CI (`--profile ci`).

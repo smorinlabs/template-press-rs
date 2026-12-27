@@ -17,6 +17,9 @@ Read, in order: `README.md`, `docs/port/README.md` (verdict vocabulary),
   `**Argument:**` and `**Options:**`; agreement alone is not evidence of fitness.
 - Never assign a verdict from memory; cite the files in both source repos.
 - Work in a worktree branched from `origin/main`; never commit to `main`.
+- Remove your worktree once its pull request has merged: with `brot object clean`
+  if [`brot`](https://github.com/smorinlabs/bitrot-sanitation) is installed,
+  otherwise with `git worktree remove`. Never share one `target/` between worktrees.
 - Returning to P01/P02 research maintenance after an interruption, start with
   `uv run --offline --no-project --no-python-downloads --no-cache python3 scripts/research_scan.py --todo`.
   Run `bash scripts/check-research-tree.sh --require-owner-review` before opening a PR.
@@ -30,7 +33,12 @@ Two-level setup (`R42`): `Makefile` is Level 1 bootstrap (`rustup` + `just`);
 - `make check` / `make hook-check` — verify base toolchain / report-only git-hook readiness
 - `just setup` — activate pinned toolchain, install declared dev tools, wire `lefthook` hooks, and configure `.gitmessage`
 - `just check-deps` — verify all pinned dev tools and `rustup` components
-- `just check` — run all read-only quality gates in parallel (`format-check`, `check-files`, `security`, `check-hygiene`, `check-shell`, `lint`, `typecheck`, `test`, `deny`)
+- `just check` — run all read-only quality gates in parallel (`format-check`, `check-files`, `security`, `check-hygiene`, `check-shell`, `check-tool-drift`, `lint`, `typecheck`, `test`, `deny`)
+- `just build [profile]` — build with the everyday `dev` profile, or with `debugging` (full debug info), `profiling`, `release`, or `dist`
+- `just clean` / `just clean-all` — remove this project's own build output and the check folders / remove everything (never run plain `cargo clean`: it can break a running build)
+- `just seed-target <checkout>` — in a new worktree, before the first build: copy the third-party packages compiled in another checkout
+- `just ci-local` — run the CI steps locally in `target/ci-local`, which is deleted after a pass
+- `just check-tool-drift` — check that `mise.toml`, the Flox environment, and the other version pins agree
 - `just format` / `just format-files` — format Rust (`cargo fmt`) and non-code files (`dprint fmt`)
 - `just security` — run `ast-grep` security rule self-tests and full-tree scan (`R31`)
 - `just check-hygiene` — run `editorconfig-checker`, `ryl`, `typos`, and `actionlint` (`R40`)
@@ -39,13 +47,13 @@ Two-level setup (`R42`): `Makefile` is Level 1 bootstrap (`rustup` + `just`);
 - `just docs-build` / `just docs-dev` / `just docs-clean` — build, live-serve, or clean the `mdBook` documentation site (`R81`)
 - `just docs-check` / `just docs-api` — verify offline Markdown links (`lychee`) and build strict rustdoc API docs across all features (`R82`)
 - `just blaze-check` / `just blaze-test` / `just blaze-status` — opt-in Blaze local edit-loop accelerator (automatic Cargo fallback)
-- `just debug-info` — print environment, toolchain, and workspace diagnostics
+- `just debug-info` — print environment, toolchain, build output size, and workspace diagnostics
 - `just --list` — list every recipe and alias
 
 ## `Justfile` Conventions (`R42`, `R43`)
 
 - Invoke `cargo-<sub>` executables (including `rustfmt` and `clippy`) as `cargo <sub>` and all other dev tools as bare executables on `PATH`. Never add provisioner prefixes (`mise exec`, `cargo bin`, `uv run`) or Cargo `[alias]` entries.
-- Keep one authoritative tool table in `Justfile`; every recipe carries a `[group(...)]` attribute and concise comment.
+- Keep one authoritative tool table in `Justfile` (`mise.toml` and `.flox/` repeat its versions, and `just check-tool-drift` compares them); every recipe carries a `[group(...)]` attribute and concise comment.
 - Keep `[parallel] @check` strictly read-only (`format-check` first, `check-files` second, ahead of compile-heavy legs).
 - Opt-in fixers (`format`, `lint-fix`) stay separate from check-only gates.
 

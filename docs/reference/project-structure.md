@@ -43,6 +43,7 @@ tests/
   error_contract.rs         # R67 transport-neutral append-only `ErrorCode::ALL` and library error hints
   properties.rs             # `proptest` generative invariant suite for library models & config (R33)
   justfile_contract.rs      # R42 invocation discipline, `lib-check`, and Blaze fallback contract
+  build_output_contract.rs  # `just build`/`clean`/`seed-target`, `ci-local` folder, and Git hook tests (Unix only)
   repo_hygiene.rs           # R29/R31/R37–R40/R43/R44 config consistency meta-tests
   workflows_contract.rs     # R08/R09/R11/R12/R13/R16–R20/R34/R86 workflow meta-tests
   release_contract.rs       # R22–R26/R50/R68/1a-A release and packaging contract tests
@@ -59,6 +60,7 @@ crates/web/tests/           # Web integration, OpenAPI snapshot, R83 fuzzing, `w
 | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `Makefile` / `Justfile`                                                    | Level 1 bootstrap (`rustup` + `just`) and Level 2 task runner (`R42`).                             |
 | `rust-toolchain.toml`                                                      | Pinned Rust development toolchain (`channel`, `minimal`, `rustfmt`, `clippy`).                     |
+| `mise.toml`, `.flox/`                                                      | Optional: the same dev tools for mise and Flox users (`OV-19`, ADR 0002).                          |
 | `rustfmt.toml`, `clippy.toml`, `deny.toml`                                 | Rust formatting, linting, and dependency-policy configs (`R27`, `R28`, `R02`, `OV-18`).            |
 | `dprint.json`, `sgconfig.yml`, `rules/`                                    | Non-code Wasm formatter (`R29`) and `ast-grep` security rules (`R31`).                             |
 | `lefthook.yml`, `committed*.toml`, `.gitmessage`                           | Git hooks and Conventional Commits configs (`R37`, `R38`).                                         |
