@@ -2294,4 +2294,87 @@ mod tests {
         );
         assert!(cprobs.iter().any(|p| p.contains("press/press-source.toml")));
     }
+
+    #[test]
+    fn directory_cleanup_rechecks_ownership_before_removing_anything() {
+        use super::{clear_generated_tree, directory_tree};
+
+        let (_td, root) = canonical_tempdir();
+        let old = "src/old/client";
+        let new = "src/new/client";
+        let generated = root.join(old).join("nested/code.py");
+        assert!(directory_tree(&root, old, true).expect("absent").is_empty());
+        write(&generated, "generated");
+        let plan = directory_tree(&root, old, false).expect("preflight");
+        let pending = root.join(old).join("late.py");
+        write(&pending, "unfinished work");
+        let error = clear_generated_tree(&root, old, new, &plan).expect_err("late file");
+        assert!(error.contains("changed after preflight"), "{error}");
+        assert!(generated.is_file() && pending.is_file());
+
+        let plan = directory_tree(&root, old, false).expect("new preflight");
+        fs::create_dir_all(root.join(new)).expect("occupied destination");
+        let error = clear_generated_tree(&root, old, new, &plan).expect_err("occupied");
+        assert!(error.contains("already exists"), "{error}");
+        assert!(generated.is_file() && pending.is_file());
+        fs::remove_dir(root.join(new)).expect("vacate");
+        clear_generated_tree(&root, old, new, &plan).expect("clear approved tree");
+        assert!(!root.join("src/old").exists());
+        assert!(root.join("src/new").is_dir());
+
+        write(&generated, "generated");
+        let sibling = root.join("src/old/keep.py");
+        write(&sibling, "handwritten");
+        let plan = directory_tree(&root, old, false).expect("preflight");
+        clear_generated_tree(&root, old, new, &plan).expect("clear with sibling");
+        assert!(sibling.is_file());
+        assert!(!generated.exists());
+    }
+
+    #[test]
+    fn directory_preflight_rejects_missing_files_links_and_git_visibility_inputs() {
+        let (_td, root) = canonical_tempdir();
+        init_repo(&root);
+        let rel = "src/demo_widget/client";
+        let generated = root.join(rel).join("client.py");
+        write(&generated, "generated");
+        write(
+            &root.join("press/press-rules.toml"),
+            r#"
+            [[regenerate]]
+            dir = "src/{package_name}/client"
+            command = ["git", "version"]
+        "#,
+        );
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "seed"]);
+        let rules = crate::rebrand::rules::load_rules(&root)
+            .expect("rules")
+            .render_package_paths(&src_id())
+            .expect("render");
+        let problems = || {
+            preflight_regenerate_outputs(&root, &rules)
+                .expect("preflight")
+                .join("\n")
+        };
+        assert_eq!(problems(), "");
+        let dest = root.join("src/acme_tool/client");
+        fs::create_dir_all(&dest).expect("occupied");
+        let err = rules.regenerate[0]
+            .check_destination(&root, &BTreeMap::new(), &dst_id())
+            .expect_err("occupied");
+        assert!(err.to_string().contains("already exists on disk"), "{err}");
+
+        let alias = root.join("handwritten.py");
+        fs::hard_link(&generated, &alias).expect("hard link");
+        assert!(problems().contains("linked or special file"));
+        fs::remove_file(&alias).expect("unlink alias");
+        fs::remove_file(&generated).expect("missing tracked file");
+        assert!(problems().contains("missing or unsafe tracked path"));
+        write(&generated, "generated");
+        write(&root.join(rel).join(".gitignore"), "*.tmp\n");
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "keep ignore rules"]);
+        assert!(problems().contains("active Git visibility input"));
+    }
 }

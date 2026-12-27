@@ -2530,4 +2530,71 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn directory_rules_reject_ambiguous_or_unsafe_writers() {
+        for (fields, expected) in [
+            ("dir = 'client'\nfile = 'client/code.py'", "exactly one"),
+            ("dir = 'src/{unknown}'", "unknown or malformed placeholder"),
+            ("dir = 'build/*'", "unsafe regeneration directory"),
+            (
+                "dir = 'build'\n[[remove]]\nfile = 'build/manifest'\nreason = 'obsolete'",
+                "overlap",
+            ),
+            (
+                "dir = 'build'\n[[remove]]\ndir = 'build/sub'\nreason = 'obsolete'",
+                "overlap",
+            ),
+            (
+                "dir = 'build'\n[[edit]]\nfile = 'build/meta'\ncommand = ['git']\nexpect = 'ok'",
+                "overlap",
+            ),
+            (
+                "dir = 'build'\n[[reset]]\nfile = 'build/meta'\nstub = 'clean'",
+                "overlap",
+            ),
+        ] {
+            let (_td, root) =
+                write_rules(&format!("[[regenerate]]\ncommand = ['git']\n{fields}\n"));
+            let error = load_rules(&root).expect_err("unsafe writer").to_string();
+            assert!(error.contains(expected), "{fields}: {error}");
+        }
+        let (_td, root) = write_rules("[rules]\nextra_exclude_dirs = ['{package_name}']\n");
+        let error = load_rules(&root)
+            .expect_err("directory placeholder")
+            .to_string();
+        assert!(error.contains("does not support placeholders"), "{error}");
+    }
+
+    #[test]
+    fn directory_placeholder_composes_with_an_independent_parent_rename() {
+        let (_td, root) = write_rules(
+            r#"
+            [rules]
+            extra_exclude_files = ["src/{package_name}/cache.txt"]
+            [[regenerate]]
+            dir = "src/{package_name}/client"
+            command = ["git"]
+        "#,
+        );
+        let src = sample_identity();
+        let rules = load_rules(&root)
+            .expect("rules")
+            .render_package_paths(&src)
+            .expect("render");
+        assert!(
+            rules
+                .exclude_files
+                .contains("src/py_launch_blueprint/cache.txt")
+        );
+        let rule = &rules.regenerate[0];
+        let mut dst = src;
+        dst.package_name = "next_tool".to_owned();
+        assert_eq!(
+            rule.destination("lib/py_launch_blueprint/client", &dst)
+                .expect("compose"),
+            "lib/next_tool/client"
+        );
+        assert!(rule.destination("lib/client", &dst).is_err());
+    }
 }

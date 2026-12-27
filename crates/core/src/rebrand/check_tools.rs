@@ -256,4 +256,54 @@ command = ["no-such-regen-tool-xyz"]
         assert!(mtxt.contains("declared to edit Cargo.toml"));
         assert!(mtxt.contains("declared to regenerate Cargo.lock"));
     }
+
+    #[test]
+    fn check_tools_renders_the_source_package_before_reporting_the_client() {
+        let td = TempDir::new().expect("tempdir");
+        let root = td.path();
+        let press = root.join("press");
+        fs::create_dir(&press).expect("press");
+        fs::write(
+            press.join("press-rules.toml"),
+            r#"
+            [[regenerate]]
+            dir = "src/{package_name}/client"
+            command = ["git", "--version"]
+        "#,
+        )
+        .expect("rules");
+        let missing = check_tools_report(root, None);
+        assert_eq!(missing.exit_code, 2);
+        assert!(
+            missing
+                .stderr_error
+                .expect("reason")
+                .contains("press-source.toml required")
+        );
+        let source = press.join("press-source.toml");
+        fs::write(&source, "[identity").expect("malformed source");
+        assert_eq!(check_tools_report(root, None).exit_code, 2);
+
+        fs::write(
+            &source,
+            r#"
+            [identity]
+            package_name = "demo_widget"
+            repo_name = "demo-widget"
+            app_name = "dw"
+            author = "Demo Author"
+            email = "demo@example.test"
+            owner = "demolabs"
+        "#,
+        )
+        .expect("source");
+        let report = check_tools_report(root, None);
+        assert_eq!(report.exit_code, 0, "{:?}", report.stderr_error);
+        assert!(
+            report
+                .stdout_lines
+                .join("\n")
+                .contains("regenerates src/demo_widget/client")
+        );
+    }
 }

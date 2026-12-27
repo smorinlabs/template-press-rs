@@ -436,4 +436,81 @@ mod tests {
             "discovery must not build a target"
         );
     }
+
+    #[test]
+    fn legacy_bin_inference_tracks_the_binary_and_its_owning_package() {
+        use super::{RenamePlan, SurfaceSnapshot, Targets};
+        use std::collections::BTreeSet;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        // No manifest on disk. Exercise the fallback used when metadata is unavailable.
+        let snapshot = SurfaceSnapshot {
+            entries: Vec::new(),
+            visibility_inputs: Vec::new(),
+            git_config_inputs: Vec::new(),
+            git_config_effective_sha256: String::new(),
+            git_config_include_paths: Vec::new(),
+        };
+        let plan = RenamePlan::default();
+        let removed = BTreeSet::new();
+        let manifests = ["Cargo.toml".to_owned(), "member/Cargo.toml".to_owned()];
+        let mut targets = Targets::new(tmp.path(), &plan, &snapshot, &removed, &[], &manifests);
+        let old: Table =
+            toml::from_str("[project]\nname='demo'\nedition='2015'\n[[bin]]\nname='tool'\n")
+                .expect("old");
+        let new: Table =
+            toml::from_str("[project]\nname='demo'\nedition='2015'\n[[bin]]\nname='renamed'\n")
+                .expect("new");
+        let code = r#"env!("CARGO_BIN_EXE_tool")"#;
+        let texts = ["tests/run.rs", "member/tests/run.rs"]
+            .map(|path| (path.to_owned(), code.to_owned(), code.to_owned()));
+        let rewritten = BTreeSet::from(["tests/run.rs".to_owned()]);
+        targets.before.insert("src/tool.rs".to_owned());
+        let problems = targets.check("Cargo.toml", &old, &new, &texts, &rewritten);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].contains("inferred path 'src/tool.rs'"));
+        assert!(problems[1].starts_with("tests/run.rs: CARGO_BIN_EXE_tool"));
+        assert!(problems[1].contains("cargo_names"));
+        assert_eq!(targets.roots, ["src/tool.rs"]);
+
+        targets.roots.clear();
+        targets.before = BTreeSet::from(["src/bin/main.rs".to_owned()]);
+        assert!(
+            targets
+                .check("Cargo.toml", &old, &old, &[], &rewritten)
+                .is_empty()
+        );
+        assert_eq!(targets.roots, ["src/bin/main.rs"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inferred_sources_follow_links_but_respect_removals_and_cycles() {
+        use super::{RenamePlan, Targets};
+        use std::collections::BTreeSet;
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path().canonicalize().expect("root");
+        let plan = RenamePlan::default();
+        let removed = BTreeSet::from(["gone.rs".to_owned()]);
+        let targets = Targets {
+            root: &root,
+            plan: &plan,
+            before: BTreeSet::new(),
+            after: Default::default(),
+            removed: &removed,
+            removed_dirs: &[],
+            manifests: &[],
+            metadata: Default::default(),
+            roots: Vec::new(),
+        };
+        fs::write(root.join("gone.rs"), "fn main() {}").expect("old");
+        fs::write(root.join("active.rs"), "fn main() {}").expect("active");
+        symlink("gone.rs", root.join("removed.rs")).expect("relative");
+        symlink(root.join("active.rs"), root.join("main.rs")).expect("absolute");
+        symlink("loop.rs", root.join("loop.rs")).expect("cycle");
+        assert!(!targets.exists("removed.rs", 0));
+        assert!(targets.exists("main.rs", 0));
+        assert!(!targets.exists("loop.rs", 0));
+    }
 }
