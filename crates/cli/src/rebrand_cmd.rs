@@ -1383,6 +1383,14 @@ pub(crate) fn run_rebrand(
             ResolveOutcome::EarlyExit(code) => return Ok(code),
         };
 
+        // Final verification reads these same declarations with the new package
+        // name. Reject destination-only writer conflicts before making edits.
+        if let Some(dest) = &dest
+            && dest.package_name != source.package_name
+            && !rules.regenerate.is_empty()
+        {
+            rules.clone().render_package_paths(dest)?;
+        }
         let rules = rules.render_package_paths(&source)?;
         active_rules = rules.clone();
         for warning in manifest_warnings(&source, &found) {

@@ -1064,3 +1064,35 @@ command = ["git", "version"]
     assert_eq!(out.exit, Exit::Usage, "{} {}", out.stdout, out.stderr);
     assert!(out.stderr.contains("overlap"), "{}", out.stderr);
 }
+
+#[test]
+fn destination_only_writer_overlap_is_rejected_before_rebranding() {
+    let (_td, base, repo, _) = reference_fixture("clean");
+    write_file(
+        &repo.join("press/press-rules.toml"),
+        r#"[[regenerate]]
+dir = "generated/{package_name}"
+command = ["git", "version"]
+[[regenerate]]
+dir = "generated/zeta_tool/cache"
+command = ["git", "version"]
+"#,
+    );
+    commit_all(&repo, "writers collide only for the new package name");
+    let out = run_press(
+        &base,
+        &["rebrand", "--target", "fixture", "--config", "answers.toml"],
+    );
+    let status = Command::new("git")
+        .current_dir(&repo)
+        .args(["status", "--porcelain", "-uall"])
+        .output()
+        .expect("git status");
+    assert!(
+        status.status.success() && status.stdout.is_empty(),
+        "destination conflict mutated the repository: {status:?}"
+    );
+    assert_eq!(out.exit, Exit::Usage, "{} {}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("overlap"), "{}", out.stderr);
+    assert!(!repo.join("press/press-receipt.toml").exists());
+}
