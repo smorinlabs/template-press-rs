@@ -1,70 +1,83 @@
 # Release Process
 
-This repository automates semantic versioning, crates.io packaging guards, pre-built CLI binary
-distribution, and GHCR container publication across four coordinated workflows:
+TemplatePress 6.0.0 is the planned first Rust release after the Python 5.x series.
+The preparation pull request (PR) tells Release Please which version to propose.
+**Merging the separate Release PR starts publication.** Check each registry independently before announcing a release.
 
-| Workflow                                  | Trigger                               | Responsibility                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| ----------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.github/workflows/release-please.yml`    | Push to `main` (or manual dispatch)   | Maintains the Release PR; on merge, pushes tag `vX.Y.Z` and creates a **draft** GitHub Release (`R23`, `R24`, `R25`, `R68`).                                                                                                                                                                                                                                                                                                                                                                |
-| `.github/workflows/publish.yml`           | Tag `v*` (or manual dispatch on `v*`) | Verifies tag ancestry & version lockstep, runs all 3 publishable packed `.crate` guards (`R26`), runs `cargo-semver-checks` on both library crates (`R04`, `OV-18`), dry-runs workspace publish, publishes the 3 crates to crates.io (`crates-io`), builds 5 maturin `bindings = "bin"` wheels and publishes to TestPyPI (`testpypi`) -> PyPI (`pypi`), and unpacks the compiled `press` binaries into the esbuild-style npm platform packages + unscoped `template-press` wrapper (`npm`). |
-| `.github/workflows/release.yml`           | PRs (`dist plan`) and tag `v*`        | Runs `cargo-dist` (`dist` `0.33.0`) in follower mode (`create-release = false`): builds `press` archives + shell & PowerShell installers + SHA-256 checksums for all 4 targets, uploads assets to the draft GitHub Release, and undrafts it (`R68`).                                                                                                                                                                                                                                        |
-| `.github/workflows/publish-container.yml` | Published stable GitHub Release       | Builds, smoke-tests, and publishes `linux/amd64` `press-serve` to `ghcr.io/smorinlabs/template-press-rs`, verifies anonymous pull + immutable `@sha256:` digest, and reconciles `:latest` (owner review-gate `1a-A` OVERRIDE of `R51`).                                                                                                                                                                                                                                                     |
+| Workflow                               | Trigger                                      | Responsibility                                                                                                                               |
+| -------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.github/workflows/release-please.yml` | Push to `main` or manual dispatch            | Opens or updates the Release PR. When that PR merges, creates a draft GitHub Release and pushes the version tag.                             |
+| `.github/workflows/publish.yml`        | Tag `v*` or manual dispatch on a version tag | Checks the release and handles crates.io, TestPyPI, PyPI and npm.                                                                            |
+| `.github/workflows/release.yml`        | Pull request or tag `v*`                     | Plans binary distribution on PRs. On tags, builds and uploads the CLI archives, installers and checksums, then publishes the GitHub Release. |
 
 ---
 
-## 1. Default End-to-End Flow (`release-please`)
+## 1. Prepare and review the release
 
-1. Merge Conventional Commits (`feat:`, `fix:`, `perf:`, `revert:`, `docs:`, etc.) to `main`.
-2. `release-please.yml` runs `release-type: "rust"` (`release-please-config.json`):
-   - Updates all four literal `[package] version` fields (`Cargo.toml`, `crates/core/Cargo.toml`,
-     `crates/cli/Cargo.toml`, `crates/web/Cargo.toml`), every intra-workspace `{ version, path }`
-     dependency pin, `Cargo.lock` (via release-please's native `CargoLock` updater, with no
-     duplicate `extra-files` entry per `R23`), `.release-please-manifest.json`, and `CHANGELOG.md`
-     in a single atomic commit.
-   - Pre-1.0 semver dampening (`R25`): both `bump-minor-pre-major: true` and
-     `bump-patch-for-minor-pre-major: true` are enabled so `fix:` and non-breaking `feat:` bump
-     patch (`0.1.z → 0.1.(z+1)`) while `feat!:` / `BREAKING CHANGE:` bumps minor (`0.1.z → 0.2.0`),
-     matching Cargo's `0.y` compatibility rule. Reaching `1.0.0` requires an explicit human
-     `Release-As: 1.0.0` commit footer.
-   - Changelog section mapping (`R24`): total ordered 11-entry array matching `committed.toml`:
-     - **Visible:** `feat` (_Features_), `fix` (_Bug Fixes_), `perf` (_Performance Improvements_),
-       `revert` (_Reverts_), `docs` (_Documentation_).
-     - **Hidden (rendered only if breaking):** `refactor` (_Code Refactoring_), `test` (_Tests_),
-       `build` (_Build System_), `ci` (_Continuous Integration_), `style` (_Styles_), `chore`
-       (_Miscellaneous Chores_).
-3. Merge the Release PR (`chore(release): publish vX.Y.Z`). Because `draft: true` and
-   `force-tag-creation: true` are set (`R68`), `release-please` creates a draft GitHub Release and
-   immediately pushes the `vX.Y.Z` tag using the configured GitHub App token (or fallback PAT).
-4. The `vX.Y.Z` tag triggers both `publish.yml` (crates.io) and `release.yml` (`cargo-dist`) in
-   parallel.
-5. Once `release.yml` uploads all binary archives and checksums to the draft release, it undrafts
-   the release (`--draft=false`) using the release App token/PAT. Undrafting emits
-   `release: published`, which triggers `publish-container.yml` to publish the `press-serve` GHCR
-   container image.
+### First Rust release
 
-### First-Release Bootstrap Notes
+1. Keep the three manifests at `0.1.0` and `.release-please-manifest.json` at `{}`
+   in the preparation PR. Include the [Release Please version override](https://github.com/googleapis/release-please#how-do-i-change-the-version-number)
+   on its own line in the commit body and preserve it when merging.
 
-- `.release-please-manifest.json` starts empty (`{}`) per `R25` so the first automated release-please
-  PR proposes `0.1.0` matching `[package] version = "0.1.0"`.
-- For an existing repository with pre-existing non-crate tags (such as research tags `v0.1.0` /
-  `v0.2.0`), set `"bootstrap-sha"` in `release-please-config.json` (or seed
-  `.release-please-manifest.json`) at cutover so release-please begins scanning from the first
-  release-ready commit on `main`. Stamped child repositories inherit an empty
-  `.release-please-manifest.json` and no `bootstrap-sha`.
+   ```text
+   Release-As: 6.0.0
+   ```
+
+2. Check the `release-please.yml` run on `main`. Confirm that it created or updated
+   `chore(release): publish v6.0.0`. Stop if the job was skipped, the PR is missing,
+   or the proposed version differs.
+3. Review the generated Release PR. Check that `Cargo.toml`, `crates/core/Cargo.toml`,
+   `crates/cli/Cargo.toml`, both local dependency versions, the three workspace entries
+   in `Cargo.lock`, and the `.` entry in `.release-please-manifest.json` agree on `6.0.0`.
+   Review `CHANGELOG.md` for the Python-to-Rust migration and the change from `tpress`
+   to `press`. From a clean checkout of the proposed release, verify the packages.
+
+   ```sh
+   cargo publish --workspace --locked --registry crates-io --dry-run
+   ```
+
+   All three packages must report `6.0.0` and finish verification without uploading.
+   Check the public author metadata in the packaged manifests.
+4. Before approving the Release PR, confirm the registry owners, trusted publishers
+   and GitHub environment protections in section 4. For the first manual crates.io
+   upload, leave `CRATES_IO_TRUSTED_PUBLISHING` unset or false and `CRATES_IO_TOKEN`
+   unset. The crates.io upload job then skips. **TestPyPI, PyPI, npm and GitHub
+   Releases run independently of this setting.**
+5. Merge the Release PR only when authorized to start distribution. Verify that tag
+   `v6.0.0` points to the reviewed release on `main`. The tag starts `publish.yml` and
+   `release.yml`. TestPyPI can publish automatically.
+   PyPI waits for TestPyPI, while npm uses the built wheels directly.
+6. For the [first publication of each crate](https://forge.rust-lang.org/infra/docs/trusted-publishing.html),
+   use the intended crates.io owner account. At the verified tag, repeat the dry run
+   and confirm the versions before creating a short-lived token. Publish manually
+   only after approval. Check `template-press-core`, `template-press` and
+   `template-press-cli` individually on crates.io, including after a partial failure.
+   Revoke the token even if the upload fails. Configure the trusted publisher on
+   each crate before enabling automated uploads for subsequent releases.
+
+### Later releases
+
+Release Please reads Conventional Commits on `main` and proposes the next version.
+The Rust updater handles the workspace versions and `Cargo.lock`. The changelog
+includes features, fixes, performance improvements, reverts and documentation.
+Review the generated files and check the distributions before each release.
+The `draft` and `force-tag-creation` options in `release-please-config.json`
+let the binary build start while the GitHub Release is still a draft.
 
 ---
 
 ## 2. Crates.io Packaging Guards & Publication (`publish.yml`)
 
-Before anything can reach crates.io, the read-only `verify` job enforces:
+The `verify` job runs the following checks before the registry jobs can publish.
 
 1. **Tag ancestry and version lockstep (`F074`):** The workflow ref must be a `v*` tag whose commit
-   is an ancestor of `origin/main`, and its version `X.Y.Z` must equal all four workspace
+   is an ancestor of `origin/main`, and its version `X.Y.Z` must match all three workspace
    `Cargo.toml` manifests and `.release-please-manifest.json`.
 2. **Packed `.crate` content guards (`R26`, `OV-18`):** Executed via
    `bash scripts/check-packed-artifacts.sh` (also runnable locally via `just check-packaging`)
    across the **3 publishable crates** (`template-press-core`, `template-press`, and
-   `template-press-cli`) while asserting that `template-press-web` remains `publish = false`:
+   `template-press-cli`).
    - **Element 1 (`F039` file-set allow-list):** `cargo package -p <pkg> --list --no-verify --offline --locked`
      diffed in byte order (`LC_ALL=C`) against `ci/expected-packed-files/<pkg>.txt`.
    - **Element 2 (`F078` packaged-metadata):** Packs freshly (removing any prior `.crate` and
@@ -73,7 +86,7 @@ Before anything can reach crates.io, the read-only `verify` job enforces:
      `ci/expected-packaged-targets/<pkg>.json`, verifies `Cargo.toml.orig` is byte-identical to
      source `Cargo.toml`, and diffs the publish-facing metadata projection between source and
      extracted archive.
-   - **Element 3:** Runs `cargo publish --workspace --dry-run --locked`.
+   - **Element 3:** The workflow separately runs `cargo publish --workspace --dry-run --locked`.
    - **Element 4:** Enforces explicit `[package] include` (including `README.md`, `LICENSE`, and
      `LICENSE-MIT`) with no `[package] exclude` in every publishable crate manifest.
 3. **Public-API SemVer check (`R04`, `OV-18`):** Runs `obi1kenobi/cargo-semver-checks-action`
@@ -81,11 +94,11 @@ Before anything can reach crates.io, the read-only `verify` job enforces:
    `template-press` against the most recent prior Rust crate release tag (both on PRs in
    `ci.yml` and on release tags in `publish.yml`), skipping with a notice before the initial
    crate publication.
-4. **Workspace publish (`F075`):** The `publish-crates-io` job runs in the protected `crates-io`
-   GitHub Environment and publishes the three publishable crates in topological order
-   (`template-press-core` -> `template-press` -> `template-press-cli`) via
-   `cargo publish --workspace --locked` (Cargo automatically skips `publish = false`
-   `template-press-web`).
+
+For automated uploads, the separate `publish-crates-io` job requires both successful
+verification and a configured authentication method. It runs in the protected
+`crates-io` environment and uses `cargo publish --workspace --locked` to publish
+`template-press-core`, `template-press` and `template-press-cli` in dependency order.
 
 ---
 
@@ -99,9 +112,7 @@ Before anything can reach crates.io, the read-only `verify` job enforces:
 - **Artifacts per release:** `template-press-cli-<triple>.tar.xz` (Unix) / `.zip` (Windows) +
   `.sha256` per target, `template-press-cli-installer.sh`, `template-press-cli-installer.ps1`,
   `source.tar.gz` + `.sha256`, `sha256.sum`, and `dist-manifest.json`.
-- **CLI-only archive boundary:** `[dist.binaries]` restricts release archives to `press`. The
-  optional `web`-gated `press-serve` binary is distributed as a container image rather than in CLI
-  tarballs.
+- **CLI archives:** `[dist.binaries]` selects only `press` for every target.
 - **Release build profile (`R68` Subject B):** Root `Cargo.toml` sets `[profile.release]` to
   `lto = "fat"` and `codegen-units = 1` (deliberately leaving `opt-level`, `strip`, `panic`, and
   `debug` at Cargo defaults so end-user binaries retain panic backtraces and R67 exit semantics),
@@ -147,82 +158,28 @@ CLI binary (`press` in `template-press-cli`):
 
 ---
 
-## 4. Public Container Publishing (`GHCR`, Owner Override `1a-A` of `R51`)
+## 4. Required credentials, variables and GitHub environments
 
-> **Governance record:** On 2026-11-27, owner review-gate ruling **`1a-A`**
-> (`docs/superpowers/specs/2026-11-27-rs-implementation-roadmap-design.md`) formally approved an
-> **OVERRIDE of `R51` member 5** (which originally limited container support to a checked-in,
-> CI-verified `Dockerfile` with no registry push) to publish the `press-serve` image to GHCR on
-> stable releases for full parity with `py-launch-blueprint` `v4.2.0` (`PR #529`, `#606`).
+The `credential-preflight` jobs check for release automation credentials and crates.io
+authentication separately. The crates.io check runs outside the protected environment.
+An environment-only secret cannot enable that job. Configure the PyPI and npm
+publishers separately before merging the Release PR.
 
-- **Registry image:** `ghcr.io/smorinlabs/template-press-rs` (stamped children publish under their
-  own lowercase `ghcr.io/<owner>/<repo>`).
-- **Supported platform:** `linux/amd64` (multi-stage distroless image from `Dockerfile`, running as
-  `nonroot:nonroot` on port `8000`).
+| Surface                                      | Credential / Setting                                                                  | Required Permissions / Scope                                                                                                                                                                                                                                                                                                                                                                                                                     | Notes                                                                                                                                                                                                                  |
+| -------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release-please.yml` & `release.yml` undraft | **GitHub App (preferred):** `RELEASE_PLEASE_CLIENT_ID` + `RELEASE_PLEASE_PRIVATE_KEY` | Repository **Contents: Read & Write**, **Pull requests: Read & Write**                                                                                                                                                                                                                                                                                                                                                                           | Mints short-lived installation token via `actions/create-github-app-token@v3`. Required so tags trigger `publish.yml`/`release.yml` after the Release PR merges. `GITHUB_TOKEN` is never used by `release-please.yml`. |
+| `release-please.yml` & `release.yml` undraft | **Fallback PAT:** `RELEASE_PLEASE_APP_TOKEN`                                          | Fine-grained PAT scoped to repo with **Contents** + **Pull requests: write**                                                                                                                                                                                                                                                                                                                                                                     | Used only if the GitHub App secrets are unset.                                                                                                                                                                         |
+| `publish.yml` (crates.io)                    | **GitHub Environment:** `crates-io`                                                   | Configure required reviewers if manual approval before upload is desired                                                                                                                                                                                                                                                                                                                                                                         | Must match the environment name configured on crates.io Trusted Publishing.                                                                                                                                            |
+| `publish.yml` (crates.io, preferred)         | **OIDC Trusted Publishing:** repo variable `CRATES_IO_TRUSTED_PUBLISHING=true`        | Register this repo, workflow `publish.yml`, and environment `crates-io` on crates.io for all 3 publishable crates (`-core`, root library, `-cli`)                                                                                                                                                                                                                                                                                                | Mints a short-lived token via `rust-lang/crates-io-auth-action` (`id-token: write`); no long-lived token stored.                                                                                                       |
+| `publish.yml` (crates.io, fallback)          | **Token secret:** `CRATES_IO_TOKEN`                                                   | crates.io API token with `publish-new` / `publish-update` scope                                                                                                                                                                                                                                                                                                                                                                                  | Used only if `CRATES_IO_TRUSTED_PUBLISHING` is not `true`.                                                                                                                                                             |
+| `publish.yml` (PyPI / TestPyPI)              | **GitHub Environments:** `testpypi` (auto), `pypi` (required reviewer)                | Register Trusted Publisher for `template-press` on TestPyPI and PyPI pointing at `smorinlabs/template-press-rs`, workflow `publish.yml`, environments `testpypi` / `pypi`                                                                                                                                                                                                                                                                        | Uses OIDC (`uv publish --trusted-publishing always`, `id-token: write`); zero stored PyPI tokens.                                                                                                                      |
+| `publish.yml` (npm)                          | **GitHub Environment:** `npm` (required reviewer)                                     | First publish a one-time `0.0.0` placeholder for each absent `@smorinlabs/template-press-*` platform package (`(cd npm/platform/<plat> && npm publish --access public)`), then register Trusted Publishers on npmjs.com for `template-press` and all 4 `@smorinlabs/template-press-*` packages pointing at `smorinlabs/template-press-rs`, workflow `publish.yml`, environment `npm`, and select **Allow npm publish** on each Trusted Publisher | Uses OIDC with auto-provenance (`id-token: write`, Node 24 / `npm >= 11.5.1`); zero stored `NPM_TOKEN`. Prerelease versions (`vX.Y.Z-*`) publish under `--tag next`; stable versions use npm's default `latest` tag.   |
 
-| Reference   | Meaning                                                                                                                                                |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `:X.Y.Z`    | Immutable image for published stable release `vX.Y.Z`. Existing tags are never overwritten; reruns reuse, re-verify labels/digest, and re-smoke-test.  |
-| `:latest`   | Highest numeric stable `X.Y.Z` tag in GHCR, promoted by copying the exact manifest bytes without rebuilding (refuses regressions or digest conflicts). |
-| `@sha256:…` | Immutable manifest digest recorded in the workflow output and `$GITHUB_STEP_SUMMARY`. Prefer digest pinning for deployments.                           |
+### Downstream projects
 
-Draft releases, prereleases, and standalone tag pushes do not publish containers. Pull requests and
-merge queues continue to verify local container builds and runtime smoke checks via
-`.github/workflows/docker-web.yml` without registry credentials.
-
-### First Public GHCR Publication
-
-GHCR creates new container packages as **Private** even for public repositories. The first stable
-release run can therefore push `:X.Y.Z` successfully and then fail its anonymous pull check:
-
-1. Open the repository on GitHub, select the container under **Packages**, and open **Package settings**.
-2. Under **Danger Zone**, click **Change visibility**, choose **Public**, and confirm. (If an
-   organization policy blocks public packages, an organization owner must enable it first.)
-3. Rerun the failed `publish-container` workflow run from that release's Actions tab. It will reuse
-   the uploaded `:X.Y.Z` manifest, pass anonymous pull verification, and promote `:latest`.
-
----
-
-## 5. Required Credentials, Variables & GitHub Environments
-
-Every workflow that relies on optional secrets uses a `credential-preflight` job so forks and
-unprovisioned repositories stay green instead of failing on missing secrets.
-
-| Surface                                      | Credential / Setting                                                                  | Required Permissions / Scope                                                                                                                                                                                                                                                                                                                                                                                                                     | Notes                                                                                                                                                                                                                                      |
-| -------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `release-please.yml` & `release.yml` undraft | **GitHub App (preferred):** `RELEASE_PLEASE_CLIENT_ID` + `RELEASE_PLEASE_PRIVATE_KEY` | Repository **Contents: Read & Write**, **Pull requests: Read & Write**                                                                                                                                                                                                                                                                                                                                                                           | Mints short-lived installation token via `actions/create-github-app-token@v3`. Required so tags trigger `publish.yml`/`release.yml` and undrafting triggers `publish-container.yml`. `GITHUB_TOKEN` is never used by `release-please.yml`. |
-| `release-please.yml` & `release.yml` undraft | **Fallback PAT:** `RELEASE_PLEASE_APP_TOKEN`                                          | Fine-grained PAT scoped to repo with **Contents** + **Pull requests: write**                                                                                                                                                                                                                                                                                                                                                                     | Used only if the GitHub App secrets are unset.                                                                                                                                                                                             |
-| `publish.yml` (crates.io)                    | **GitHub Environment:** `crates-io`                                                   | Configure required reviewers if manual approval before upload is desired                                                                                                                                                                                                                                                                                                                                                                         | Must match the environment name configured on crates.io Trusted Publishing.                                                                                                                                                                |
-| `publish.yml` (crates.io, preferred)         | **OIDC Trusted Publishing:** repo variable `CRATES_IO_TRUSTED_PUBLISHING=true`        | Register this repo, workflow `publish.yml`, and environment `crates-io` on crates.io for all 3 publishable crates (`-core`, root library, `-cli`)                                                                                                                                                                                                                                                                                                | Mints a short-lived token via `rust-lang/crates-io-auth-action` (`id-token: write`); no long-lived token stored.                                                                                                                           |
-| `publish.yml` (crates.io, fallback)          | **Token secret:** `CRATES_IO_TOKEN`                                                   | crates.io API token with `publish-new` / `publish-update` scope                                                                                                                                                                                                                                                                                                                                                                                  | Used only if `CRATES_IO_TRUSTED_PUBLISHING` is not `true`.                                                                                                                                                                                 |
-| `publish.yml` (PyPI / TestPyPI)              | **GitHub Environments:** `testpypi` (auto), `pypi` (required reviewer)                | Register Trusted Publisher for `template-press` on TestPyPI and PyPI pointing at `smorinlabs/template-press-rs`, workflow `publish.yml`, environments `testpypi` / `pypi`                                                                                                                                                                                                                                                                        | Uses OIDC (`uv publish --trusted-publishing always`, `id-token: write`); zero stored PyPI tokens.                                                                                                                                          |
-| `publish.yml` (npm)                          | **GitHub Environment:** `npm` (required reviewer)                                     | First publish a one-time `0.0.0` placeholder for each absent `@smorinlabs/template-press-*` platform package (`(cd npm/platform/<plat> && npm publish --access public)`), then register Trusted Publishers on npmjs.com for `template-press` and all 4 `@smorinlabs/template-press-*` packages pointing at `smorinlabs/template-press-rs`, workflow `publish.yml`, environment `npm`, and select **Allow npm publish** on each Trusted Publisher | Uses OIDC with auto-provenance (`id-token: write`, Node 24 / `npm >= 11.5.1`); zero stored `NPM_TOKEN`. Prerelease versions (`vX.Y.Z-*`) publish under `--tag next`; stable versions use npm's default `latest` tag.                       |
-| `publish-container.yml` (GHCR)               | Automatic `GITHUB_TOKEN`                                                              | Job-scoped `contents: read` + `packages: write`                                                                                                                                                                                                                                                                                                                                                                                                  | No stored GHCR secret needed. Flip package visibility to **Public** after the first push.                                                                                                                                                  |
-
-### Opting Out (Downstream Projects)
-
-- To disable PR-driven release automation, delete `.github/workflows/release-please.yml`.
-- To disable crates.io publishing, delete `.github/workflows/publish.yml`.
-- To disable pre-built binary releases, delete `.github/workflows/release.yml` and
-  `dist-workspace.toml`.
-- To disable GHCR container publishing while keeping PR container verification, delete
-  `.github/workflows/publish-container.yml` and `scripts/publish_container.py`.
-
-### Library-Only Opt-Out (Dropping `crates/cli` and/or `crates/web`)
-
-Because the root crate (`template-press`) and `crates/core` have zero dependencies on
-`crates/cli` or `crates/web` (`OV-18`), a downstream project that only ships a Rust library can
-drop either or both front-end crates cleanly:
-
-1. **Drop the web service (`crates/web`):** remove `crates/web/` and `"crates/web"` from
-   `[workspace] members` in root `Cargo.toml`, delete `Dockerfile`, `.dockerignore`, `openapi/`,
-   `openapi-to-rust.toml`, `EXAMPLEWEB.md`, `.github/workflows/api-contract.yml`,
-   `.github/workflows/docker-web.yml`, `.github/workflows/publish-container.yml`, and
-   `scripts/publish_container.py`, and remove the web recipes from `Justfile`.
-2. **Drop the CLI (`crates/cli`):** remove `crates/cli/`, `"crates/cli"` from `[workspace] members`
-   and `default-members`, delete `EXAMPLECLI.md`, `dist-workspace.toml`,
-   `.github/workflows/release.yml`, and `ci/expected-packed-*/<repo>-cli.*`, and update
-   `scripts/check-packed-artifacts.sh` + `Justfile` (`install-check`) to check only the library
-   crates (`just lib-check`).
-3. Run `cargo update --workspace --offline && just check && just lib-check && just check-packaging`
-   to confirm the trimmed library workspace is green.
+To disable automated version proposals, remove `.github/workflows/release-please.yml`.
+To skip only crates.io uploads, leave both crates.io authentication methods disabled.
+Removing `.github/workflows/publish.yml` also disables the Python and npm releases.
+To disable prebuilt binaries, review the GitHub Release publication step before
+removing `.github/workflows/release.yml` and `dist-workspace.toml`. That workflow
+publishes the draft created by Release Please.
