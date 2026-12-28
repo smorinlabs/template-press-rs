@@ -1,8 +1,7 @@
-//! Release automation, binary distribution, packed-artifact guard, and GHCR container
-//! publishing meta-tests (`P11-TS01`).
+//! Release automation, binary distribution, and package publishing tests (`P11-TS01`).
 //!
 //! Validates:
-//! - R22/R23/R25/F133: lockstep literal versions across all 4 workspace manifests, literal
+//! - R22/R23/R25/F133: lockstep literal versions across all 3 workspace manifests, literal
 //!   `[workspace] members` paths (no glob), `.release-please-manifest.json` consistency,
 //!   and `release-please-config.json` native `release-type: "rust"` without a duplicate
 //!   `Cargo.lock` `extra-files` entry.
@@ -17,9 +16,6 @@
 //!   `.github/workflows/release.yml`.
 //! - R04/F074/F075: `.github/workflows/publish.yml` tag ancestry, version match, R26 guards,
 //!   `cargo-semver-checks`, and credential/environment-gated crates.io publish.
-//! - Owner review-gate 1a-A OVERRIDE of R51 (2026-11-27): `.github/workflows/publish-container.yml`
-//!   and `scripts/publish_container.py` digest/tag wiring, non-regressing `latest` promotion,
-//!   and anonymous-access verification.
 //! - `docs/RELEASE.md`: complete operator release guide.
 
 use std::collections::BTreeSet;
@@ -329,7 +325,7 @@ fn workspace_manifests_and_release_manifest_versions_stay_consistent_f133_r22_r2
     if obj.is_empty() {
         assert_eq!(
             expected_version, "0.1.0",
-            "R25 empty .release-please-manifest.json is only valid before the initial 0.1.0 release"
+            "R25 an empty release manifest requires the initial workspace version 0.1.0"
         );
     } else {
         assert_eq!(
@@ -537,10 +533,10 @@ fn release_profile_and_dist_workspace_match_r68() {
         Some("windows-latest")
     );
 
-    // R68 CLI-only archive boundary: web-gated `press-serve` must not be packaged into CLI archives.
+    // R68 limits each archive to the press binary with default features.
     assert!(
         dist.get("features").is_none() && dist.get("all-features").is_none(),
-        "R68 leaves Cargo features at defaults so optional web surface is not enabled"
+        "R68 requires the default Cargo features for release archives"
     );
     let binaries = dist
         .get("binaries")
@@ -557,7 +553,7 @@ fn release_profile_and_dist_workspace_match_r68() {
         assert_eq!(
             bins,
             vec!["press"],
-            "release archive for {triple} must contain only press (not web-gated press-serve)"
+            "release archive for {triple} must contain only press"
         );
     }
 }
@@ -567,7 +563,7 @@ fn packed_artifact_guards_pass_and_discriminate_faults_r26() {
     let root = repo_root();
 
     // Element 4: every publishable manifest declares `include` (including README & licenses)
-    // and never `exclude`; internal web crate explicitly sets `publish = false` and `dist = false`.
+    // and never `exclude`.
     for (rel, required_entries) in [
         (
             "Cargo.toml",
@@ -833,7 +829,7 @@ fn packed_artifact_guards_pass_and_discriminate_faults_r26() {
 }
 
 #[test]
-fn release_publish_and_container_workflows_and_docs_match_p11_contract() {
+fn release_and_publish_workflows_and_docs_match_p11_contract() {
     let root = repo_root();
 
     // 1. release-please.yml (R23/R24/R25 + credential-preflight skip-gating)
@@ -996,9 +992,10 @@ fn release_publish_and_container_workflows_and_docs_match_p11_contract() {
         "crates.io",
         "cargo-dist",
         "dist-workspace.toml",
-        "ghcr.io/smorinlabs/template-press-rs",
-        "1a-A",
-        "R51",
+        "Release-As: 6.0.0",
+        "cargo publish --workspace --locked --registry crates-io --dry-run",
+        "CRATES_IO_TRUSTED_PUBLISHING",
+        "template-press-core",
         "RELEASE_PLEASE_CLIENT_ID",
         "RELEASE_PLEASE_PRIVATE_KEY",
         "RELEASE_PLEASE_APP_TOKEN",
@@ -1013,7 +1010,6 @@ fn release_publish_and_container_workflows_and_docs_match_p11_contract() {
         "cargo install --locked template-press-cli",
         "uvx --from template-press press",
         "npx template-press",
-        "@sha256:",
     ] {
         assert!(
             release_doc.contains(required),
