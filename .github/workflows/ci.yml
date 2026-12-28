@@ -213,6 +213,7 @@ jobs:
         run: |
           just check-shell
           just check-tool-drift
+          python3 -B -m unittest discover -s scripts -p 'test_test_changed.py'
           bash scripts/test-check-shell.sh
           if [ -f scripts/test-chain-next.sh ]; then
             bash scripts/test-chain-next.sh

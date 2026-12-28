@@ -34,6 +34,9 @@ Two-level setup (`R42`): `Makefile` is Level 1 bootstrap (`rustup` + `just`);
 - `just setup` — activate pinned toolchain, install declared dev tools, wire `lefthook` hooks, and configure `.gitmessage`
 - `just check-deps` — verify all pinned dev tools and `rustup` components
 - `just check` — run all read-only quality gates in parallel (`format-check`, `check-files`, `security`, `check-hygiene`, `check-shell`, `check-tool-drift`, `lint`, `typecheck`, `test`, `deny`)
+- `just check-fast` — run Clippy and single-pass default nextest once while editing
+- `just test-changed [base]` — fast diff-scoped inner-loop tests via `cargo-nextest` `[profile.tdd]` (staged, unstaged, deleted, untracked; clean-tree fallback `<merge-base>..HEAD`; `tests/`-only self-crate optimization; routes non-`.rs` repo contracts including `pyproject.toml`, `npm/**`, and `release-please-*` to `ci-contracts`; exits `0` on pure docs-only diffs like `README.md` and `PORTING.md`; supports `--dry-run`, `--list-packages`, `--json`)
+- `just test-prepush` — outer-loop pre-push regression gate: single-pass `--workspace` tests + `--doc` doctests (`live` excluded; default ON in `lefthook` `pre-push` via `RS_PROJECTS_PREPUSH_TESTS:-1` with docs-only fast-skip; opt-in `=full` runs 6-pass `just test`; `RS_PROJECTS_PREPUSH_TESTS=0` or `LEFTHOOK_EXCLUDE=test` skips only tests while keeping `gitleaks` active)
 - `just build [profile]` — build with the everyday `dev` profile, or with `debugging` (full debug info), `profiling`, `release`, or `dist`
 - `just clean` / `just clean-all` — remove this project's own build output and the check folders / remove everything (never run plain `cargo clean`: it can break a running build)
 - `just seed-target <checkout>` — in a new worktree, before the first build: copy the third-party packages compiled in another checkout
