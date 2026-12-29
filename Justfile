@@ -457,6 +457,12 @@ lint-all-features:
 lint-fix:
     cargo clippy --fix --workspace --all-targets
 
+# Quick check while editing: Clippy and nextest once, with default features (`just check` stays the full gate)
+[group('dev'), group('quick start')]
+check-fast:
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo nextest run --locked --workspace
+
 # Build with a Cargo profile: dev, debugging, profiling, release, or dist (e.g. `just build debugging`)
 [group('build'), group('dev')]
 [positional-arguments]
@@ -506,7 +512,19 @@ test *options:
 
 alias t := test
 
-# Code-surface test targets (excludes the 8 feature-invariant repo-contract binaries so
+# Run diff-scoped selective tests for changed crates or repo contracts (fast inner loop; pass [base] or --dry-run/--list-packages/--json)
+[group('test'), group('dev'), group('quick start')]
+[positional-arguments]
+test-changed *args:
+    python3 -B scripts/test_changed.py "$@"
+
+# Run outer-loop pre-push regression gate: single-pass workspace tests + doctests (live tests excluded)
+[group('test'), group('dev')]
+test-prepush:
+    cargo nextest run --locked --workspace
+    cargo test --doc --locked --workspace
+
+# Code-surface test targets (excludes the 9 feature-invariant repo-contract binaries so
 # cross-OS legs and the default-feature pass avoid compiling and linking skipped binaries).
 code_test_targets := "--lib --bins --test config_and_secrets_contract --test error_contract --test http_adapter_boundary --test ports_contract --test properties --test acceptance --test cli --test contracts --test help_snapshots --test press_cli --test telemetry_contract"
 
@@ -848,6 +866,7 @@ ci-hygiene: format-check check-files security check-hygiene check-shell check-to
     bash scripts/test-security-rules.sh
     bash scripts/test-committed.sh
     bash scripts/test-check-cargo-lock.sh
+    python3 -B -m unittest discover -s scripts -p 'test_test_changed.py'
     tmpdir=$(mktemp -d)
     trap 'rm -rf "$tmpdir"' EXIT
     just docs-build "${tmpdir}/docs-book"
