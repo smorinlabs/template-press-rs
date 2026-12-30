@@ -36,6 +36,8 @@ concurrency:
 jobs:
   plan:
     name: plan
+    # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
+    # Do not move it to Luxor, Blacksmith, or another third-party runner.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -113,6 +115,8 @@ jobs:
             target: aarch64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+    # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
+    # Do not move it to Luxor, Blacksmith, or another third-party runner.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -226,6 +230,8 @@ jobs:
       - plan
       - build-local-artifacts
     if: ${{ needs.plan.outputs.publishing == 'true' }}
+    # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
+    # Do not move it to Luxor, Blacksmith, or another third-party runner.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -285,6 +291,8 @@ jobs:
       - build-local-artifacts
       - build-global-artifacts
     if: ${{ needs.plan.outputs.publishing == 'true' }}
+    # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
+    # Do not move it to Luxor, Blacksmith, or another third-party runner.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
