@@ -40,8 +40,8 @@ jobs:
   verify:
     name: verify-release
     # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
-    # Do not move it to Luxor, Blacksmith, or another third-party runner.
-    runs-on: ubuntu-latest
+    # Leave `RUNNER_PROTECTED_*` unset; never point it at Luxor, Blacksmith, or similar (OV-20).
+    runs-on: ${{ vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
       contents: read # Read-only checkout and tag history verification
@@ -155,8 +155,8 @@ jobs:
   credential-preflight:
     name: credential-preflight
     # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
-    # Do not move it to Luxor, Blacksmith, or another third-party runner.
-    runs-on: ubuntu-latest
+    # Leave `RUNNER_PROTECTED_*` unset; never point it at Luxor, Blacksmith, or similar (OV-20).
+    runs-on: ${{ vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions: {}
     outputs:
@@ -196,8 +196,8 @@ jobs:
       needs.credential-preflight.outputs.auth == 'oidc' ||
       needs.credential-preflight.outputs.auth == 'token'
     # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
-    # Do not move it to Luxor, Blacksmith, or another third-party runner.
-    runs-on: ubuntu-latest
+    # Leave `RUNNER_PROTECTED_*` unset; never point it at Luxor, Blacksmith, or similar (OV-20).
+    runs-on: ${{ vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}
     timeout-minutes: 20
     environment: crates-io
     permissions:
@@ -222,8 +222,8 @@ jobs:
     name: build-wheels (${{ matrix.target }})
     needs: verify
     # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
-    # Do not move it to Luxor, Blacksmith, or another third-party runner.
-    runs-on: ${{ matrix.os }}
+    # Leave `RUNNER_PROTECTED_*` unset; never point it at Luxor, Blacksmith, or similar (OV-20).
+    runs-on: ${{ matrix.os == 'macos' && (vars.RUNNER_PROTECTED_MACOS || 'macos-latest') || matrix.os == 'windows' && (vars.RUNNER_PROTECTED_WINDOWS || 'windows-latest') || vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: read # Check out tagged source for maturin bin wheel build
@@ -231,17 +231,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu
             target: x86_64-unknown-linux-gnu
             manylinux: auto
-          - os: ubuntu-latest
+          - os: ubuntu
             target: x86_64-unknown-linux-musl
             manylinux: musllinux_1_2
-          - os: macos-latest
+          - os: macos
             target: x86_64-apple-darwin
-          - os: macos-latest
+          - os: macos
             target: aarch64-apple-darwin
-          - os: windows-latest
+          - os: windows
             target: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v7
@@ -266,8 +266,8 @@ jobs:
       - verify
       - build-wheels
     # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
-    # Do not move it to Luxor, Blacksmith, or another third-party runner.
-    runs-on: ubuntu-latest
+    # Leave `RUNNER_PROTECTED_*` unset; never point it at Luxor, Blacksmith, or similar (OV-20).
+    runs-on: ${{ vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}
     timeout-minutes: 15
     environment: testpypi
     permissions:
@@ -295,8 +295,8 @@ jobs:
     name: publish-pypi
     needs: publish-testpypi
     # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
-    # Do not move it to Luxor, Blacksmith, or another third-party runner.
-    runs-on: ubuntu-latest
+    # Leave `RUNNER_PROTECTED_*` unset; never point it at Luxor, Blacksmith, or similar (OV-20).
+    runs-on: ${{ vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}
     timeout-minutes: 15
     environment: pypi
     permissions:
@@ -325,8 +325,8 @@ jobs:
       - verify
       - build-wheels
     # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
-    # Do not move it to Luxor, Blacksmith, or another third-party runner.
-    runs-on: ubuntu-latest
+    # Leave `RUNNER_PROTECTED_*` unset; never point it at Luxor, Blacksmith, or similar (OV-20).
+    runs-on: ${{ vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}
     timeout-minutes: 15
     environment: npm
     permissions:

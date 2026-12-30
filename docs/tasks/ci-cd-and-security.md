@@ -2,14 +2,14 @@
 
 Every workflow in `.github/workflows/` follows uniform hardening rules (`R08`,
 `R09`, `R20`): top-level `permissions: {}` with minimal per-job re-grants,
-`persist-credentials: false` on every `actions/checkout`, literal GitHub-hosted
-runner labels (`ubuntu-latest` / `macos-latest`), and 40-hex SHA pinning with
+`persist-credentials: false` on every `actions/checkout`, runner labels
+from repository variables with GitHub-hosted defaults, and 40-hex SHA pinning with
 version comments (`# vX.Y.Z`) on all third-party actions.
 
 Validate all workflows locally before pushing:
 
 ```bash
-just check-workflows    # actionlint + zizmor + R08 permissions + R20 pin comments
+just check-workflows    # actionlint + zizmor + R08 permissions + R20 pin comments + R09 runners
 ```
 
 ## Main Pull-Request Pipeline (`ci.yml`, `R11`, `R12`)
@@ -19,16 +19,31 @@ stuck in `Pending`). Instead, a fast, fail-closed `plan` job computes literal
 `true`/`false` outputs (`code`, `web`, `workflows`, `docs`, `release`) so
 unrelated jobs skip cleanly and report success:
 
-| Tier   | Job             | Trigger / Condition                                | Purpose                                                                                                                                                      |
-| ------ | --------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Tier 0 | `plan`          | Always                                             | Fail-closed path detector (`--no-renames`) + verified `release-please` fast path.                                                                            |
-| Tier 1 | `hygiene`       | Always (no `needs:`)                               | `rustfmt`, `dprint`, `ast-grep`, `editorconfig-checker`, `ryl`, `typos`, ShellCheck, `zizmor`, R08/R20/R14 guards, `lychee --offline`.                       |
-| Tier 1 | `workflow-lint` | `workflows == 'true'`                              | `actionlint`, `zizmor`, R09 runner-label guard, R12 `ci-ok` completeness guard.                                                                              |
-| Tier 2 | `check`         | `code == 'true'` (`ubuntu-latest`, `macos-latest`) | `cargo-deny`, Clippy (off/web/all), `--no-default-features`, strict `cargo check`, `nextest` (off/web/all), doctests, `press-serve` build, strict `rustdoc`. |
-| Tier 2 | `msrv-floor`    | `code == 'true'` (`ubuntu-latest`)                 | Verifies `Cargo.toml` declared `rust-version` (`1.98`) compiles across all targets/features.                                                                 |
-| Tier 2 | `install-smoke` | `code == 'true' \|\| release == 'true'`            | `just install-check` (+ `web` leg when `web` or `release` is `true`, `R50`).                                                                                 |
-| Tier 2 | `coverage`      | `code == 'true'` (`ubuntu-latest`)                 | `just coverage` (`cargo-llvm-cov`) + artifact upload (`R35`).                                                                                                |
-| Gate   | `ci-ok`         | Always (`needs:` every job above)                  | Single required branch-protection check folding all jobs via positive `jq` allow-list (`R12`).                                                               |
+| Tier   | Job             | Trigger / Condition                      | Purpose                                                                                                                                                      |
+| ------ | --------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tier 0 | `plan`          | Always                                   | Fail-closed path detector (`--no-renames`) + verified `release-please` fast path.                                                                            |
+| Tier 1 | `hygiene`       | Always (no `needs:`)                     | `rustfmt`, `dprint`, `ast-grep`, `editorconfig-checker`, `ryl`, `typos`, ShellCheck, `zizmor`, R08/R20/R14 guards, `lychee --offline`.                       |
+| Tier 1 | `workflow-lint` | `workflows == 'true'`                    | `actionlint`, `zizmor`, R09 runner-label guard, R12 `ci-ok` completeness guard.                                                                              |
+| Tier 2 | `check`         | `code == 'true'` (Linux, macOS, Windows) | `cargo-deny`, Clippy (off/web/all), `--no-default-features`, strict `cargo check`, `nextest` (off/web/all), doctests, `press-serve` build, strict `rustdoc`. |
+| Tier 2 | `msrv-floor`    | `code == 'true'` (`ubuntu-latest`)       | Verifies `Cargo.toml` declared `rust-version` (`1.98`) compiles across all targets/features.                                                                 |
+| Tier 2 | `install-smoke` | `code == 'true' \|\| release == 'true'`  | `just install-check` (+ `web` leg when `web` or `release` is `true`, `R50`).                                                                                 |
+| Tier 2 | `coverage`      | `code == 'true'` (`ubuntu-latest`)       | `just coverage` (`cargo-llvm-cov`) + artifact upload (`R35`).                                                                                                |
+| Gate   | `ci-ok`         | Always (`needs:` every job above)        | Single required branch-protection check folding all jobs via positive `jq` allow-list (`R12`).                                                               |
+
+## Choosing a Runner Provider
+
+Change repository variables, not workflow files. For example, to run a private repository's
+ordinary Linux jobs on another provider:
+
+```bash
+gh variable set RUNNER_UBUNTU --repo <owner>/<repo> --body <label>
+```
+
+To return to GitHub, run `gh variable delete RUNNER_UBUNTU --repo <owner>/<repo>`. A new value
+applies to runs that start afterwards. Check which runner the next run used, because a mistyped
+label leaves the job waiting instead of failing. Leave every variable unset in a public
+repository, including this one, and leave `RUNNER_PROTECTED_*` unset everywhere. The variables and their defaults are
+listed in [ADR 0003](../adr/0003-runner-labels-from-repository-variables.md).
 
 ## Security & Contract Workflows
 

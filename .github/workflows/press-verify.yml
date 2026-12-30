@@ -19,7 +19,7 @@ concurrency:
 jobs:
   press-verify:
     name: press-verify
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:

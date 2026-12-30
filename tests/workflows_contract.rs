@@ -3,7 +3,7 @@
 //! Validates:
 //! - R08: uniform top-level `permissions: {}`, `persist-credentials: false` / commented exception,
 //!   and `difftree-pr-comment.yml` exact-name exemption (`scripts/check-workflow-permissions.sh`)
-//! - R09: literal GitHub-hosted runner labels (`ubuntu-latest`, `macos-latest`, `${{ matrix.os }}`)
+//! - R09: runner labels from `vars.RUNNER_*` with GitHub-hosted defaults (`OV-20`)
 //! - R11: fail-closed `plan` path-filter detector (including renames, packaging inputs, nested
 //!   Markdown, pipe-buffer stress, and py P12 release-please fast-path) and no trigger `paths:`
 //! - R12: `ci-ok` coverage of every other job in `ci.yml`, `always()`, `permissions: {}`,
@@ -707,34 +707,96 @@ fn third_party_action_pinning_r20_and_comment_script_controls() {
     }
 }
 
+#[cfg(unix)]
 #[test]
-fn runner_labels_follow_r09_hosted_literals() {
+fn runner_labels_come_from_repository_variables_r09() {
     let root = repo_root();
-    for path in workflow_files(&root) {
-        let name = path.file_name().unwrap().to_string_lossy();
-        let text = fs::read_to_string(&path).expect("read workflow");
-        assert!(
-            !text.contains("vars.RUNNER_"),
-            "{name} must not reference vars.RUNNER_* indirection (R09)"
+    let script = root.join("scripts/check_runner_labels.py");
+    let check = |dir: &Path| {
+        Command::new("python3")
+            .args(["-B", script.to_str().unwrap(), dir.to_str().unwrap()])
+            .output()
+            .expect("run scripts/check_runner_labels.py")
+    };
+    let live = check(&root.join(".github/workflows"));
+    assert!(
+        live.status.success(),
+        "{}",
+        String::from_utf8_lossy(&live.stderr)
+    );
+
+    let ordinary = "${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}";
+    let protected = "${{ vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}";
+    let secret = "${{ secrets.SOME_KEY }}";
+    let token = "${{ secrets.GITHUB_TOKEN }}";
+    for (case, runs_on, env, expect_ok) in [
+        ("ordinary", ordinary, token, true),
+        ("protected", protected, secret, true),
+        ("protected-without-secret", protected, token, true),
+        ("ordinary-with-secret", ordinary, secret, false),
+        (
+            "indexed-secret",
+            ordinary,
+            "${{ secrets['SOME_KEY'] }}",
+            false,
+        ),
+        ("luxor-literal", "luxor-ubuntu-small-2c-4g", token, false),
+        ("github-literal", "ubuntu-latest", token, false),
+        ("bare-matrix", "${{ matrix.os }}", token, false),
+        ("no-default", "${{ vars.RUNNER_UBUNTU }}", token, false),
+        (
+            "misspelled-variable",
+            "${{ vars.RUNNER_UBUNT || 'ubuntu-latest' }}",
+            token,
+            false,
+        ),
+        ("folded-expression", ">-", token, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("case.yml"),
+            format!("jobs:\n  j:\n    runs-on: {runs_on}\n    env:\n      K: {env}\n"),
+        )
+        .unwrap();
+        let out = check(dir.path());
+        assert_eq!(
+            out.status.success(),
+            expect_ok,
+            "R09 control `{case}`: {}",
+            String::from_utf8_lossy(&out.stderr)
         );
-        for (idx, line) in text.lines().enumerate() {
-            let trimmed = line.trim();
-            if trimmed.starts_with('#') {
-                continue;
-            }
-            if let Some(rest) = trimmed.strip_prefix("runs-on:") {
-                let value = rest.split('#').next().unwrap_or("").trim();
-                assert!(
-                    matches!(
-                        value,
-                        "ubuntu-latest" | "macos-latest" | "windows-latest" | "${{ matrix.os }}"
-                    ),
-                    "{name}:{} disallowed runs-on label `{value}` (R09 allows only ubuntu-latest, macos-latest, windows-latest, or `${{{{ matrix.os }}}}`)",
-                    idx + 1
-                );
-            }
+    }
+
+    // These workflows do not run on pull requests, so pin the choice here.
+    for name in [
+        "audit-triage.yml",
+        "claude-code-review.yml",
+        "claude.yml",
+        "codex-code-review.yml",
+        "codex.yml",
+        "publish.yml",
+        "release-please.yml",
+        "release.yml",
+    ] {
+        let text = read_workflow(&root, name);
+        let runners: Vec<_> = text
+            .lines()
+            .filter(|line| line.trim().starts_with("runs-on:"))
+            .collect();
+        assert!(!runners.is_empty(), "{name} has no jobs");
+        for line in runners {
+            assert!(
+                line.contains("vars.RUNNER_PROTECTED_UBUNTU ||"),
+                "{name} can receive keys or publish, so it must use RUNNER_PROTECTED_*: {line}"
+            );
         }
     }
+    let docs = read_workflow(&root, "docs.yml");
+    let deploy = docs.split("\n  docs-deploy:").nth(1).unwrap();
+    assert!(
+        deploy.contains("runs-on: ${{ vars.RUNNER_PROTECTED_UBUNTU ||"),
+        "docs-deploy publishes the docs site, so it must use RUNNER_PROTECTED_*"
+    );
 }
 
 #[cfg(unix)]
