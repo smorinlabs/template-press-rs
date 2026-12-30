@@ -359,7 +359,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
       - name: Install lefthook 2.1.14 for repo-contract integration test (ubuntu-latest only)
         id: lefthook
-        if: ${{ matrix.os == 'ubuntu-latest' }}
+        if: ${{ runner.os == 'Linux' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -378,32 +378,32 @@ jobs:
         shell: bash
         run: echo "ImageOS=${ImageOS:-unknown}"
       - name: Enforce workspace bans, advisories, licenses, and sources (R02)
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.tools.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.tools.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just deny
       - name: Clippy across default, minimal, and all features (R28, R30, OV-18, ubuntu-latest)
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         env:
           CARGO_BUILD_WARNINGS: deny
         run: just lint
       - name: Clippy across all features (R28, R30, cross-OS)
-        if: ${{ !cancelled() && matrix.os != 'ubuntu-latest' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os != 'Linux' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         env:
           CARGO_BUILD_WARNINGS: deny
         run: just lint-all-features
       - name: Test, default, all-features, and repo-contract suites (R11, R32, OV-18, ubuntu-latest)
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-ci
       - name: Test, all-features code suite (R11, R32, cross-OS)
-        if: ${{ !cancelled() && matrix.os != 'ubuntu-latest' && steps.tools.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os != 'Linux' && steps.tools.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-ci-os
       - name: Doc tests, minimal, default, and all features (R32, OV-18, ubuntu-latest)
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-docs
       - name: Doc tests, all features (R32, cross-OS)
-        if: ${{ !cancelled() && matrix.os != 'ubuntu-latest' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os != 'Linux' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-docs-all-features
       - name: Rustdoc build (warnings denied) (R82, ubuntu-latest)
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         env:
           RUSTDOCFLAGS: -D warnings
         run: just ci-docs-api # cargo doc --locked --workspace --no-deps --all-features --document-private-items
