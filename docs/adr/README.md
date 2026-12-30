@@ -18,7 +18,8 @@ Start new records from [template.md](template.md) and register them in
 
 ## Index
 
-| ADR                                              | Title                                                 | Status   |
-| ------------------------------------------------ | ----------------------------------------------------- | -------- |
-| [0001](0001-library-first-workspace-topology.md) | Library-First Workspace Topology (`OVERRIDE (OV-18)`) | Accepted |
-| [0002](0002-optional-mise-and-flox-setups.md)    | Optional mise and Flox Setups (`OVERRIDE (OV-19)`)    | Accepted |
+| ADR                                                     | Title                                                        | Status   |
+| ------------------------------------------------------- | ------------------------------------------------------------ | -------- |
+| [0001](0001-library-first-workspace-topology.md)        | Library-First Workspace Topology (`OVERRIDE (OV-18)`)        | Accepted |
+| [0002](0002-optional-mise-and-flox-setups.md)           | Optional mise and Flox Setups (`OVERRIDE (OV-19)`)           | Accepted |
+| [0003](0003-runner-labels-from-repository-variables.md) | Runner Labels from Repository Variables (`OVERRIDE (OV-20)`) | Accepted |

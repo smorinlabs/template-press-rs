@@ -56,5 +56,6 @@
   - [ADR Template](adr/template.md)
   - [0001 — Library-First Workspace Topology](adr/0001-library-first-workspace-topology.md)
   - [0002 — Optional mise and Flox Setups](adr/0002-optional-mise-and-flox-setups.md)
+  - [0003 — Runner Labels from Repository Variables](adr/0003-runner-labels-from-repository-variables.md)
 - [Design Specifications](design/README.md)
 - [Research Notes](research/README.md)

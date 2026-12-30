@@ -31,7 +31,7 @@ jobs:
   # Tier 0 — always runs. No toolchain, no cache action, no target/ directory.
   plan:
     name: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}
     permissions:
       contents: read
     outputs:
@@ -140,7 +140,7 @@ jobs:
   # non-compiling check whose input no single detector key contains.
   hygiene:
     name: hygiene
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -268,7 +268,7 @@ jobs:
     name: workflow-lint
     needs: plan
     if: ${{ needs.plan.outputs.workflows == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -305,32 +305,23 @@ jobs:
             | (.["ci-ok"].needs | if type == "string" then [.] else . end) as $needs
             | if ($jobs - $needs) == [] and ($needs - $jobs) == [] then true
               else ("missing from ci-ok needs: \($jobs - $needs); unknown in needs: \($needs - $jobs)\n" | halt_error(1)) end' > /dev/null
-      - name: Enforce literal GitHub-hosted runner labels (R09)
-        shell: bash
-        run: |
-          set -euo pipefail
-          bad=$(grep -rnE '^[[:space:]]*runs-on:' .github/workflows/ \
-            | grep -vE 'runs-on:[[:space:]]*(ubuntu-latest|macos-latest|windows-latest|\$\{\{[[:space:]]*matrix\.os[[:space:]]*\}\})[[:space:]]*(#.*)?$' || true)
-          if [ -n "$bad" ]; then
-            printf 'FAIL [R09 runner labels]:\n%s\n' "$bad" >&2
-            exit 1
-          fi
+      - name: Enforce runner labels from repository variables (R09)
+        run: python3 -B scripts/check_runner_labels.py
 
   # Tier 2 — single compiling job per OS matrix runner sharing one target/ cache.
   check:
     name: check (${{ matrix.os }})
     needs: plan
     if: ${{ needs.plan.outputs.code == 'true' }}
-    # Escape hatch (R09): substitute larger GitHub-hosted SKU literals here if ever funded.
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos' && (vars.RUNNER_MACOS || 'macos-latest') || matrix.os == 'windows' && (vars.RUNNER_WINDOWS || 'windows-latest') || vars.RUNNER_UBUNTU || 'ubuntu-latest' }}
     env:
-      RUSTFLAGS: ${{ startsWith(matrix.os, 'ubuntu-') && '-C linker=clang -C link-arg=-fuse-ld=mold' || '' }}
+      RUSTFLAGS: ${{ matrix.os == 'ubuntu' && '-C linker=clang -C link-arg=-fuse-ld=mold' || '' }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu, macos, windows]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -357,7 +348,7 @@ jobs:
           prefix-key: "v2-press"
           shared-key: "check-${{ matrix.os }}"
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
-      - name: Install lefthook 2.1.14 for repo-contract integration test (ubuntu-latest only)
+      - name: Install lefthook 2.1.14 for repo-contract integration test (Linux only)
         id: lefthook
         if: ${{ runner.os == 'Linux' }}
         shell: bash
@@ -380,7 +371,7 @@ jobs:
       - name: Enforce workspace bans, advisories, licenses, and sources (R02)
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.tools.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just deny
-      - name: Clippy across default, minimal, and all features (R28, R30, OV-18, ubuntu-latest)
+      - name: Clippy across default, minimal, and all features (R28, R30, OV-18, Linux)
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         env:
           CARGO_BUILD_WARNINGS: deny
@@ -390,19 +381,19 @@ jobs:
         env:
           CARGO_BUILD_WARNINGS: deny
         run: just lint-all-features
-      - name: Test, default, all-features, and repo-contract suites (R11, R32, OV-18, ubuntu-latest)
+      - name: Test, default, all-features, and repo-contract suites (R11, R32, OV-18, Linux)
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.tools.outcome == 'success' && steps.lefthook.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-ci
       - name: Test, all-features code suite (R11, R32, cross-OS)
         if: ${{ !cancelled() && runner.os != 'Linux' && steps.tools.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-ci-os
-      - name: Doc tests, minimal, default, and all features (R32, OV-18, ubuntu-latest)
+      - name: Doc tests, minimal, default, and all features (R32, OV-18, Linux)
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-docs
       - name: Doc tests, all features (R32, cross-OS)
         if: ${{ !cancelled() && runner.os != 'Linux' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         run: just test-docs-all-features
-      - name: Rustdoc build (warnings denied) (R82, ubuntu-latest)
+      - name: Rustdoc build (warnings denied) (R82, Linux)
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.toolchain.outcome == 'success' && steps.setup_just.outcome == 'success' }}
         env:
           RUSTDOCFLAGS: -D warnings
@@ -413,7 +404,7 @@ jobs:
     name: msrv-floor
     needs: plan
     if: ${{ needs.plan.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}
     env:
       RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
     permissions:
@@ -450,7 +441,7 @@ jobs:
     name: semver-checks
     needs: plan
     if: ${{ needs.plan.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -510,7 +501,7 @@ jobs:
     name: install-smoke
     needs: plan
     if: ${{ needs.plan.outputs.code == 'true' || needs.plan.outputs.release == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}
     env:
       RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
     permissions:
@@ -547,7 +538,7 @@ jobs:
     name: coverage
     needs: plan
     if: ${{ needs.plan.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}
     permissions:
       contents: read
     env:
@@ -597,7 +588,7 @@ jobs:
       - install-smoke
       - coverage
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions: {}
     steps:

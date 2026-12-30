@@ -177,7 +177,7 @@ fn press_verify_workflow_uses_rust_press_and_hardened_actions() {
     let wf = read_text(&root, ".github/workflows/press-verify.yml");
     for required in [
         "permissions: {}",
-        "runs-on: ubuntu-latest",
+        "runs-on: ${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}",
         "persist-credentials: false",
         "Swatinem/rust-cache@",
         "cargo build --locked -p template-press-cli --bin press",
