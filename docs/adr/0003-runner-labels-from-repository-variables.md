@@ -20,14 +20,15 @@ machine: this repository sets none of the variables, so every job keeps its GitH
 
 Workflows name a variable and a GitHub-hosted default. The provider is a repository setting:
 
-| Variable                   | Used by                                     | Default when unset |
-| -------------------------- | ------------------------------------------- | ------------------ |
-| `RUNNER_UBUNTU`            | ordinary Linux jobs                         | `ubuntu-latest`    |
-| `RUNNER_MACOS`             | `check` and `canary` on macOS               | `macos-latest`     |
-| `RUNNER_WINDOWS`           | `check` and `canary` on Windows             | `windows-latest`   |
-| `RUNNER_PROTECTED_UBUNTU`  | Linux jobs that can receive keys or publish | `ubuntu-latest`    |
-| `RUNNER_PROTECTED_MACOS`   | release and wheel builds on macOS           | `macos-latest`     |
-| `RUNNER_PROTECTED_WINDOWS` | release and wheel builds on Windows         | `windows-latest`   |
+| Variable                        | Used by                                     | Default when unset |
+| ------------------------------- | ------------------------------------------- | ------------------ |
+| `RUNNER_UBUNTU`                 | ordinary Linux jobs                         | `ubuntu-latest`    |
+| `RUNNER_MACOS`                  | `check` and `canary` on macOS               | `macos-latest`     |
+| `RUNNER_WINDOWS`                | `check` and `canary` on Windows             | `windows-latest`   |
+| `RUNNER_PROTECTED_UBUNTU`       | Linux jobs that can receive keys or publish | `ubuntu-latest`    |
+| `RUNNER_PROTECTED_UBUNTU_ARM64` | Linux ARM64 release archives                | `ubuntu-24.04-arm` |
+| `RUNNER_PROTECTED_MACOS`        | release and wheel builds on macOS           | `macos-latest`     |
+| `RUNNER_PROTECTED_WINDOWS`      | release and wheel builds on Windows         | `windows-latest`   |
 
 - **This public repository sets no variables.** Anyone can open a pull request here from a fork, and
   that code must run only on GitHub-hosted runners.

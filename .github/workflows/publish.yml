@@ -13,14 +13,14 @@
 #   5. `publish-crates-io` in the protected `crates-io` environment (OIDC Trusted Publishing
 #      via `vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'` + `rust-lang/crates-io-auth-action`,
 #      or `secrets.CRATES_IO_TOKEN`).
-#   6. `build-wheels` via `PyO3/maturin-action` (`bindings = "bin"`) across 5 targets:
-#      `x86_64-unknown-linux-gnu` (manylinux), `x86_64-unknown-linux-musl` (musllinux),
+#   6. `build-wheels` via `PyO3/maturin-action` (`bindings = "bin"`) across 7 targets:
+#      Linux x64 and ARM64 (manylinux and musllinux for each),
 #      `x86_64-apple-darwin`, `aarch64-apple-darwin`, and `x86_64-pc-windows-msvc`.
 #   7. `publish-testpypi` (`environment: testpypi`, auto smoke) -> `publish-pypi`
 #      (`environment: pypi`, required reviewer) via `uv publish --trusted-publishing always`.
 #   8. `publish-npm` (`environment: npm`, required reviewer): extracts the compiled `press`
-#      binaries from the 4 musl/macOS/Windows wheels, stamps versions from the tag, verifies
-#      `npm publish --dry-run` (strip-guard), and idempotently publishes the 4
+#      binaries from the 5 musl/macOS/Windows wheels, stamps versions from the tag, verifies
+#      `npm pack --dry-run` (strip-guard), and idempotently publishes the 5
 #      `@smorinlabs/template-press-*` platform packages before `template-press` via OIDC.
 name: publish
 
@@ -239,6 +239,12 @@ jobs:
           - os: ubuntu
             target: x86_64-unknown-linux-musl
             manylinux: musllinux_1_2
+          - os: ubuntu
+            target: aarch64-unknown-linux-gnu
+            manylinux: auto
+          - os: ubuntu
+            target: aarch64-unknown-linux-musl
+            manylinux: musllinux_1_2
           - os: macos
             target: x86_64-apple-darwin
           - os: macos
@@ -357,11 +363,16 @@ jobs:
               sys.stderr.write(f"FAIL: npm {sys.argv[1]} < 11.5.1 (OIDC Trusted Publishing floor)\n")
               sys.exit(1)
           PY
-      - name: Download Linux musl wheel
+      - name: Download Linux x64 musl wheel
         uses: actions/download-artifact@v8
         with:
           name: wheels-x86_64-unknown-linux-musl
           path: wheels/linux-x64/
+      - name: Download Linux arm64 musl wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: wheels-aarch64-unknown-linux-musl
+          path: wheels/linux-arm64/
       - name: Download macOS x64 wheel
         uses: actions/download-artifact@v8
         with:
@@ -386,6 +397,7 @@ jobs:
 
           targets = [
               ("linux-x64", "press"),
+              ("linux-arm64", "press"),
               ("darwin-x64", "press"),
               ("darwin-arm64", "press"),
               ("win32-x64", "press.exe"),
@@ -412,10 +424,11 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${GIT_TAG#v}"
-          for plat in linux-x64 darwin-x64 darwin-arm64 win32-x64; do
+          for plat in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64; do
             (cd "npm/platform/${plat}" && npm pkg set version="${VERSION}")
           done
           (cd npm/template-press && npm pkg set version="${VERSION}" \
+            "optionalDependencies.@smorinlabs/template-press-linux-arm64=${VERSION}" \
             "optionalDependencies.@smorinlabs/template-press-linux-x64=${VERSION}" \
             "optionalDependencies.@smorinlabs/template-press-darwin-x64=${VERSION}" \
             "optionalDependencies.@smorinlabs/template-press-darwin-arm64=${VERSION}" \
@@ -424,7 +437,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for plat in linux-x64 darwin-x64 darwin-arm64 win32-x64; do
+          for plat in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64; do
             exe="press"
             if [ "${plat}" = "win32-x64" ]; then exe="press.exe"; fi
             pack_out=$(cd "npm/platform/${plat}" && npm pack --dry-run 2>&1)
@@ -433,7 +446,7 @@ jobs:
           wrapper_out=$(cd npm/template-press && npm pack --dry-run 2>&1)
           grep -Fq "bin/press.js" <<<"${wrapper_out}"
           grep -Fq "lib/run.js" <<<"${wrapper_out}"
-          echo "PASS: all 5 npm tarballs contain expected executables"
+          echo "PASS: all 6 npm tarballs contain expected executables"
       - name: Publish @smorinlabs/template-press-* platform packages
         shell: bash
         env:
@@ -445,7 +458,7 @@ jobs:
           if [[ "${VERSION}" == *-* ]]; then
             tag_args=(--tag next)
           fi
-          for plat in linux-x64 darwin-x64 darwin-arm64 win32-x64; do
+          for plat in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64; do
             pkg="@smorinlabs/template-press-${plat}"
             if npm view "${pkg}@${VERSION}" version >/dev/null 2>&1; then
               echo "${pkg}@${VERSION} already published — skipping"

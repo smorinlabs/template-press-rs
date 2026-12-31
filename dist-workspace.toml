@@ -4,7 +4,7 @@
 # - `release-please` creates the `vX.Y.Z` tag and a draft GitHub Release (`draft = true`,
 #   `force-tag-creation = true`).
 # - `release.yml` builds pre-built `press` CLI archives and the shell + PowerShell installers for
-#   the four triples covered by `target-os-matrix` (`ubuntu-latest`, `macos-latest`, `windows-latest`),
+#   five targets (Linux and macOS on x64 and ARM64, plus Windows on x64),
 #   uploads them to the draft release (`create-release = false`), and undrafts it.
 # - `allow-dirty = ["ci"]` preserves our R08/R09/R20/zizmor-hardened `.github/workflows/release.yml`.
 # - `[dist.binaries]` restricts release archives to `press`; the optional `web`-gated
@@ -19,6 +19,7 @@ ci = "github"
 installers = ["shell", "powershell"]
 targets = [
     "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
     "x86_64-pc-windows-msvc",
@@ -30,6 +31,7 @@ allow-dirty = ["ci"]
 
 [dist.binaries]
 x86_64-unknown-linux-gnu = ["press"]
+aarch64-unknown-linux-gnu = ["press"]
 x86_64-apple-darwin = ["press"]
 aarch64-apple-darwin = ["press"]
 x86_64-pc-windows-msvc = ["press"]
@@ -37,6 +39,7 @@ x86_64-pc-windows-msvc = ["press"]
 [dist.github-custom-runners]
 global = "ubuntu-latest"
 x86_64-unknown-linux-gnu = "ubuntu-latest"
+aarch64-unknown-linux-gnu = "ubuntu-24.04-arm"
 x86_64-apple-darwin = "macos-latest"
 aarch64-apple-darwin = "macos-latest"
 x86_64-pc-windows-msvc = "windows-latest"

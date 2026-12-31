@@ -120,7 +120,8 @@ verification and a configured authentication method. It runs in the protected
 
 `dist-workspace.toml` configures `cargo-dist` (`dist` `0.33.0`) in **follower mode**:
 
-- **Targets:** `x86_64-unknown-linux-gnu` (`ubuntu-latest`), `x86_64-apple-darwin`
+- **Targets:** `x86_64-unknown-linux-gnu` (`ubuntu-latest`),
+  `aarch64-unknown-linux-gnu` (`ubuntu-24.04-arm`), `x86_64-apple-darwin`
   (`macos-latest`), `aarch64-apple-darwin` (`macos-latest`), and `x86_64-pc-windows-msvc`
   (`windows-latest`).
 - **Artifacts per release:** `template-press-cli-<triple>.tar.xz` (Unix) / `.zip` (Windows) +
@@ -157,12 +158,29 @@ CLI binary (`press` in `template-press-cli`):
    ```
 4. `cargo install --locked template-press-cli` (source compile from crates.io)
 5. PyPI (`uvx --from template-press press --version`, `uv tool install template-press`, or `pip install template-press`) — prebuilt `maturin` `bindings = "bin"` wheels (`v6.0.0+`, succeeding Python `template-press` `5.x`)
-6. npm (`npx template-press --version` or `npm install -g template-press`) — unscoped wrapper `template-press` with `@smorinlabs/template-press-{linux-x64,darwin-x64,darwin-arm64,win32-x64}` `optionalDependencies`
+6. npm (`npx template-press --version` or `npm install -g template-press`) — unscoped wrapper `template-press` with `@smorinlabs/template-press-{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64}` `optionalDependencies`
 
 ### PyPI (`maturin` `bindings = "bin"`) & npm Distribution (`publish.yml`)
 
-- **PyPI (`pyproject.toml`):** `maturin` builds pure binary wheels (no PyO3, no sdist) for 5 targets (`x86_64-unknown-linux-gnu` `manylinux: auto`, `x86_64-unknown-linux-musl` `musllinux_1_2`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`). `publish-testpypi` (`environment: testpypi`) uploads automatically via `uv publish --trusted-publishing always`; `publish-pypi` (`environment: pypi`, required reviewer) promotes the same built wheels to PyPI as `template-press` (`v6.0.0+`).
-- **npm (`npm/`):** Uses the esbuild-style optional-dependency layout (`npm/README.md`): unscoped `template-press` (`bin.press = "bin/press.js"`) plus four platform packages (`@smorinlabs/template-press-{linux-x64,darwin-x64,darwin-arm64,win32-x64}`). `publish-npm` (`environment: npm`, required reviewer) extracts the compiled `press` / `press.exe` binary from the 4 musl/macOS/Windows wheel artifacts, stamps versions from the `v*` tag, verifies `npm pack --dry-run` includes the executables, and idempotently publishes the platform packages before `template-press` via npm OIDC Trusted Publishing (Node 24 / `npm >= 11.5.1`).
+Maturin builds seven binary wheels without Python bindings or a source distribution.
+The Linux jobs cross-compile both ARM64 wheels on `ubuntu-latest`. The npm wrapper uses
+the static musl binary on both glibc and musl Linux.
+
+| Platform    | PyPI wheel target                                                                        | npm platform package suffix |
+| ----------- | ---------------------------------------------------------------------------------------- | --------------------------- |
+| Linux x64   | `x86_64-unknown-linux-gnu` (manylinux) and `x86_64-unknown-linux-musl` (musllinux 1.2)   | `linux-x64`                 |
+| Linux ARM64 | `aarch64-unknown-linux-gnu` (manylinux) and `aarch64-unknown-linux-musl` (musllinux 1.2) | `linux-arm64`               |
+| macOS x64   | `x86_64-apple-darwin`                                                                    | `darwin-x64`                |
+| macOS ARM64 | `aarch64-apple-darwin`                                                                   | `darwin-arm64`              |
+| Windows x64 | `x86_64-pc-windows-msvc`                                                                 | `win32-x64`                 |
+
+- **PyPI** — `publish-testpypi` uploads all seven wheels automatically via
+  `uv publish --trusted-publishing always`. After approval, `publish-pypi` uploads the same
+  wheels to PyPI as `template-press`.
+- **npm** — After approval, `publish-npm` extracts `press` or `press.exe` from the five
+  musl, macOS and Windows wheels. It stamps all versions from the tag and checks the six
+  tarballs with `npm pack --dry-run`. It publishes the five platform packages before the
+  [wrapper](../npm/README.md) and skips versions already on the registry.
 
 ### Updating `dist-workspace.toml`
 
@@ -187,7 +205,12 @@ publishers separately before merging the Release PR.
 | `publish.yml` (crates.io, preferred)         | **OIDC Trusted Publishing:** repo variable `CRATES_IO_TRUSTED_PUBLISHING=true`        | Register this repo, workflow `publish.yml`, and environment `crates-io` on crates.io for all 3 publishable crates (`-core`, root library, `-cli`)                                                                                                                                                                                                                                                                                                | Mints a short-lived token via `rust-lang/crates-io-auth-action` (`id-token: write`); no long-lived token stored.                                                                                                       |
 | `publish.yml` (crates.io, fallback)          | **Token secret:** `CRATES_IO_TOKEN`                                                   | crates.io API token with `publish-new` / `publish-update` scope                                                                                                                                                                                                                                                                                                                                                                                  | Used only if `CRATES_IO_TRUSTED_PUBLISHING` is not `true`.                                                                                                                                                             |
 | `publish.yml` (PyPI / TestPyPI)              | **GitHub Environments:** `testpypi` (auto), `pypi` (required reviewer)                | Register Trusted Publisher for `template-press` on TestPyPI and PyPI pointing at `smorinlabs/template-press-rs`, workflow `publish.yml`, environments `testpypi` / `pypi`                                                                                                                                                                                                                                                                        | Uses OIDC (`uv publish --trusted-publishing always`, `id-token: write`); zero stored PyPI tokens.                                                                                                                      |
-| `publish.yml` (npm)                          | **GitHub Environment:** `npm` (required reviewer)                                     | First publish a one-time `0.0.0` placeholder for each absent `@smorinlabs/template-press-*` platform package (`(cd npm/platform/<plat> && npm publish --access public)`), then register Trusted Publishers on npmjs.com for `template-press` and all 4 `@smorinlabs/template-press-*` packages pointing at `smorinlabs/template-press-rs`, workflow `publish.yml`, environment `npm`, and select **Allow npm publish** on each Trusted Publisher | Uses OIDC with auto-provenance (`id-token: write`, Node 24 / `npm >= 11.5.1`); zero stored `NPM_TOKEN`. Prerelease versions (`vX.Y.Z-*`) publish under `--tag next`; stable versions use npm's default `latest` tag.   |
+| `publish.yml` (npm)                          | **GitHub Environment:** `npm` (required reviewer)                                     | First publish a one-time `0.0.0` placeholder for each absent `@smorinlabs/template-press-*` platform package (`(cd npm/platform/<plat> && npm publish --access public)`), then register Trusted Publishers on npmjs.com for `template-press` and all 5 `@smorinlabs/template-press-*` packages pointing at `smorinlabs/template-press-rs`, workflow `publish.yml`, environment `npm`, and select **Allow npm publish** on each Trusted Publisher | Uses OIDC with auto-provenance (`id-token: write`, Node 24 / `npm >= 11.5.1`); zero stored `NPM_TOKEN`. Prerelease versions (`vX.Y.Z-*`) publish under `--tag next`; stable versions use npm's default `latest` tag.   |
+
+**Before merging the first Release PR with Linux ARM64 support**, publish the one-time
+`0.0.0` placeholder for `@smorinlabs/template-press-linux-arm64` and register its trusted
+publisher as described above. Otherwise npm publishing can stop after publishing only
+some platforms.
 
 ### Downstream projects
 

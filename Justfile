@@ -765,8 +765,9 @@ install-smoke-wrappers:
     node --check npm/template-press/lib/run.js
     cp -R npm "${tmpdir}/npm"
     mkdir -p "${tmpdir}/npm/template-press/node_modules/@smorinlabs"
-    ln -s "${tmpdir}/npm/platform/linux-x64" "${tmpdir}/npm/template-press/node_modules/@smorinlabs/template-press-linux-x64"
-    python3 - "${whl}" "${tmpdir}/npm/platform/linux-x64/bin/press" <<'PY'
+    plat=$(node -p "process.platform + '-' + process.arch")
+    ln -s "${tmpdir}/npm/platform/${plat}" "${tmpdir}/npm/template-press/node_modules/@smorinlabs/template-press-${plat}"
+    python3 - "${whl}" "${tmpdir}/npm/platform/${plat}/bin/press" <<'PY'
     import os, pathlib, stat, sys, zipfile
     whl, dest = sys.argv[1], pathlib.Path(sys.argv[2])
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -777,7 +778,7 @@ install-smoke-wrappers:
     PY
     npm_got=$(node "${tmpdir}/npm/template-press/bin/press.js" --version)
     test "${npm_got}" = "press ${ver}"
-    plat_pack=$(cd "${tmpdir}/npm/platform/linux-x64" && npm pack --dry-run 2>&1)
+    plat_pack=$(cd "${tmpdir}/npm/platform/${plat}" && npm pack --dry-run 2>&1)
     grep -Fq "bin/press" <<<"${plat_pack}"
     wrapper_pack=$(cd "${tmpdir}/npm/template-press" && npm pack --dry-run 2>&1)
     grep -Fq "bin/press.js" <<<"${wrapper_pack}"
@@ -895,6 +896,10 @@ ci-local *args:
     esac
 
     host_arch=$(uname -m)
+    case "$host_arch" in
+        x86_64|aarch64|arm64) wrapper_arch_supported=1 ;;
+        *) wrapper_arch_supported=0 ;;
+    esac
     echo "[ci-local] target_os=${target_os} arch=${host_arch} (raw=${raw_os})"
 
     semver_baseline_tag() {
@@ -966,16 +971,16 @@ ci-local *args:
                 echo "  - [ci-local] SKIP (no prior v* release tag): semver-check"
             fi
             echo "  - just coverage"
-            if [ "$host_arch" = "x86_64" ]; then
+            if [ "$wrapper_arch_supported" -eq 1 ]; then
                 echo "  - just install-smoke-wrappers"
             else
-                echo "  - [ci-local] SKIP (Linux x86_64-only; current arch=${host_arch}): install-smoke-wrappers"
+                echo "  - [ci-local] SKIP (Linux x64/ARM64 only; current arch=${host_arch}): install-smoke-wrappers"
             fi
         else
             echo "  - [ci-local] SKIP (Linux-only): msrv-check (ci.yml msrv-floor runs on ubuntu-latest)"
             echo "  - [ci-local] SKIP (Linux-only): semver-check (ci.yml semver-checks runs on ubuntu-latest)"
             echo "  - [ci-local] SKIP (Linux-only): coverage (ci.yml coverage runs on ubuntu-latest)"
-            echo "  - [ci-local] SKIP (Linux-only): install-smoke-wrappers (ci.yml PyPI/linux-x64 npm wrapper smoke runs on ubuntu-latest)"
+            echo "  - [ci-local] SKIP (Linux-only): install-smoke-wrappers (ci.yml PyPI/npm wrapper smoke runs on ubuntu-latest)"
         fi
         exit 0
     fi
@@ -1040,9 +1045,10 @@ ci-local *args:
     fi
     if [ "$target_os" = "linux" ]; then
         require_cmd cargo-llvm-cov "just install-tool cargo-llvm-cov@0.9.1"
-        if [ "$host_arch" = "x86_64" ]; then
+        if [ "$wrapper_arch_supported" -eq 1 ]; then
             require_cmd uv "install uv (https://docs.astral.sh/uv/)"
             require_cmd node "install Node.js for npm wrapper smoke"
+            require_cmd npm "install npm for wrapper packaging"
         fi
         if [ "$semver_rc" -eq 0 ]; then
             require_cmd cargo-semver-checks "just install-tool cargo-semver-checks@0.51.0"
@@ -1078,16 +1084,16 @@ ci-local *args:
             echo "[ci-local] SKIP (no prior v* release tag): semver-check"
         fi
         just coverage
-        if [ "$host_arch" = "x86_64" ]; then
+        if [ "$wrapper_arch_supported" -eq 1 ]; then
             just install-smoke-wrappers
         else
-            echo "[ci-local] SKIP (Linux x86_64-only; current arch=${host_arch}): install-smoke-wrappers"
+            echo "[ci-local] SKIP (Linux x64/ARM64 only; current arch=${host_arch}): install-smoke-wrappers"
         fi
     else
         echo "[ci-local] SKIP (Linux-only): msrv-check (ci.yml msrv-floor runs on ubuntu-latest)"
         echo "[ci-local] SKIP (Linux-only): semver-check (ci.yml semver-checks runs on ubuntu-latest)"
         echo "[ci-local] SKIP (Linux-only): coverage (ci.yml coverage runs on ubuntu-latest)"
-        echo "[ci-local] SKIP (Linux-only): install-smoke-wrappers (ci.yml PyPI/linux-x64 npm wrapper smoke runs on ubuntu-latest)"
+        echo "[ci-local] SKIP (Linux-only): install-smoke-wrappers (ci.yml PyPI/npm wrapper smoke runs on ubuntu-latest)"
     fi
     # CARGO_TARGET_DIR limits this to `target/ci-local`.
     python3 scripts/clean_target.py all
