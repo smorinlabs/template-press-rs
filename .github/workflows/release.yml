@@ -174,11 +174,9 @@ jobs:
           fi
           mkdir -p "${tmpdir}/extract" "${HOME}/.local/bin"
           if [ "${asset##*.}" = "zip" ]; then
-            if command -v unzip >/dev/null 2>&1; then
-              unzip -q "${tmpdir}/${asset}" -d "${tmpdir}/extract"
-            else
-              tar -xf "${tmpdir}/${asset}" -C "${tmpdir}/extract"
-            fi
+            # Git Bash's GNU tar cannot read zip archives; Windows' own bsdtar can.
+            "$(cygpath -u "${SYSTEMROOT}")/System32/tar.exe" \
+              -xf "$(cygpath -w "${tmpdir}/${asset}")" -C "$(cygpath -w "${tmpdir}/extract")"
           else
             tar -xJf "${tmpdir}/${asset}" -C "${tmpdir}/extract" --strip-components=1
           fi
