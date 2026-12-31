@@ -180,7 +180,7 @@ the static musl binary on both glibc and musl Linux.
 - **npm** — After approval, `publish-npm` extracts `press` or `press.exe` from the five
   musl, macOS and Windows wheels. It stamps all versions from the tag and checks the six
   tarballs with `npm pack --dry-run`. It publishes the five platform packages before the
-  [wrapper](../npm/README.md) and skips versions already on the registry.
+  `template-press` wrapper and skips versions already on the registry.
 
 ### Updating `dist-workspace.toml`
 
