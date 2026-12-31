@@ -106,6 +106,8 @@ jobs:
         run: |
           node --check npm/template-press/bin/press.js
           node --check npm/template-press/lib/run.js
+      - name: Fetch locked dependencies (the R26 guards run Cargo with --offline)
+        run: cargo fetch --locked
       - name: Enforce R26 packed .crate content and metadata guards
         run: bash scripts/check-packed-artifacts.sh --no-verify
       - name: Resolve prior Rust release tag for cargo-semver-checks baseline (R04)

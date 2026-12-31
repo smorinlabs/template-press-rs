@@ -894,12 +894,19 @@ fn release_and_publish_workflows_and_docs_match_p11_contract() {
         "release.yml must verify cargo-dist tarball SHA-256 rather than piping curl to sh"
     );
 
+    assert!(
+        rel_wf_code.contains("System32/tar.exe") && !rel_wf_code.contains("unzip"),
+        "release.yml must extract the Windows cargo-dist zip with the system bsdtar: Git Bash on \
+         the runner has no `unzip`, and its GNU tar cannot read zip archives"
+    );
+
     // 3. publish.yml (R04 cargo-semver-checks + R26 guards + crates.io, PyPI/TestPyPI, and npm OIDC)
     let pub_wf = read_repo_file(&root, ".github/workflows/publish.yml");
     for required in [
         "permissions: {}",
         "cancel-in-progress: false",
         "git merge-base --is-ancestor",
+        "cargo fetch --locked",
         "scripts/check-packed-artifacts.sh",
         "obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9",
         "package: template-press-core",
