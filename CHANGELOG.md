@@ -1,5 +1,13 @@
 # Changelog
 
+## [6.0.1](https://github.com/smorinlabs/template-press-rs/compare/v6.0.0...v6.0.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **ci:** repair the tag-only release jobs ([c41c220](https://github.com/smorinlabs/template-press-rs/commit/c41c220d1330718a380db4edbb459e9fb6acfbb5))
+* **ci:** repair the tag-only release jobs ([6e49f11](https://github.com/smorinlabs/template-press-rs/commit/6e49f111f7c9dbd8a2880b608617a92f31550766))
+
 ## 6.0.0 (2026-12-30)
 
 
