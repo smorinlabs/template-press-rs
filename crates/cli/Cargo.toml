@@ -1,6 +1,6 @@
 [package]
 name = "template-press-cli"
-version = "6.0.1"
+version = "6.0.2"
 authors.workspace = true
 autobins = false
 categories = ["command-line-utilities"]
@@ -59,7 +59,7 @@ shlex = "2.0.1"
 supports-hyperlinks = "3.2.0"
 tabled = { version = "=0.22.0", default-features = false, features = ["ansi"] }
 tempfile = "3.27.0"
-template-press = { version = "6.0.1", path = "../.." }
+template-press = { version = "6.0.2", path = "../.." }
 thiserror = "2.0.20"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

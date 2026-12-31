@@ -1,5 +1,14 @@
 # Changelog
 
+## [6.0.2](https://github.com/smorinlabs/template-press-rs/compare/v6.0.1...v6.0.2) (2026-12-31)
+
+
+### Documentation
+
+* **release:** list later release approvals ([71bef31](https://github.com/smorinlabs/template-press-rs/commit/71bef310bb54f4636f3d6b0a32608e25ad92e5a8))
+* **release:** list later release approvals ([9c2d288](https://github.com/smorinlabs/template-press-rs/commit/9c2d28845f5d02c2041e7bb53f6e804bd6e7cdca))
+* **release:** mark first-release steps completed ([7474e1c](https://github.com/smorinlabs/template-press-rs/commit/7474e1c5eabe83ae8613b5cefcbbdbde0111d547))
+
 ## [6.0.1](https://github.com/smorinlabs/template-press-rs/compare/v6.0.0...v6.0.1) (2026-12-31)
 
 
