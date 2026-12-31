@@ -39,7 +39,9 @@ attribution, CI comparisons, and Windows support analysis live in
 
 ## Install
 
-Choose whichever ecosystem you prefer — every distribution ships the same compiled Rust `press` binary (`v6.0.0+`):
+Prebuilt `press` binaries support Linux and macOS on x64 and ARM64, and Windows on x64.
+Linux ARM64 support starts with the first release after 6.0.2. For Linux, PyPI provides
+glibc and musl wheels, npm uses static musl binaries, and GitHub Releases provide glibc archives.
 
 - **PyPI (`uvx` / `pip`)** — no Rust toolchain required:
   ```bash

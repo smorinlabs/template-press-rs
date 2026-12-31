@@ -4,9 +4,8 @@
 # and the Cargo workspace without building or publishing artifacts.
 # On `v*` release tags (created by `release-please` alongside a draft GitHub Release):
 #   1. `plan` validates the tag and initializes the `dist` host plan.
-#   2. `build-local-artifacts` builds `press` archives and SHA-256 checksums for all four
-#      targets (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`,
-#      `x86_64-pc-windows-msvc`).
+#   2. `build-local-artifacts` builds `press` archives and SHA-256 checksums for five targets
+#      (Linux glibc and macOS on x64 and ARM64, plus Windows on x64).
 #   3. `build-global-artifacts` generates `template-press-cli-installer.sh`,
 #      `template-press-cli-installer.ps1`, `source.tar.gz`, `sha256.sum`, and
 #      `dist-manifest.json`.
@@ -109,6 +108,8 @@ jobs:
         include:
           - os: ubuntu
             target: x86_64-unknown-linux-gnu
+          - os: ubuntu-arm64
+            target: aarch64-unknown-linux-gnu
           - os: macos
             target: x86_64-apple-darwin
           - os: macos
@@ -117,7 +118,7 @@ jobs:
             target: x86_64-pc-windows-msvc
     # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
     # Leave `RUNNER_PROTECTED_*` unset; never point it at Luxor, Blacksmith, or similar (OV-20).
-    runs-on: ${{ matrix.os == 'macos' && (vars.RUNNER_PROTECTED_MACOS || 'macos-latest') || matrix.os == 'windows' && (vars.RUNNER_PROTECTED_WINDOWS || 'windows-latest') || vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.os == 'macos' && (vars.RUNNER_PROTECTED_MACOS || 'macos-latest') || matrix.os == 'windows' && (vars.RUNNER_PROTECTED_WINDOWS || 'windows-latest') || matrix.os == 'ubuntu-arm64' && (vars.RUNNER_PROTECTED_UBUNTU_ARM64 || 'ubuntu-24.04-arm') || vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: read # Check out tag source for release binary build
@@ -144,6 +145,10 @@ jobs:
             Linux.x86_64)
               asset="cargo-dist-x86_64-unknown-linux-gnu.tar.xz"
               sha="4b3f0a5f0ebbdb798f6db649d01b32ba1518376b6f7a0502b7d92b75cc2c8293"
+              ;;
+            Linux.aarch64)
+              asset="cargo-dist-aarch64-unknown-linux-gnu.tar.xz"
+              sha="9c554ab21a58ad46eb9b6710f89633ccb26bc2577cf4b0c2d18a5b826a31913e"
               ;;
             Darwin.arm64)
               asset="cargo-dist-aarch64-apple-darwin.tar.xz"

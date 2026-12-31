@@ -6,6 +6,7 @@ config-variables:
   - RUNNER_WINDOWS
   # Leave unset: these jobs can receive release or AI keys, or publish.
   - RUNNER_PROTECTED_UBUNTU
+  - RUNNER_PROTECTED_UBUNTU_ARM64
   - RUNNER_PROTECTED_MACOS
   - RUNNER_PROTECTED_WINDOWS
   - ANTHROPIC_FEDERATION_RULE_ID

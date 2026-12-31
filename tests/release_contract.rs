@@ -493,6 +493,7 @@ fn release_profile_and_dist_workspace_match_r68() {
         targets,
         vec![
             "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
             "x86_64-apple-darwin",
             "aarch64-apple-darwin",
             "x86_64-pc-windows-msvc",
@@ -513,6 +514,12 @@ fn release_profile_and_dist_workspace_match_r68() {
             .get("x86_64-unknown-linux-gnu")
             .and_then(toml::Value::as_str),
         Some("ubuntu-latest")
+    );
+    assert_eq!(
+        runners
+            .get("aarch64-unknown-linux-gnu")
+            .and_then(toml::Value::as_str),
+        Some("ubuntu-24.04-arm")
     );
     assert_eq!(
         runners
@@ -860,7 +867,12 @@ fn release_and_publish_workflows_and_docs_match_p11_contract() {
     for required in [
         "permissions: {}",
         "0.33.0",
-        "x86_64-unknown-linux-gnu",
+        "target: x86_64-unknown-linux-gnu",
+        "os: ubuntu-arm64\n            target: aarch64-unknown-linux-gnu",
+        "vars.RUNNER_PROTECTED_UBUNTU_ARM64 || 'ubuntu-24.04-arm'",
+        "Linux.aarch64)",
+        "cargo-dist-aarch64-unknown-linux-gnu.tar.xz",
+        "9c554ab21a58ad46eb9b6710f89633ccb26bc2577cf4b0c2d18a5b826a31913e",
         "x86_64-apple-darwin",
         "aarch64-apple-darwin",
         "x86_64-pc-windows-msvc",
@@ -919,7 +931,12 @@ fn release_and_publish_workflows_and_docs_match_p11_contract() {
         "CRATES_IO_TOKEN",
         "build-wheels:",
         "PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0",
-        "x86_64-unknown-linux-musl",
+        "vars.RUNNER_PROTECTED_UBUNTU_ARM64 || 'ubuntu-24.04-arm'",
+        "target: x86_64-unknown-linux-musl",
+        "os: ubuntu-arm64\n            target: aarch64-unknown-linux-gnu\n            manylinux: auto",
+        "target: aarch64-unknown-linux-musl\n            manylinux: musllinux_1_2",
+        "name: wheels-aarch64-unknown-linux-musl\n          path: wheels/linux-arm64/",
+        r#"("linux-arm64", "press")"#,
         "environment: testpypi",
         "environment: pypi",
         "uv publish --trusted-publishing always",
@@ -933,6 +950,12 @@ fn release_and_publish_workflows_and_docs_match_p11_contract() {
             "publish.yml missing required multi-registry release clause `{required}`"
         );
     }
+
+    let platform_loops: Vec<_> = pub_wf
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("for plat in "))
+        .collect();
+    assert_eq!(platform_loops.len(), 3, "npm stamp, pack and publish loops");
 
     // 3b. PyPI maturin bin-wheel manifest (`pyproject.toml`) and npm wrapper/platform packages.
     let pyproject: toml::Value =
@@ -969,18 +992,37 @@ fn release_and_publish_workflows_and_docs_match_p11_contract() {
             "npm/template-press/bin/press.js must have executable bit set"
         );
     }
+    let npm_runner = read_repo_file(&root, "npm/template-press/lib/run.js");
     for (plat, os_name, cpu_name) in [
         ("linux-x64", "linux", "x64"),
+        ("linux-arm64", "linux", "arm64"),
         ("darwin-x64", "darwin", "x64"),
         ("darwin-arm64", "darwin", "arm64"),
         ("win32-x64", "win32", "x64"),
     ] {
+        for platforms in &platform_loops {
+            assert!(
+                platforms
+                    .trim_end_matches("; do")
+                    .split_whitespace()
+                    .any(|p| p == plat),
+                "publish.yml missing {plat} in `for plat in {platforms}`"
+            );
+        }
         let expected_pkg = format!("@smorinlabs/template-press-{plat}");
         assert!(
             npm_wrapper["optionalDependencies"]
                 .get(&expected_pkg)
                 .is_some(),
             "npm/template-press/package.json missing optionalDependency `{expected_pkg}`"
+        );
+        assert!(
+            npm_runner.contains(&format!("'{plat}': '{expected_pkg}'")),
+            "npm wrapper must dispatch {plat} to {expected_pkg}"
+        );
+        assert!(
+            pub_wf.contains(&format!("optionalDependencies.{expected_pkg}=${{VERSION}}")),
+            "publish.yml must stamp the wrapper dependency on {expected_pkg}"
         );
         let plat_doc: serde_json::Value = serde_json::from_str(&read_repo_file(
             &root,
@@ -1012,6 +1054,9 @@ fn release_and_publish_workflows_and_docs_match_p11_contract() {
         "pypi",
         "npm",
         "maturin",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-unknown-linux-musl",
+        "linux-arm64",
         "cargo add template-press",
         "cargo binstall template-press-cli",
         "cargo install --locked template-press-cli",

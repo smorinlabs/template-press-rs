@@ -2,6 +2,7 @@
 const { spawnSync } = require('node:child_process');
 
 const PLATFORM_PACKAGES = {
+  'linux-arm64': '@smorinlabs/template-press-linux-arm64',
   'linux-x64': '@smorinlabs/template-press-linux-x64',
   'darwin-x64': '@smorinlabs/template-press-darwin-x64',
   'darwin-arm64': '@smorinlabs/template-press-darwin-arm64',
