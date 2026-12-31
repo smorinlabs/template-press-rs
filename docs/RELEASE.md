@@ -163,8 +163,10 @@ CLI binary (`press` in `template-press-cli`):
 ### PyPI (`maturin` `bindings = "bin"`) & npm Distribution (`publish.yml`)
 
 Maturin builds seven binary wheels without Python bindings or a source distribution.
-The Linux jobs cross-compile both ARM64 wheels on `ubuntu-latest`. The npm wrapper uses
-the static musl binary on both glibc and musl Linux.
+The ARM64 glibc wheel builds natively on `ubuntu-24.04-arm` because the manylinux2014
+cross assembler lacks the `__ARM_ARCH` definition required by `ring`. Maturin cross-compiles
+the ARM64 musl wheel on `ubuntu-latest`. The npm wrapper uses the static musl binary on
+both glibc and musl Linux.
 
 | Platform    | PyPI wheel target                                                                        | npm platform package suffix |
 | ----------- | ---------------------------------------------------------------------------------------- | --------------------------- |

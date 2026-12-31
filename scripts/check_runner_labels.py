@@ -26,9 +26,6 @@ PROTECTED = {
     "${{ vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}",
     "${{ matrix.os == 'macos' && (vars.RUNNER_PROTECTED_MACOS || 'macos-latest')"
     " || matrix.os == 'windows' && (vars.RUNNER_PROTECTED_WINDOWS || 'windows-latest')"
-    " || vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}",
-    "${{ matrix.os == 'macos' && (vars.RUNNER_PROTECTED_MACOS || 'macos-latest')"
-    " || matrix.os == 'windows' && (vars.RUNNER_PROTECTED_WINDOWS || 'windows-latest')"
     " || matrix.os == 'ubuntu-arm64' && (vars.RUNNER_PROTECTED_UBUNTU_ARM64 || 'ubuntu-24.04-arm')"
     " || vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}",
 }

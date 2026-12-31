@@ -26,7 +26,7 @@ Workflows name a variable and a GitHub-hosted default. The provider is a reposit
 | `RUNNER_MACOS`                  | `check` and `canary` on macOS               | `macos-latest`     |
 | `RUNNER_WINDOWS`                | `check` and `canary` on Windows             | `windows-latest`   |
 | `RUNNER_PROTECTED_UBUNTU`       | Linux jobs that can receive keys or publish | `ubuntu-latest`    |
-| `RUNNER_PROTECTED_UBUNTU_ARM64` | Linux ARM64 release archives                | `ubuntu-24.04-arm` |
+| `RUNNER_PROTECTED_UBUNTU_ARM64` | Linux ARM64 glibc wheels and archives       | `ubuntu-24.04-arm` |
 | `RUNNER_PROTECTED_MACOS`        | release and wheel builds on macOS           | `macos-latest`     |
 | `RUNNER_PROTECTED_WINDOWS`      | release and wheel builds on Windows         | `windows-latest`   |
 
