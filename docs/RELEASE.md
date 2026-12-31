@@ -1,7 +1,7 @@
 # Release Process
 
-TemplatePress 6.0.0 is the planned first Rust release after the Python 5.x series.
-The preparation pull request (PR) tells Release Please which version to propose.
+TemplatePress 6.0.1 is the first published Rust release after the Python 5.x series.
+The `v6.0.0` tag exists, but its release workflows failed and no registry received it.
 **Merging the separate Release PR starts publication.** Check each registry independently before announcing a release.
 
 | Workflow                               | Trigger                                      | Responsibility                                                                                                                               |
@@ -15,6 +15,9 @@ The preparation pull request (PR) tells Release Please which version to propose.
 ## 1. Prepare and review the release
 
 ### First Rust release
+
+> **Completed.** These steps record how the first Rust release was prepared.
+> For every new version, follow [Later releases](#later-releases).
 
 1. Keep the three manifests at `0.1.0` and `.release-please-manifest.json` at `{}`
    in the preparation PR. Include the [Release Please version override](https://github.com/googleapis/release-please#how-do-i-change-the-version-number)
@@ -62,6 +65,17 @@ Release Please reads Conventional Commits on `main` and proposes the next versio
 The Rust updater handles the workspace versions and `Cargo.lock`. The changelog
 includes features, fixes, performance improvements, reverts and documentation.
 Review the generated files and check the distributions before each release.
+
+1. Confirm that `CRATES_IO_TRUSTED_PUBLISHING` is `true` and that all three crates
+   list this repository as a trusted publisher. Otherwise the crates.io job skips or fails.
+2. Merge the Release PR with a merge commit. This creates the `v*` tag and starts
+   `publish.yml` and `release.yml`. TestPyPI publishes without approval.
+3. Open the `publish.yml` run and approve the `crates-io`, `pypi` and `npm`
+   environments. They can ask for approval at different times. If `publish-crates-io`
+   says skipped, recheck step 1.
+4. Check the new version on crates.io, PyPI and npm. npm can take several minutes
+   to show every package after the job succeeds.
+
 The `draft` and `force-tag-creation` options in `release-please-config.json`
 let the binary build start while the GitHub Release is still a draft.
 
