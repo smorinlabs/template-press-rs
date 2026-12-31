@@ -1,7 +1,7 @@
 # Release Process
 
-TemplatePress 6.0.0 is the planned first Rust release after the Python 5.x series.
-The preparation pull request (PR) tells Release Please which version to propose.
+TemplatePress 6.0.1 is the first published Rust release after the Python 5.x series.
+The `v6.0.0` tag exists, but its release workflows failed and no registry received it.
 **Merging the separate Release PR starts publication.** Check each registry independently before announcing a release.
 
 | Workflow                               | Trigger                                      | Responsibility                                                                                                                               |
@@ -62,6 +62,14 @@ Release Please reads Conventional Commits on `main` and proposes the next versio
 The Rust updater handles the workspace versions and `Cargo.lock`. The changelog
 includes features, fixes, performance improvements, reverts and documentation.
 Review the generated files and check the distributions before each release.
+
+1. Merge the Release PR with a merge commit. This creates the `v*` tag and starts
+   `publish.yml` and `release.yml`. TestPyPI publishes without approval.
+2. Open the `publish.yml` run and approve the `crates-io`, `pypi` and `npm`
+   environments. They can ask for approval at different times.
+3. Check the new version on crates.io, PyPI and npm. npm can take several minutes
+   to show every package after the job succeeds.
+
 The `draft` and `force-tag-creation` options in `release-please-config.json`
 let the binary build start while the GitHub Release is still a draft.
 
