@@ -2335,7 +2335,7 @@ dependencies = [
 
 [[package]]
 name = "template-press"
-version = "0.1.0"
+version = "6.0.0"
 dependencies = [
  "apple-native-keyring-store",
  "httpmock",
@@ -2355,7 +2355,7 @@ dependencies = [
 
 [[package]]
 name = "template-press-cli"
-version = "0.1.0"
+version = "6.0.0"
 dependencies = [
  "anstream",
  "anstyle",
@@ -2387,7 +2387,7 @@ dependencies = [
 
 [[package]]
 name = "template-press-core"
-version = "0.1.0"
+version = "6.0.0"
 dependencies = [
  "etcetera",
  "mockall",

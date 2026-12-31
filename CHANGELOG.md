@@ -1,3 +1,72 @@
 # Changelog
 
+## 6.0.0 (2026-12-30)
+
+
+### Features
+
+* add diff-scoped selective testing ([3322d29](https://github.com/smorinlabs/template-press-rs/commit/3322d2921a4ded961f00d6f79230bd02f2b24c34))
+* add diff-scoped selective testing ([0096381](https://github.com/smorinlabs/template-press-rs/commit/00963817191a4338a5321cc6524fd2373b1bba9e))
+* add M7 acceptance, opts, and benchmarks ([1c6526f](https://github.com/smorinlabs/template-press-rs/commit/1c6526f9f467ca3adf8c2474148d9ab0dce66179))
+* add M7 acceptance, opts, and benchmarks ([1269f57](https://github.com/smorinlabs/template-press-rs/commit/1269f5713ce4b625b3dbc8d7607a73f18e50f8cc))
+* add native Windows support and CI ([430fd60](https://github.com/smorinlabs/template-press-rs/commit/430fd60fb8bce1813c35f12dd2a9039a3d98f4f9))
+* add native Windows support and CI ([092b366](https://github.com/smorinlabs/template-press-rs/commit/092b36637a5901950b5bf18183ed9efd52fbc926))
+* **cli:** rename crates and binary to press ([006009d](https://github.com/smorinlabs/template-press-rs/commit/006009d07cb51a4d9f1215b922804136e7cb2d54))
+* **cli:** rename crates and binary to press ([5f0a567](https://github.com/smorinlabs/template-press-rs/commit/5f0a56762708dca5c6e2686224906d11db568283))
+* port Cargo and generated client checks ([9105e0b](https://github.com/smorinlabs/template-press-rs/commit/9105e0bc2c621adaa81c4d2f33fbaf08130c2b7e))
+* port M1 core rebrand primitives ([7e72112](https://github.com/smorinlabs/template-press-rs/commit/7e7211258fd39d81448a1dca2e0e00809d8eb586))
+* port M1 core rebrand primitives ([59b803b](https://github.com/smorinlabs/template-press-rs/commit/59b803b97d00c9f6c300bb933bdb544866a16452))
+* port M2 config, rules, manifests, inventory ([651406c](https://github.com/smorinlabs/template-press-rs/commit/651406c0b9ceba11e15166714b849e0ba3f9d510))
+* port M2 config, rules, manifests, inventory ([f8535c5](https://github.com/smorinlabs/template-press-rs/commit/f8535c5b314147a8cf56307fdab2823dc76d35f0))
+* port M3 rust_text, pipeline, substitutions ([0fd6b38](https://github.com/smorinlabs/template-press-rs/commit/0fd6b38f68e19b238c8138541a01c2d55221a905))
+* port M3 rust_text, pipeline, substitutions ([5be6058](https://github.com/smorinlabs/template-press-rs/commit/5be6058b3b744a0d7e8f8cf3d6510ec023f94871))
+* port M4 engine, receipt, regen, remove ([2fe25b4](https://github.com/smorinlabs/template-press-rs/commit/2fe25b42967861870a454160dd6a1c2aea37f2ff))
+* port M4 engine, receipt, regen, reset, remove, clean ([0d0a0d5](https://github.com/smorinlabs/template-press-rs/commit/0d0a0d50f7cc19d226fb5e33d9feff98e46c2f2c))
+* port M5 discovery, verifier, doctor, tools ([dbd530c](https://github.com/smorinlabs/template-press-rs/commit/dbd530c9d10a573069879bd4f754b082c28218b8))
+* port M5 discovery, verifier, doctor, tools ([25ea3aa](https://github.com/smorinlabs/template-press-rs/commit/25ea3aaa3fb378797d72311fbeb5656b09e1ba69))
+* port M6 CLI commands and parity suite ([3cffe55](https://github.com/smorinlabs/template-press-rs/commit/3cffe553bb0358aadc4e255abf48d5b33fd21aca))
+* port M6 CLI commands and parity suite ([1c80bad](https://github.com/smorinlabs/template-press-rs/commit/1c80bad676c8ed216b83c139fd69bc3fc02cc1a2))
+* **release:** add PyPI and npm publishing ([f169239](https://github.com/smorinlabs/template-press-rs/commit/f1692395e929341f7e12f6d3f1de09f20e040a16))
+* **release:** add PyPI and npm publishing ([2696583](https://github.com/smorinlabs/template-press-rs/commit/269658338fee7af6620b184dec0c7895e75e16e8))
+
+
+### Bug Fixes
+
+* address PR [#9](https://github.com/smorinlabs/template-press-rs/issues/9) review findings ([e19e357](https://github.com/smorinlabs/template-press-rs/commit/e19e357d266c67ca97df8d98a83977bf931e469b))
+* avoid cmd.exe quote escaping in R1b test ([711c11b](https://github.com/smorinlabs/template-press-rs/commit/711c11b9117ec8471e052a4b265de18e3eff519c))
+* check generated paths before rebranding ([1ec516b](https://github.com/smorinlabs/template-press-rs/commit/1ec516b0941ad2dccb9ef1405c90c78b02f8dad4))
+* **ci:** avoid ARG_MAX overflow in press-verify ([b01a33d](https://github.com/smorinlabs/template-press-rs/commit/b01a33de2b7ebc5372d9f8af746d31715579716f))
+* **ci:** treat toJSON(secrets) as key use ([dab58ec](https://github.com/smorinlabs/template-press-rs/commit/dab58eced6d6a02dfc19aa0b799346232b4f62d5))
+* **deps:** update zbus for RUSTSEC-2026-0740 ([50e86d7](https://github.com/smorinlabs/template-press-rs/commit/50e86d78a95b4fcba4eae073de6b58f842de42ad))
+* gate Unix-only pager/mode tests in CLI suite ([12f50f5](https://github.com/smorinlabs/template-press-rs/commit/12f50f5b826d229b47badbecf39f1665ffed4c1b))
+* harden Windows env, symlink, and path checks ([1492d29](https://github.com/smorinlabs/template-press-rs/commit/1492d293080943007bc71c44b93262d7c9abe3e9))
+* keep live file checks and durable saves ([d66d763](https://github.com/smorinlabs/template-press-rs/commit/d66d763a4b7298f2684c661bec94ac38e05bc960))
+* **muse:** allow retired contributor replay ([aeb6032](https://github.com/smorinlabs/template-press-rs/commit/aeb6032a7c6f036498abe290bbb6555bfa8d12ae))
+* raise Windows acceptance nextest timeout ([3f18865](https://github.com/smorinlabs/template-press-rs/commit/3f188654b8d2e0ce61d229f6427a20b13b3151ac))
+* **rebrand:** preserve substring rows on dedup ([e81727e](https://github.com/smorinlabs/template-press-rs/commit/e81727e02d60454ea4eba5942827f0168a10edbe))
+* **rebrand:** preserve substring rows on dedup ([1979a59](https://github.com/smorinlabs/template-press-rs/commit/1979a5932f61854078defcc67c28359a4b3480e7))
+* **release:** tag npm prereleases and document bootstrap ([676927e](https://github.com/smorinlabs/template-press-rs/commit/676927e3cedd8aed8e7647db3e673c5e4cd953ab))
+* resolve Windows path, CRLF, and test parity ([9af757a](https://github.com/smorinlabs/template-press-rs/commit/9af757a43d3ae3c5e7721ccfd72071f05e53e3fd))
+
+
+### Performance Improvements
+
+* **ci:** cut snapshot git spawns and cache saves ([48aa098](https://github.com/smorinlabs/template-press-rs/commit/48aa098c68d50bc860691cb98ddee312cad7b6f5))
+* **ci:** overlap windows i/o waits in nextest ([4c1bde4](https://github.com/smorinlabs/template-press-rs/commit/4c1bde4ac5f81ac746ed3bdeb3235e11b592c99c))
+* **ci:** skip building unused contract binaries ([90e1dc3](https://github.com/smorinlabs/template-press-rs/commit/90e1dc3f4caa145a55ecd8da95eca868b6a7cf6f))
+* **ci:** speed up local and github actions ci ([9b99311](https://github.com/smorinlabs/template-press-rs/commit/9b99311a98763812761805f58f914cc655362e4b))
+* **ci:** speed up local and github actions ci ([ce874e1](https://github.com/smorinlabs/template-press-rs/commit/ce874e15f9eb062d29c68ae450ae0315d5836d13))
+
+
+### Documentation
+
+* prepare the first Rust release ([cca4474](https://github.com/smorinlabs/template-press-rs/commit/cca44746d88e44fd021ba7d8ec3f6c0b2ff73213))
+
+
+### Miscellaneous Chores
+
+* request TemplatePress 6.0.0 ([ed39913](https://github.com/smorinlabs/template-press-rs/commit/ed399130d28abf1742da3de668d2d0dc8a79a06f))
+
+## Changelog
+
 All notable changes to this project will be documented in this file.
