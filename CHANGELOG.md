@@ -1,5 +1,23 @@
 # Changelog
 
+## [6.1.0](https://github.com/smorinlabs/template-press-rs/compare/v6.0.2...v6.1.0) (2026-12-31)
+
+
+### Features
+
+* ship press for Linux ARM64 ([480c805](https://github.com/smorinlabs/template-press-rs/commit/480c805ffb1d40a9812358642216932d787da94f))
+* ship press for Linux ARM64 ([604c428](https://github.com/smorinlabs/template-press-rs/commit/604c42803ad9fac03892c6e00e93f9c05000ab64))
+
+
+### Bug Fixes
+
+* build the ARM64 glibc wheel natively ([7c29b46](https://github.com/smorinlabs/template-press-rs/commit/7c29b46b3ed872668c2293ec546a4bcc32f7d23b))
+
+
+### Documentation
+
+* fix npm reference in rendered release guide ([2120bd8](https://github.com/smorinlabs/template-press-rs/commit/2120bd820759a20a84e3c92639e432d5a637f40b))
+
 ## [6.0.2](https://github.com/smorinlabs/template-press-rs/compare/v6.0.1...v6.0.2) (2026-12-31)
 
 
