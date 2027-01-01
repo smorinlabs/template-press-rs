@@ -5,19 +5,8 @@ Cargo.toml.orig
 LICENSE
 LICENSE-MIT
 README.md
-src/config/discovery.rs
-src/config/loader.rs
-src/config/mod.rs
-src/config/schema.rs
-src/config/validate.rs
-src/config/writer.rs
-src/diagnostics.rs
-src/error.rs
 src/lib.rs
 src/metadata.rs
-src/models.rs
-src/paths.rs
-src/ports.rs
 src/rebrand/cargo_manifest.rs
 src/rebrand/cargo_targets.rs
 src/rebrand/check_tools.rs
@@ -49,5 +38,3 @@ src/rebrand/substitutions.rs
 src/rebrand/synthesize.rs
 src/rebrand/verifier.rs
 src/rebrand/verify_config.rs
-src/secrets.rs
-src/service.rs

@@ -1,6 +1,6 @@
 //! Best-effort `0600` NDJSON crash record sink and `anyhow` binary error boundary (`R67` F302).
 //!
-//! Only the `UNEXPECTED` (`RSLB000`) class ever reaches [`CrashSink`]. Records carry timestamp,
+//! Only unexpected failures ever reach [`CrashSink`]. Records carry timestamp,
 //! version, PID, stable code, and sanitized cause chain — NEVER argv, environment values,
 //! headers, tokens, or configuration contents. Any sink write failure is swallowed and never
 //! changes the stderr error envelope or process exit code (`R67` AC7).
@@ -12,13 +12,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use template_press::{DomainError, ErrorCode, OutputFormat, VERSION};
+use template_press::VERSION;
 
 use crate::app::{CliError, emit_cli_error};
-use crate::exit::{Exit, cli_hint_for_domain_error};
+use crate::exit::Exit;
 use crate::output::render_error;
 
-/// Single sanitized NDJSON crash record written for `RSLB000` unexpected failures (`R67`).
+/// Single sanitized NDJSON crash record written for unexpected failures (`R67`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrashRecord {
     /// UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
@@ -27,8 +27,6 @@ pub struct CrashRecord {
     pub version: String,
     /// Process identifier.
     pub pid: u32,
-    /// Stable error code (always `"RSLB000"`).
-    pub code: String,
     /// Control-escaped cause chain (never argv, env, headers, tokens, or config contents).
     pub causes: Vec<String>,
 }
@@ -41,7 +39,6 @@ impl CrashRecord {
             timestamp: format_utc_now(),
             version: VERSION.to_owned(),
             pid: std::process::id(),
-            code: ErrorCode::Unexpected.as_str().to_owned(),
             causes: causes.into_iter().map(|c| sanitize_cause(&c)).collect(),
         }
     }
@@ -112,7 +109,7 @@ fn append_record_0600(path: &Path, record: &CrashRecord) -> io::Result<()> {
 }
 
 /// Classify and handle a binary-boundary `anyhow::Result<Exit>` strictly following R67 precedence:
-/// **signal -> broken pipe -> domain downcast -> unexpected (with crash sink)** (`R67`).
+/// **signal -> broken pipe -> typed CLI error -> unexpected (with crash sink)** (`R67`).
 ///
 /// Flushes both `stdout` and `stderr` before returning [`Exit`] on every path (`R7.7`).
 pub fn resolve_binary_boundary(
@@ -162,7 +159,7 @@ fn handle_anyhow_error(
         }
     }
 
-    // 3. Typed CLI / Domain error downcast (R67 A3).
+    // 3. Typed CLI error downcast (R67 A3).
     if let Some(cli_err) = err.downcast_ref::<CliError>() {
         if let CliError::Unexpected {
             message, causes, ..
@@ -175,30 +172,10 @@ fn handle_anyhow_error(
         return emit_cli_error(cli_err, stderr);
     }
 
-    if let Some(domain_err) = err.downcast_ref::<DomainError>() {
-        let hint = cli_hint_for_domain_error(domain_err);
-        let _ = render_error(
-            domain_err.error_code(),
-            &domain_err.to_string(),
-            hint.as_deref(),
-            OutputFormat::Table,
-            false,
-            stderr,
-        );
-        return Exit::from_domain_error(domain_err);
-    }
-
-    // 4. Unexpected fallback (`RSLB000`, exit `1`) + best-effort crash record sink (R67).
+    // 4. Unexpected fallback (exit `1`) + best-effort crash record sink (R67).
     let causes: Vec<String> = err.chain().map(ToString::to_string).collect();
     crash_sink.record(&CrashRecord::unexpected(causes));
-    let _ = render_error(
-        ErrorCode::Unexpected,
-        &err.to_string(),
-        None,
-        OutputFormat::Table,
-        false,
-        stderr,
-    );
+    let _ = render_error(&err.to_string(), None, false, false, stderr);
     Exit::Runtime
 }
 

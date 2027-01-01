@@ -131,6 +131,7 @@ pub fn make_sandbox_with_options(
         Some(snap) => copy_paths_from_snapshot(snap),
         None => copy_paths(target)?,
     };
+    tracing::debug!(entries = entries.len(), sandbox = %sandbox.display(), "copying to a sandbox");
 
     let mut added_bytes: Vec<Vec<u8>> = Vec::with_capacity(entries.len());
     let mut unavailable = Vec::new();

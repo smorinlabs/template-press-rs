@@ -1,48 +1,26 @@
 # template-press-core
 
-Transport-, CLI-, web-, and runtime-agnostic domain core for `template-press`.
+The rename engine behind [Template Press](https://github.com/smorinlabs/template-press-rs), which turns any
+working repository into a template.
 
-Most Rust library consumers should depend on the top-level
-[`template-press`](https://crates.io/crates/template-press) facade crate, which
-re-exports this crate alongside optional HTTP (`ureq`) and OS keychain adapters. Depend on
-`template-press-core` directly when you only need the domain models, synchronous
-`ProjectsPort` trait, `ProjectsService`, secret redaction (`Token`), and `ErrorCode` catalog.
-
-## Installation
-
-```sh
-cargo add template-press-core
-```
-
-For a minimal pure-domain dependency graph without XDG path discovery or TOML config parsing:
-
-```sh
-cargo add template-press-core --no-default-features
-```
+Use the [`template-press`](https://crates.io/crates/template-press) crate instead of this one. It exports the
+same API, and its documentation is the place to start. To install the `press` program, use
+[`template-press-cli`](https://crates.io/crates/template-press-cli).
 
 ## Feature flags
 
-| Feature  | Default | Description                                                                                    |
-| -------- | ------- | ---------------------------------------------------------------------------------------------- |
-| `config` | yes     | XDG path resolution (`Paths`), layered TOML config loading/editing, and `FileCredentialStore`. |
-| `mock`   | no      | Enables `mockall`-generated `MockProjectsPort` for unit testing.                               |
+| Feature  | Default | Description                                                   |
+| -------- | ------- | ------------------------------------------------------------- |
+| `config` | yes     | The rename engine, and the TOML and JSON files that it reads. |
 
 ## Usage
 
 ```rust
-use template_press_core::{
-    InMemoryProjectsPort, Project, ProjectQuery, ProjectsService,
-};
+use template_press_core::replace_token;
 
-let port = InMemoryProjectsPort::with_projects([Project {
-    id: "1".to_owned(),
-    name: "Demo".to_owned(),
-    workspace: None,
-}]);
-let service = ProjectsService::new(port);
-let projects = service.list_projects(&ProjectQuery::default())?;
-assert_eq!(projects.len(), 1);
-# Ok::<(), template_press_core::DomainError>(())
+let renamed = replace_token("import demo_widget", "package_name", "demo_widget", "acme")?;
+assert_eq!(renamed, "import acme");
+# Ok::<(), template_press_core::ValidationError>(())
 ```
 
 ## License

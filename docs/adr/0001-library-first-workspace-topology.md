@@ -4,6 +4,12 @@
 - **Date:** 2026-11-28
 - **Related:** [Workspace Architecture](../about/architecture.md), [Design Decisions](../about/design-decisions.md), [Library Reference](../reference/library-reference.md)
 
+> [!NOTE]
+> This is a record of decisions as they were made. Version 7.0.0 removed the starter sample app: the
+> `project`, `config`, and `diagnostics` commands, the web service, the HTTP client, credential storage, and
+> the `RSLB` error codes. Decisions about those parts are history. See
+> [Workspace Architecture](../about/architecture.md) for the current design.
+
 ## Context
 
 In the initial P04–P13 port of `template-press` (`R02` / `OV-03`, `R49`, `R69`), the root

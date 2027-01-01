@@ -256,12 +256,11 @@ command = ["uv", "lock"]
 
 There are also rules for custom name patterns (`[[replace]]`), small edits (`[[edit]]`), and ignored
 files (`[[clean]]`). The [rules reference][rules] explains them.
-It was written for the first generation, and the same rules files work here.
 
 > [!IMPORTANT]
 > `[[regenerate]]` and `[[edit]]` rules can run commands. Read a template's rules before you press it.
 
-[rules]: https://github.com/smorinlabs/template-press/blob/main/docs/source/reference/cli.md
+[rules]: https://github.com/smorinlabs/template-press-rs/blob/main/docs/reference/rules-reference.md
 
 ### Keep it working in CI
 
@@ -292,7 +291,18 @@ jobs:
 | `press check-tools` | Checks that the programs your rules need are installed            |
 | `press clean`       | Deletes the ignored files your rules list. Preview with `--show`. |
 
-Run `press <command> --help` for every option.
+These options work with every command:
+
+| Option         | What it does                                                          |
+| -------------- | --------------------------------------------------------------------- |
+| `--quiet`      | Prints only warnings, errors, and results you asked for               |
+| `-v`, `-vv`    | Shows more detail about what `press` is doing                         |
+| `--log-file`   | Also writes a debug log to a file. Choose it with `--log-file=<PATH>` |
+| `--log-format` | Use `json` for logs that a program can read                           |
+| `--no-color`   | Turns color off                                                       |
+
+Run `press <command> --help` for every option, or read the
+[command reference](https://github.com/smorinlabs/template-press-rs/blob/main/docs/reference/cli-reference.md).
 
 `press rebrand` and `press verify` use these exit codes:
 

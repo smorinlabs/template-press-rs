@@ -1006,6 +1006,10 @@ pub fn scan(
     let rc = root_control_set();
     let selected =
         select_verifier_entries(&snapshot, &opts.rules.verify_ignore, &rc, &exempt_paths);
+    tracing::debug!(
+        files = selected.len(),
+        "scanning the pressed copy for leftovers"
+    );
     let untracked: BTreeSet<String> = selected
         .iter()
         .filter(|e| !e.tracked)

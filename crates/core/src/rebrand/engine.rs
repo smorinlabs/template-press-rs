@@ -960,6 +960,7 @@ pub fn build_plan_with_snapshot(
             &owned_snapshot
         }
     };
+    tracing::debug!(entries = snapshot.entries.len(), "planning the rename");
     validate_rewrite_snapshot(target, snapshot, rules)?;
     let table = compile_substitution_table(source, dest, rules, snapshot, Some(target))?;
     let mut plan = Plan {
@@ -1630,6 +1631,7 @@ pub fn apply_with_options(
     rules: &Rules,
     options: ApplyOptions<'_>,
 ) -> Result<ApplyReport, SubstitutionError> {
+    tracing::debug!("rewriting files and paths");
     source.validate()?;
     dest.validate()?;
     let owned_table;

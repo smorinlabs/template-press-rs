@@ -1,103 +1,44 @@
 # Workspace Architecture
 
-`template-press` implements a **library-first hexagonal (ports-and-adapters)
-architecture** enforced at compile time by a four-package Cargo workspace
-(`R01`–`R06`, [ADR 0001 / `OV-18`](../adr/0001-library-first-workspace-topology.md)).
-
-## Package Topology
+Template Press is three crates. Each depends only on the one below it:
 
 ```text
-+--------------------+          +--------------------+
-|     crates/cli     |          |     crates/web     |
-| template-press|          | template-press|
-|       -cli         |          |  -web (publish=no) |
-| [[bin]] press      |          | [[bin]] press-serve|
-| clap · clipboard   |          | axum · tokio       |
-| crash_sink · logs  |          | idempotency · otel |
-+---------+----------+          +---------+----------+
-          |                               |
-          +---------------+---------------+
-                          v
-        +-----------------------------------+
-        |  template-press (root [lib]) |
-        |  src/lib.rs · src/composition.rs  |
-        |  src/http_adapter.rs (opt: http)  |
-        |  src/keychain.rs (opt: keychain)  |
-        |  ZERO CLI, web, Tokio, or OTel    |
-        +-----------------+-----------------+
-                          |
-                          v
-        +-----------------------------------+
-        |   crates/core (pure sync domain)  |
-        |   template-press-core        |
-        |   ProjectsPort · ProjectsService  |
-        |   ErrorCode · Token · Diagnostics |
-        |   Paths & TOML config (opt:config)|
-        +-----------------------------------+
+template-press-cli    the `press` program: options, output, logs, exit codes
+        |
+        v
+template-press        the public library: re-exports the engine
+        |
+        v
+template-press-core   the rename engine
 ```
 
-Every arrow is a legal Cargo dependency; every forbidden direction is physically
-impossible to compile:
+- **`crates/core` (`template-press-core`)** does the work: it reads the rules, plans the changes, rewrites and
+  renames files, runs declared commands, and searches for leftover names. It never prints or exits.
+- **`src/` (`template-press`)** is the library that other Rust programs depend on. It has no code of its own
+  beyond its version and a private test helper.
+- **`crates/cli` (`template-press-cli`)** reads the command line, prints results, sets up logging, and chooses
+  the exit code.
 
-- **`crates/core` (`template-press-core`):** pure synchronous domain models
-  (`Project`, `CreateProjectInput`, `ProjectQuery`), driven port trait
-  (`ProjectsPort: Send + Sync`), generic application service
-  (`ProjectsService<P>`), shipped `InMemoryProjectsPort` and `RecordingPort<P>`,
-  `Token` / `CredentialStore`, `Diagnostics`, optional `config` feature (XDG
-  `Paths`, layered TOML config, `FileCredentialStore`), and the transport-neutral
-  `RSLB###` error catalog. Depends on **no** CLI framework, HTTP client or server,
-  async runtime, clipboard, idempotency store, or `tracing-subscriber`.
-- **Root standalone library (`template-press`, `src/`):** `[lib]`-only crate
-  published on crates.io (`default = ["http", "config"]`, optional `mock` and
-  `keychain`). Wires synchronous `HttpProjectsPort` (`ureq` with caller-supplied
-  `HeaderInjector` hook) and optional `KeychainCredentialStore`, and re-exports the
-  curated public API in `src/lib.rs`. Carries **17** unique normal crates with
-  `--no-default-features` and **56** with defaults (`74` with `--all-features`).
-- **`crates/cli` (`template-press-cli`):** published CLI crate owning
-  `[[bin]] press`, `Exit`, `clap` grammar, output renderers, color, pager,
-  prompter, spinner, `ClipboardPort`/`ArboardClipboard`, `FileCrashSink`, and CLI
-  `tracing-subscriber` + rotating file sink. Depends on `template-press` —
-  never on `crates/web`.
-- **`crates/web` (`template-press-web`, `publish = false`):** internal Axum
-  - Tokio HTTP service owning `[[bin]] press-serve`, RFC 9457 error responses,
-    OpenAPI 3.1 (`utoipa`), `IdempotencyStore`, rate limiting, service telemetry,
-    and optional `metrics` / `otel` features (injecting W3C `traceparent` into
-    `HttpProjectsPort::with_header_injector`). Depends on `template-press` —
-    never on `crates/cli`.
+A program that uses the library therefore doesn't download command-line packages such as `clap`.
+[ADR 0001](../adr/0001-library-first-workspace-topology.md) records that decision.
 
-## Driven-I/O Seam (`R01`, `R03`, `R05`)
+## How a press runs
 
-1. **Dyn-compatible synchronous port:** `pub trait ProjectsPort: Send + Sync`
-   exposes synchronous methods returning `Result<T, PortError>` or
-   `Result<Option<T>, PortError>` with a blanket `impl<T: ProjectsPort + ?Sized> ProjectsPort for Arc<T>`.
-2. **Absence vs. failure separation (`R03`):** `PortError` deliberately has no
-   `NotFound` variant. HTTP `404` maps to `Ok(None)` in `HttpProjectsPort`,
-   and `ProjectsService` translates `None` into `DomainError::NotFound`
-   (`RSLB301`, CLI exit `3`, HTTP `404`).
-3. **Sync library & CLI, async web (`R05`, `OV-18`):** `template-press` pulls
-   zero async runtime crates (**17** normal crates minimal, **56** default).
-   Inside `crates/web`, Axum handlers invoke the synchronous
-   `Arc<ErasedProjectsService>` inside `tokio::task::spawn_blocking`, preserving
-   the active `tracing::Span`.
+1. **Read.** Load the rules, the current names, and the new names. Compare the current names with the project
+   files and Git's `origin`.
+2. **Plan.** List every replacement, rename, and declared step. Everything that can be refused is refused here,
+   before any file changes. `--dry-run` stops after this step.
+3. **Apply.** Rewrite and reset files, rename paths, remove files, and run `[[edit]]` and `[[regenerate]]`
+   commands.
+4. **Check.** Search the result for old names. Only a clean result gets a receipt.
 
-## Mechanical Boundary Enforcement (`R02`, `R04`, `R06`, `OV-18`)
+`press verify` does the same in a temporary copy, with made-up new names and without running commands.
 
-Architectural rules are enforced by tools rather than prose:
+## How the boundaries are enforced
 
-- **Cargo DAG + `deny.toml`:** `cargo deny --workspace --all-features check`
-  blocks CLI, web, and observability crates (`axum`, `tokio`, `tower-http`,
-  `problem_details`, `utoipa`, `clap`, `inquire`, `indicatif`, `tabled`,
-  `arboard`, `signal-hook`, `tracing-subscriber`, `anyhow`, `opentelemetry`)
-  from entering `crates/core` or the standalone root library.
-- **Per-crate `clippy.toml`:** root `clippy.toml` and `crates/core/clippy.toml`
-  ban `std::process::exit`, `anyhow::Error`, `axum::Router`, `clap::Command`,
-  and `tracing_subscriber::Registry` (`disallowed_methods` / `disallowed_types`).
-- **Curated public API (`R04`):** root `Cargo.toml` denies `unreachable_pub`,
-  `private_interfaces`, `private_bounds`, and `missing_docs`, backed by
-  `compile_fail` doctests, `just lib-check`, and `cargo-semver-checks` on both
-  `template-press-core` and `template-press` in PR CI and release publish.
-- **Safe-code floor (`R06`):** `[workspace.lints.rust] unsafe_code = "forbid"`
-  is inherited by every crate via `[lints] workspace = true`.
-- **Contract tests:** `tests/workspace_edges.rs`, `tests/ports_contract.rs`, and
-  `tests/http_adapter_boundary.rs` assert DAG topology, dependency allow-lists,
-  source leak scans, `[lib]`-only root targets, and license parity on every test run.
+- **`deny.toml`** stops packages such as `clap`, `anyhow`, and `tracing-subscriber` from entering the library
+  crates, and bans `tokio` and `axum` everywhere.
+- **`clippy.toml`** files ban calls such as `std::process::exit` in the library crates.
+- **Compiler lints** require documentation on public items and forbid unsafe code.
+- **`tests/workspace_edges.rs`** checks the crate graph, allowed dependencies, and source boundaries.
+- **`just lib-check`** builds small programs against the packed libraries.

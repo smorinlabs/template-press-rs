@@ -4,8 +4,18 @@ expression: help
 ---
 Print version and build metadata
 
-Usage: press version
+Usage: press version [OPTIONS]
 
 Options:
+  -o, --output <FORMAT>
+          Output format [default: text]
+
+          Possible values:
+          - text: Human-readable text
+          - json: Machine-readable JSON document
+
+      --json
+          Shorthand for `--output json`
+
   -h, --help
-          Print help
+          Print help (see a summary with '-h')

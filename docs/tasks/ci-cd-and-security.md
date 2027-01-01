@@ -19,16 +19,16 @@ stuck in `Pending`). Instead, a fast, fail-closed `plan` job computes literal
 `true`/`false` outputs (`code`, `web`, `workflows`, `docs`, `release`) so
 unrelated jobs skip cleanly and report success:
 
-| Tier   | Job             | Trigger / Condition                      | Purpose                                                                                                                                                      |
-| ------ | --------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Tier 0 | `plan`          | Always                                   | Fail-closed path detector (`--no-renames`) + verified `release-please` fast path.                                                                            |
-| Tier 1 | `hygiene`       | Always (no `needs:`)                     | `rustfmt`, `dprint`, `ast-grep`, `editorconfig-checker`, `ryl`, `typos`, ShellCheck, `zizmor`, R08/R20/R14 guards, `lychee --offline`.                       |
-| Tier 1 | `workflow-lint` | `workflows == 'true'`                    | `actionlint`, `zizmor`, R09 runner-label guard, R12 `ci-ok` completeness guard.                                                                              |
-| Tier 2 | `check`         | `code == 'true'` (Linux, macOS, Windows) | `cargo-deny`, Clippy (off/web/all), `--no-default-features`, strict `cargo check`, `nextest` (off/web/all), doctests, `press-serve` build, strict `rustdoc`. |
-| Tier 2 | `msrv-floor`    | `code == 'true'` (`ubuntu-latest`)       | Verifies `Cargo.toml` declared `rust-version` (`1.98`) compiles across all targets/features.                                                                 |
-| Tier 2 | `install-smoke` | `code == 'true' \|\| release == 'true'`  | `just install-check` (+ `web` leg when `web` or `release` is `true`, `R50`).                                                                                 |
-| Tier 2 | `coverage`      | `code == 'true'` (`ubuntu-latest`)       | `just coverage` (`cargo-llvm-cov`) + artifact upload (`R35`).                                                                                                |
-| Gate   | `ci-ok`         | Always (`needs:` every job above)        | Single required branch-protection check folding all jobs via positive `jq` allow-list (`R12`).                                                               |
+| Tier   | Job             | Trigger / Condition                      | Purpose                                                                                                                                                           |
+| ------ | --------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tier 0 | `plan`          | Always                                   | Fail-closed path detector (`--no-renames`) + verified `release-please` fast path.                                                                                 |
+| Tier 1 | `hygiene`       | Always (no `needs:`)                     | `rustfmt`, `dprint`, `ast-grep`, `editorconfig-checker`, `ryl`, `typos`, ShellCheck, `zizmor`, R08/R20/R14 guards, `lychee --offline`.                            |
+| Tier 1 | `workflow-lint` | `workflows == 'true'`                    | `actionlint`, `zizmor`, R09 runner-label guard, R12 `ci-ok` completeness guard.                                                                                   |
+| Tier 2 | `check`         | `code == 'true'` (Linux, macOS, Windows) | `cargo-deny`, Clippy (default/minimal/all features), `--no-default-features`, strict `cargo check`, `nextest` (default/all features), doctests, strict `rustdoc`. |
+| Tier 2 | `msrv-floor`    | `code == 'true'` (`ubuntu-latest`)       | Verifies `Cargo.toml` declared `rust-version` (`1.98`) compiles across all targets/features.                                                                      |
+| Tier 2 | `install-smoke` | `code == 'true' \|\| release == 'true'`  | `just install-check` (`R50`).                                                                                                                                     |
+| Tier 2 | `coverage`      | `code == 'true'` (`ubuntu-latest`)       | `just coverage` (`cargo-llvm-cov`) + artifact upload (`R35`).                                                                                                     |
+| Gate   | `ci-ok`         | Always (`needs:` every job above)        | Single required branch-protection check folding all jobs via positive `jq` allow-list (`R12`).                                                                    |
 
 ## Choosing a Runner Provider
 
@@ -61,9 +61,6 @@ listed in [ADR 0003](../adr/0003-runner-labels-from-repository-variables.md).
   `committed.bot.toml` for Dependabot PRs).
 - **`manual-pr-security-scan.yml` (`F047`):** environment-gated
   (`security-review`) manual workflow-dispatch security scan.
-- **`api-contract.yml` (`R71`) & `docker-web.yml` (`R51`):** `oasdiff`
-  breaking-change check against `openapi/openapi.json` and non-root distroless
-  container build + `/healthz` + `SIGTERM` `143` smoke tests.
 - **`docs.yml` (`R81`) & `canary.yml` (`R34`, `R82`):** `mdbook build` + GitHub
   Pages deployment, weekly freshness canary, and scheduled external URL check.
 
@@ -82,5 +79,4 @@ forks without API secrets stay green and never fail:
   `weekly-audit` failures gated on `META_MUSE_CI_API_KEY`.
 
 Delete any unused AI workflow file to opt out permanently. For the full release
-pipeline (`release-please.yml`, `publish.yml`, `release.yml`,
-`publish-container.yml`), see [Release Process](../RELEASE.md).
+pipeline (`release-please.yml`, `publish.yml`, `release.yml`), see [Release Process](../RELEASE.md).

@@ -9,10 +9,9 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::sync::Mutex;
 
-use template_press::{ConfigError, FileLogFormat, LogLevel};
+use clap::ValueEnum;
 use tracing::Subscriber;
 use tracing::field::{Field, Visit};
 use tracing::level_filters::LevelFilter;
@@ -62,8 +61,26 @@ pub enum ResolvedLogFormat {
     Json,
 }
 
+/// Diagnostic log level (`R58`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum LogLevel {
+    /// Disable diagnostic logging.
+    Off,
+    /// Errors only.
+    Error,
+    /// Warnings and errors (default).
+    #[default]
+    Warn,
+    /// Operational info and above.
+    Info,
+    /// Debug diagnostics and above.
+    Debug,
+    /// Trace diagnostics and above.
+    Trace,
+}
+
 /// Requested console log format for CLI invocations (`R58`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 pub enum LogFormat {
     /// Human-readable console when `stderr` is a TTY, structured JSON otherwise (default).
     #[default]
@@ -75,16 +92,6 @@ pub enum LogFormat {
 }
 
 impl LogFormat {
-    /// Canonical lowercase representation.
-    #[must_use]
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Console => "console",
-            Self::Json => "json",
-        }
-    }
-
     /// Resolve [`LogFormat`] against whether `stderr` is attached to an interactive terminal.
     #[must_use]
     pub const fn resolve(self, stderr_is_tty: bool) -> ResolvedLogFormat {
@@ -102,29 +109,6 @@ impl LogFormat {
     }
 }
 
-impl fmt::Display for LogFormat {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for LogFormat {
-    type Err = ConfigError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "auto" => Ok(Self::Auto),
-            "console" => Ok(Self::Console),
-            "json" => Ok(Self::Json),
-            _ => Err(ConfigError::InvalidValue {
-                path: None,
-                key: "logging.format".to_owned(),
-                detail: format!("expected one of: auto, console, json (got '{s}')"),
-            }),
-        }
-    }
-}
-
 /// CLI telemetry subscriber configuration (`R58`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CliTelemetryProfile {
@@ -138,7 +122,7 @@ pub struct CliTelemetryProfile {
     pub debug: bool,
 }
 
-/// Inputs to the seven-rung CLI console log-level precedence ladder (`R58`, CLI R5.1).
+/// Inputs to the six-rung CLI console log-level precedence ladder (`R58`, CLI R5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LevelLadderInput {
     /// Rung 1: `--debug` forces `trace`.
@@ -151,11 +135,9 @@ pub struct LevelLadderInput {
     pub verbose: u8,
     /// Rung 5: `PRESS_LOG_LEVEL` environment variable.
     pub env_log_level: Option<LogLevel>,
-    /// Rung 6: `[logging].level` from layered configuration.
-    pub config_log_level: Option<LogLevel>,
 }
 
-/// Resolve the effective CLI console [`LogLevel`] using the seven-rung R58 ladder.
+/// Resolve the effective CLI console [`LogLevel`] using the six-rung R58 ladder.
 #[must_use]
 pub const fn resolve_console_level(input: &LevelLadderInput) -> LogLevel {
     if input.debug {
@@ -179,22 +161,7 @@ pub const fn resolve_console_level(input: &LevelLadderInput) -> LogLevel {
     if let Some(level) = input.env_log_level {
         return level;
     }
-    if let Some(level) = input.config_log_level {
-        return level;
-    }
     LogLevel::Warn
-}
-
-/// Resolve CLI [`LogFormat`] (`--log-format` > `PRESS_LOG_FORMAT` > `LogFormat::Auto`).
-#[must_use]
-pub const fn resolve_log_format(flag: Option<LogFormat>, env: Option<LogFormat>) -> LogFormat {
-    if let Some(f) = flag {
-        return f;
-    }
-    if let Some(e) = env {
-        return e;
-    }
-    LogFormat::Auto
 }
 
 /// Convert [`LogLevel`] to a [`LevelFilter`].
@@ -761,12 +728,11 @@ impl io::Write for RotatingFile {
     }
 }
 
-/// Resolve the opt-in rotating log file path across the eight R59 precedence cases (`P1`–`P8`).
+/// Resolve the opt-in rotating log file path (`R59`): flag, then `PRESS_LOG_FILE`.
 #[must_use]
 pub fn resolve_log_file<F>(
     flag: Option<Option<PathBuf>>,
     env: Option<OsString>,
-    config: Option<&Path>,
     default_path: F,
 ) -> Option<PathBuf>
 where
@@ -785,12 +751,6 @@ where
             return default_path();
         }
         return Some(PathBuf::from(env_val));
-    }
-
-    if let Some(cfg_path) = config
-        && !cfg_path.as_os_str().is_empty()
-    {
-        return Some(cfg_path.to_path_buf());
     }
 
     None
@@ -832,21 +792,10 @@ impl TelemetryHandles {
         self.console_filter.reload(filter)
     }
 
-    /// Attach a rotating file sink at `path` with independent `level` and `format` using the
+    /// Attach a rotating file sink at `path` with independent `level` using the
     /// default R59 limits ([`ROTATE_MAX_BYTES`] and [`ROTATE_BACKUP_COUNT`]).
-    pub fn attach_file_sink(
-        &self,
-        path: impl Into<PathBuf>,
-        level: LogLevel,
-        format: FileLogFormat,
-    ) -> io::Result<()> {
-        self.attach_file_sink_with_limits(
-            path,
-            level,
-            format,
-            ROTATE_MAX_BYTES,
-            ROTATE_BACKUP_COUNT,
-        )
+    pub fn attach_file_sink(&self, path: impl Into<PathBuf>, level: LogLevel) -> io::Result<()> {
+        self.attach_file_sink_with_limits(path, level, ROTATE_MAX_BYTES, ROTATE_BACKUP_COUNT)
     }
 
     /// Attach a rotating file sink with explicit byte-limit and backup-count overrides.
@@ -854,26 +803,16 @@ impl TelemetryHandles {
         &self,
         path: impl Into<PathBuf>,
         level: LogLevel,
-        format: FileLogFormat,
         max_bytes: u64,
         backup_count: usize,
     ) -> io::Result<()> {
         let writer = RotatingFile::open(path, max_bytes, backup_count)?;
-        let layer: Box<dyn Layer<Registry> + Send + Sync> = match format {
-            FileLogFormat::Text => tracing_subscriber::fmt::layer()
-                .with_writer(Mutex::new(writer))
-                .with_ansi(false)
-                .fmt_fields(HumanFields)
-                .log_internal_errors(true)
-                .boxed(),
-            FileLogFormat::Json => tracing_subscriber::fmt::layer()
-                .with_writer(Mutex::new(writer))
-                .with_ansi(false)
-                .fmt_fields(JsonFields)
-                .event_format(JsonEvent::new(false))
-                .log_internal_errors(true)
-                .boxed(),
-        };
+        let layer: Box<dyn Layer<Registry> + Send + Sync> = tracing_subscriber::fmt::layer()
+            .with_writer(Mutex::new(writer))
+            .with_ansi(false)
+            .fmt_fields(HumanFields)
+            .log_internal_errors(true)
+            .boxed();
 
         self.file_body
             .reload(Some(layer))

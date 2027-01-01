@@ -14,12 +14,12 @@ include = [
     "/LICENSE",
     "/LICENSE-MIT",
 ]
-keywords = ["blueprint", "cli", "command-line"]
+keywords = ["codemod", "rebrand", "rename", "scaffolding", "template"]
 license.workspace = true
 readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "CLI binary (`press`) and terminal front end for Template Press."
+description = "The `press` command: turn any working repository into a template."
 
 [package.metadata.docs.rs]
 all-features = true
@@ -32,35 +32,16 @@ path = "src/lib.rs"
 name = "press"
 path = "src/main.rs"
 
-[features]
-default = ["clipboard"]
-clipboard = ["dep:arboard"]
-keychain = ["template-press/keychain"]
-
 [dependencies]
 anstream = "1.0.0"
 anstyle = "1.0.14"
-anstyle-hyperlink = { version = "1.0.2", features = ["file"] }
 anyhow = "1.0.104"
-arboard = { version = "3.6.1", default-features = false, features = [
-    "wayland-data-control",
-], optional = true }
 clap = { version = "4.6.6", features = ["derive", "env", "wrap_help"] }
 clap_complete = "4.6.9"
-indicatif = "0.18"
-inquire = { version = "0.9.4", default-features = false, features = [
-    "crossterm",
-    "macros",
-] }
-percent-encoding = "2.3.2"
+etcetera = "0.11.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-shlex = "2.0.1"
-supports-hyperlinks = "3.2.0"
-tabled = { version = "=0.22.0", default-features = false, features = ["ansi"] }
-tempfile = "3.27.0"
 template-press = { version = "6.1.0", path = "../.." }
-thiserror = "2.0.20"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
@@ -70,11 +51,10 @@ signal-hook = { version = "0.4.4", default-features = false }
 [dev-dependencies]
 anstream = { version = "1.0.0", features = ["test"] }
 assert_cmd = "2.2.2"
-httpmock = { version = "0.8.3", default-features = false }
-indicatif = { version = "0.18", features = ["in_memory"] }
 insta = "1.48.0"
 predicates = "3.1.4"
 proptest = "1.11.0"
+tempfile = "3.27.0"
 
 [lints]
 workspace = true

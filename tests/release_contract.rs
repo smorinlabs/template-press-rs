@@ -757,7 +757,7 @@ fn packed_artifact_guards_pass_and_discriminate_faults_r26() {
             fs::read_to_string(&cli_cargo).expect("read copied crates/cli/Cargo.toml");
         let fault_a_cargo = orig_cli_cargo.replace(
             "\"/src\",",
-            "\"/src/lib.rs\", \"/src/app.rs\", \"/src/args.rs\", \"/src/clipboard.rs\", \"/src/color.rs\", \"/src/crash_sink.rs\", \"/src/exit.rs\", \"/src/output.rs\", \"/src/pager.rs\", \"/src/prompter.rs\", \"/src/rich.rs\", \"/src/spinner.rs\", \"/src/telemetry.rs\",",
+            "\"/src/lib.rs\", \"/src/app.rs\", \"/src/args.rs\", \"/src/color.rs\", \"/src/crash_sink.rs\", \"/src/exit.rs\", \"/src/output.rs\", \"/src/paths.rs\", \"/src/rebrand_cmd.rs\", \"/src/telemetry.rs\",",
         );
         assert_ne!(
             fault_a_cargo, orig_cli_cargo,

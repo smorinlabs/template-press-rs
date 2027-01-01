@@ -117,8 +117,7 @@ does not, and can break one.
   ShellCheck (`scripts/check-shell.sh`), `gitleaks` staged scan,
   `scripts/check-large-files.sh --staged` (`1 MiB`),
   `scripts/check-cargo-lock.sh`, `editorconfig-checker`, `ryl`, `typos`, and
-  `actionlint`. Run `just check-openapi` separately after changing web routes or
-  schemas to verify `openapi/openapi.json` has not drifted.
+  `actionlint`.
 - **`commit-msg`:** `committed --fixup --wip --commit-file {1}` enforcing
   Conventional Commits (11 allowed types, 50/72/72 soft-line caps).
 - **`pre-push`:** `gitleaks` scan of the commits being pushed, not of other
@@ -161,5 +160,4 @@ just check-lockfile     # Verify Cargo.lock is synchronized across workspace roo
 just deny               # Check bans, advisories, licenses, and sources
 just check-packaging    # Run all 4 R26 packed .crate content and metadata guards
 just install-check      # Pack -> extract -> cargo install into throwaway root -> --version
-just install-check web  # Same smoke check with --features web (verifies press-serve)
 ```

@@ -17,7 +17,7 @@
 
 - [Tasks Overview](tasks/README.md)
   - [Development Workflow](tasks/development-workflow.md)
-  - [Configuration, Secrets, and Logging](tasks/config-secrets-logging.md)
+  - [Logging](tasks/logging.md)
   - [Testing and Coverage](tasks/testing-and-coverage.md)
   - [CI/CD and Security](tasks/ci-cd-and-security.md)
   - [Troubleshooting](tasks/troubleshooting.md)
@@ -27,6 +27,7 @@
 - [Reference Overview](reference/README.md)
   - [Library Reference](reference/library-reference.md)
   - [CLI Reference](reference/cli-reference.md)
+  - [Rules Reference](reference/rules-reference.md)
   - [Project Structure](reference/project-structure.md)
 
 # Tools

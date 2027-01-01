@@ -495,6 +495,13 @@ fn run_and_scan(
 ) -> Result<bool, SubstitutionError> {
     let file = spec.file;
     let kind = spec.kind;
+    let started = std::time::Instant::now();
+    tracing::info!(
+        kind,
+        file,
+        executable = spec.executable,
+        "running a declared command"
+    );
     let output = Command::new(spec.executable)
         .args(spec.command.get(1..).unwrap_or(&[]))
         .current_dir(target)
@@ -508,6 +515,13 @@ fn run_and_scan(
             context: format!("spawn {kind} executable {}", spec.executable),
             source: err,
         })?;
+    tracing::info!(
+        kind,
+        file,
+        exit = output.status.code(),
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "declared command finished"
+    );
     if !output.status.success() {
         let code = output.status.code().unwrap_or(-1);
         report

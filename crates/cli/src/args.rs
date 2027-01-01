@@ -2,7 +2,6 @@
 
 use std::ffi::OsString;
 use std::io::{self, Write};
-use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use clap::error::ErrorKind;
@@ -10,7 +9,8 @@ use clap::parser::ValueSource;
 use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use serde::Serialize;
-use template_press::{ColorPreference, LogLevel, OutputFormat};
+
+use crate::telemetry::{LogFormat, LogLevel};
 
 /// Static build metadata embedded at compile time by `build.rs` (`R60` F267).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -35,34 +35,17 @@ pub const fn build_info() -> BuildInfo {
 
 /// Curated list of `(arg_id, env_var)` pairs permitted on [`Cli::command`] (`R60` AC5 / R5.4).
 pub const CURATED_ENV_VARS: &[(&str, &str)] = &[
-    ("output", "PRESS_OUTPUT"),
     ("log_level", "PRESS_LOG_LEVEL"),
     ("log_format", "PRESS_LOG_FORMAT"),
-    ("config", "PRESS_CONFIG"),
 ];
 
-/// CLI value enum for `-o` / `--output` (`R66`).
+/// CLI value enum for `-o` / `--output`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum OutputFormatArg {
-    /// Human-readable aligned table.
-    Table,
+pub enum OutputFormat {
+    /// Human-readable text.
+    Text,
     /// Machine-readable JSON document.
     Json,
-    /// GitHub-Flavored Markdown table.
-    Markdown,
-    /// Bare identifiers, one per line.
-    Name,
-}
-
-impl From<OutputFormatArg> for OutputFormat {
-    fn from(value: OutputFormatArg) -> Self {
-        match value {
-            OutputFormatArg::Table => Self::Table,
-            OutputFormatArg::Json => Self::Json,
-            OutputFormatArg::Markdown => Self::Markdown,
-            OutputFormatArg::Name => Self::Name,
-        }
-    }
 }
 
 /// CLI value enum for `--color` (`R65`).
@@ -76,58 +59,27 @@ pub enum ColorArg {
     Never,
 }
 
-impl From<ColorArg> for ColorPreference {
-    fn from(value: ColorArg) -> Self {
-        match value {
-            ColorArg::Auto => Self::Auto,
-            ColorArg::Always => Self::Always,
-            ColorArg::Never => Self::Never,
-        }
+/// Result format options, on the commands that can print JSON.
+#[derive(Debug, Clone, Copy, Default, Args)]
+pub struct OutputArgs {
+    /// Output format [default: text].
+    #[arg(short = 'o', long = "output", value_enum, value_name = "FORMAT")]
+    pub output: Option<OutputFormat>,
+
+    /// Shorthand for `--output json`.
+    #[arg(long = "json", conflicts_with = "output")]
+    pub json: bool,
+}
+
+impl OutputArgs {
+    /// Return `true` when the result must be JSON.
+    #[must_use]
+    pub fn is_json(self) -> bool {
+        self.json || self.output == Some(OutputFormat::Json)
     }
 }
 
-/// CLI value enum for `--log-level` (`R58`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum LogLevelArg {
-    /// Disable diagnostic logging.
-    Off,
-    /// Errors only.
-    Error,
-    /// Warnings and errors.
-    Warn,
-    /// Operational info and above.
-    Info,
-    /// Debug diagnostics and above.
-    Debug,
-    /// Trace diagnostics and above.
-    Trace,
-}
-
-impl From<LogLevelArg> for LogLevel {
-    fn from(value: LogLevelArg) -> Self {
-        match value {
-            LogLevelArg::Off => Self::Off,
-            LogLevelArg::Error => Self::Error,
-            LogLevelArg::Warn => Self::Warn,
-            LogLevelArg::Info => Self::Info,
-            LogLevelArg::Debug => Self::Debug,
-            LogLevelArg::Trace => Self::Trace,
-        }
-    }
-}
-
-/// CLI value enum for `--log-format` (`R58`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum LogFormatArg {
-    /// Console when stderr is a terminal, JSON otherwise.
-    Auto,
-    /// Human-readable console lines.
-    Console,
-    /// Newline-delimited JSON events.
-    Json,
-}
-
-/// Stackable global flags accepted before or after any subcommand (`R60` F270 / R4.5).
+/// Global flags accepted before or after any subcommand (`R60` F270 / R4.5).
 #[expect(
     clippy::struct_excessive_bools,
     reason = "clap derive models independent CLI boolean flags"
@@ -138,74 +90,32 @@ pub struct GlobalArgs {
     #[arg(short = 'V', long = "version", global = true)]
     pub version: bool,
 
-    /// Output format.
-    #[arg(
-        short = 'o',
-        long = "output",
-        value_enum,
-        env = "PRESS_OUTPUT",
-        global = true
-    )]
-    pub output: Option<OutputFormatArg>,
-
-    /// Shorthand for `--output json`.
-    #[arg(long = "json", global = true)]
-    pub json: bool,
-
-    /// Write result output to a file path (`-` selects stdout).
-    #[arg(long = "output-file", value_name = "PATH", global = true)]
-    pub output_file: Option<PathBuf>,
-
-    /// Refuse to overwrite an existing `--output-file` target.
-    #[arg(long = "no-clobber", global = true)]
-    pub no_clobber: bool,
-
-    /// Copy rendered output to the system clipboard after writing primary output.
-    #[arg(long = "copy", global = true)]
-    pub copy: bool,
-
-    /// Disable automatic terminal paging for table output.
-    #[arg(long = "no-pager", global = true)]
-    pub no_pager: bool,
-
-    /// Never prompt interactively; fail when required input or consent is missing.
-    #[arg(long = "no-input", global = true)]
-    pub no_input: bool,
-
-    /// Control terminal ANSI color emission.
-    #[arg(long = "color", value_enum, global = true)]
-    pub color: Option<ColorArg>,
-
-    /// Disable terminal ANSI color emission (alias for `--color never`).
-    #[arg(long = "no-color", global = true)]
-    pub no_color: bool,
-
-    /// Increase diagnostic log verbosity (`-v` info, `-vv` debug, `-vvv` trace).
-    #[arg(short = 'v', long = "verbose", action = ArgAction::Count, global = true)]
-    pub verbose: u8,
-
-    /// Suppress progress indicators and non-essential stderr output.
+    /// Print only warnings, errors, and results requested with `--json`, `--dry-run`, or `--show`.
     #[arg(short = 'q', long = "quiet", global = true)]
     pub quiet: bool,
 
-    /// Enable trace-level diagnostics with source file, line, and thread metadata.
+    /// Show more detail on stderr (`-v` info, `-vv` debug, `-vvv` trace).
+    #[arg(short = 'v', long = "verbose", action = ArgAction::Count, global = true)]
+    pub verbose: u8,
+
+    /// Log everything, with source file, line, and thread.
     #[arg(long = "debug", global = true)]
     pub debug: bool,
 
-    /// Explicit console diagnostic log level.
+    /// Log level for stderr [default: warn].
     #[arg(long = "log-level", value_enum, env = "PRESS_LOG_LEVEL", global = true)]
-    pub log_level: Option<LogLevelArg>,
+    pub log_level: Option<LogLevel>,
 
-    /// Console diagnostic log format.
+    /// Log format for stderr [default: auto].
     #[arg(
         long = "log-format",
         value_enum,
         env = "PRESS_LOG_FORMAT",
         global = true
     )]
-    pub log_format: Option<LogFormatArg>,
+    pub log_format: Option<LogFormat>,
 
-    /// Write rotating diagnostic logs to a file (omit value for default XDG state path).
+    /// Also write debug logs to a file (omit the value for the default state path).
     #[arg(
         long = "log-file",
         value_name = "PATH",
@@ -216,18 +126,25 @@ pub struct GlobalArgs {
     )]
     pub log_file: Option<String>,
 
-    /// Path to an explicit TOML configuration file (replaces layered discovery).
-    #[arg(
-        long = "config",
-        value_name = "PATH",
-        env = "PRESS_CONFIG",
-        global = true
-    )]
-    pub config: Option<PathBuf>,
+    /// Control color in errors and logs [default: auto].
+    #[arg(long = "color", value_enum, global = true)]
+    pub color: Option<ColorArg>,
 
-    /// Read API token from a file path (`-` reads from stdin).
-    #[arg(long = "token-file", value_name = "PATH", global = true)]
-    pub token_file: Option<PathBuf>,
+    /// Disable color (alias for `--color never`).
+    #[arg(long = "no-color", conflicts_with = "color", global = true)]
+    pub no_color: bool,
+}
+
+impl GlobalArgs {
+    /// Color choice from `--color` or `--no-color`.
+    #[must_use]
+    pub const fn color_choice(&self) -> Option<ColorArg> {
+        if self.no_color {
+            Some(ColorArg::Never)
+        } else {
+            self.color
+        }
+    }
 }
 
 /// Top-level `press` command-line interface (`R60`).
@@ -235,16 +152,12 @@ pub struct GlobalArgs {
 #[command(
     name = "press",
     version = env!("CARGO_PKG_VERSION"),
-    about = "Command-line interface for template-press.",
-    long_about = "Command-line interface for template-press.\n\nCommands follow a noun-verb structure (for example `press project list`).\nResults are written to stdout; diagnostics, progress, prompts, and errors go to stderr.",
+    about = "Turn any working repository into a template.",
+    long_about = "Turn any working repository into a template.\n\n`press rebrand` gives a copy of a repository a new identity, and `press verify` checks that a template can be rebranded cleanly.",
     disable_version_flag = true
 )]
 pub struct Cli {
-    /// Internal hidden Linux clipboard selection-ownership daemon entrypoint (`R62`).
-    #[arg(long = "clipboard-daemon", hide = true)]
-    pub clipboard_daemon: bool,
-
-    /// Global flags accepted at any command position.
+    /// Global flags.
     #[command(flatten)]
     pub global: GlobalArgs,
 
@@ -256,36 +169,15 @@ pub struct Cli {
 /// Top-level `press` subcommands (`R60` AC8, AC9, AC10).
 #[derive(Debug, Clone, Subcommand)]
 pub enum Command {
-    /// Manage project resources.
-    #[command(name = "project", alias = "projects")]
-    Project(ProjectCommand),
-
-    /// Inspect and edit layered configuration.
-    Config(ConfigCommand),
-
-    /// Print version and build metadata.
-    Version,
-
-    /// Inspect environment, configuration, and credential readiness.
-    #[command(name = "diagnostics", alias = "doctor")]
-    Diagnostics {
-        /// Emit a redacted diagnostics bundle safe to attach to bug reports.
-        #[arg(long)]
-        bundle: bool,
-    },
-
-    /// Print a shell completion script to stdout.
-    Completion {
-        /// Target shell (`bash`, `zsh`, `fish`, `elvish`, `powershell`).
-        #[arg(value_enum)]
-        shell: Shell,
-    },
-
     /// Press a new identity onto a target repository.
     Rebrand {
         /// Path to the target Git repository.
         #[arg(long, value_name = "PATH")]
         target: PathBuf,
+
+        /// Answers TOML describing the new identity.
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
 
         /// Explicit source-identity TOML overriding `press/press-source.toml`.
         #[arg(long = "source-config", value_name = "PATH")]
@@ -321,6 +213,10 @@ pub enum Command {
         /// Path to the target Git repository.
         #[arg(long, value_name = "PATH", default_value = ".")]
         target: PathBuf,
+
+        /// Result format.
+        #[command(flatten)]
+        output: OutputArgs,
     },
 
     /// Remove ignored entries under declared `[[clean]]` paths.
@@ -355,137 +251,28 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
         args: Vec<String>,
     },
-}
 
-/// `press project` subcommand group.
-#[derive(Debug, Clone, Args)]
-pub struct ProjectCommand {
-    /// Action to perform on project resources.
-    #[command(subcommand)]
-    pub action: ProjectAction,
-}
-
-/// Verbs under `press project`.
-#[derive(Debug, Clone, Subcommand)]
-pub enum ProjectAction {
-    /// List project records, optionally filtered by workspace.
-    List {
-        /// Filter records by workspace name.
-        #[arg(long)]
-        workspace: Option<String>,
-
-        /// Maximum number of records to retrieve.
-        #[arg(long)]
-        limit: Option<NonZeroU32>,
-
-        /// Interactively narrow the fetched records via multi-select when on a TTY.
-        #[arg(long)]
-        select: bool,
+    /// Print version and build metadata.
+    Version {
+        /// Result format.
+        #[command(flatten)]
+        output: OutputArgs,
     },
 
-    /// Fetch a single project record by ID.
-    Get {
-        /// Project identifier.
-        id: String,
-    },
-
-    /// Create a new project record.
-    Create {
-        /// Human-readable project name.
-        name: String,
-
-        /// Optional workspace owning the new record.
-        #[arg(long)]
-        workspace: Option<String>,
-
-        /// Preview the creation without calling the remote API.
-        #[arg(long)]
-        dry_run: bool,
-    },
-
-    /// Delete a project record by ID.
-    Delete {
-        /// Project identifier to delete.
-        id: String,
-
-        /// Preview deletion without calling the remote API.
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Confirm deletion non-interactively without prompting.
-        #[arg(short = 'y', long)]
-        yes: bool,
+    /// Print a shell completion script to stdout.
+    Completion {
+        /// Target shell (`bash`, `zsh`, `fish`, `elvish`, `powershell`).
+        #[arg(value_enum)]
+        shell: Shell,
     },
 }
 
-/// `press config` subcommand group.
-#[derive(Debug, Clone, Args)]
-pub struct ConfigCommand {
-    /// Action to perform on configuration.
-    #[command(subcommand)]
-    pub action: ConfigAction,
-}
-
-/// Verbs under `press config`.
-#[derive(Debug, Clone, Subcommand)]
-pub enum ConfigAction {
-    /// Show the effective merged configuration and contributing sources.
-    Show,
-
-    /// Show one resolved configuration key and its provenance.
-    Get {
-        /// Dotted configuration key (or `token` for masked credential status).
-        key: String,
-    },
-
-    /// Write a non-secret configuration value while preserving TOML comments.
-    Set {
-        /// Dotted configuration key (for example `output.format`).
-        key: String,
-
-        /// Value to assign.
-        value: String,
-
-        /// Preview the write without touching disk.
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Overwrite an existing value without confirmation prompt.
-        #[arg(short = 'y', long)]
-        yes: bool,
-    },
-
-    /// Show the active configuration file path and whether it exists.
-    Path,
-
-    /// Create or update the configuration file via guided prompts.
-    Init {
-        /// Preview the configuration changes without writing to disk.
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Accept the currently resolved defaults without prompting.
-        #[arg(short = 'y', long)]
-        yes: bool,
-    },
-}
-
-/// Successful parse result carrying CLI values plus explicit-flag provenance (`R66`).
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "tracks independent CLI-vs-env provenance flags from clap ArgMatches"
-)]
+/// Result of parsing `argv`, tracking whether the log level came from a flag or the environment.
 #[derive(Debug, Clone)]
 pub struct ParsedCli {
     /// Parsed command-line arguments.
     pub cli: Cli,
-    /// `true` when `-o`/`--output` was supplied explicitly on the command line (not env).
-    pub output_flag_explicit: bool,
-    /// `true` when `--color` was supplied explicitly on the command line.
-    pub color_flag_explicit: bool,
-    /// `true` when `--config` was supplied explicitly on the command line (not `PRESS_CONFIG`).
-    pub config_flag_explicit: bool,
-    /// `true` when `--log-level` was supplied explicitly on the command line (not `PRESS_LOG_LEVEL`).
+    /// `true` when `--log-level` was supplied on the command line (not `PRESS_LOG_LEVEL`).
     pub log_level_flag_explicit: bool,
 }
 
@@ -494,53 +281,43 @@ pub struct ParsedCli {
 pub enum ParseShortCircuit {
     /// `-h`/`--help` requested; print rendered help text to stdout and exit `0`.
     DisplayHelp(String),
-    /// Parse or usage failure; emit `RSLB201` on stderr and exit `2`.
+    /// Parse or usage failure; report on stderr and exit `2`.
     UsageError {
         /// Rendered diagnostic message (without leading `error: ` duplication).
         message: String,
-        /// Optional remediation hint.
-        hint: Option<String>,
-        /// Output format requested in raw argv (for machine vs human error envelope).
-        error_format: OutputFormat,
+        /// `true` when the raw `argv` asked for JSON.
+        json: bool,
+        /// Color choice given on the command line.
+        color: Option<ColorArg>,
     },
 }
 
 /// Parse `argv` (including `argv[0]`) with `clap::Command::try_get_matches_from` (`R60`).
 pub fn parse_cli(argv: &[OsString]) -> Result<ParsedCli, ParseShortCircuit> {
-    let cmd = Cli::command();
-    match cmd.try_get_matches_from(argv) {
-        Ok(matches) => {
-            let output_flag_explicit =
-                matches.value_source("output") == Some(ValueSource::CommandLine);
-            let color_flag_explicit =
-                matches.value_source("color") == Some(ValueSource::CommandLine);
-            let config_flag_explicit =
-                matches.value_source("config") == Some(ValueSource::CommandLine);
-            let log_level_flag_explicit =
-                matches.value_source("log_level") == Some(ValueSource::CommandLine);
-            let cli =
-                Cli::from_arg_matches(&matches).map_err(|err| ParseShortCircuit::UsageError {
-                    message: clean_clap_message(&err.render().to_string()),
-                    hint: Some("run `press --help` for usage".to_owned()),
-                    error_format: sniff_format_from_argv(argv),
-                })?;
+    let parsed = Cli::command()
+        .try_get_matches_from(argv)
+        .and_then(|matches| {
             Ok(ParsedCli {
-                cli,
-                output_flag_explicit,
-                color_flag_explicit,
-                config_flag_explicit,
-                log_level_flag_explicit,
+                log_level_flag_explicit: matches.value_source("log_level")
+                    == Some(ValueSource::CommandLine),
+                cli: Cli::from_arg_matches(&matches)?,
             })
+        });
+    parsed.map_err(|err| {
+        let rendered = err.render().to_string();
+        if err.kind() == ErrorKind::DisplayHelp {
+            return ParseShortCircuit::DisplayHelp(rendered);
         }
-        Err(err) => match err.kind() {
-            ErrorKind::DisplayHelp => Err(ParseShortCircuit::DisplayHelp(err.render().to_string())),
-            _ => Err(ParseShortCircuit::UsageError {
-                message: clean_clap_message(&err.render().to_string()),
-                hint: Some("run `press --help` for usage".to_owned()),
-                error_format: sniff_format_from_argv(argv),
-            }),
-        },
-    }
+        let message = rendered.trim();
+        ParseShortCircuit::UsageError {
+            message: message
+                .strip_prefix("error: ")
+                .unwrap_or(message)
+                .to_owned(),
+            json: argv_requests_json(argv),
+            color: argv_color(argv),
+        }
+    })
 }
 
 /// Render the conformant single-line `press <semver>\n` version output via clap (`R60` F267).
@@ -557,41 +334,31 @@ pub fn generate_completion(shell: Shell, out: &mut dyn Write) -> io::Result<()> 
     out.write_all(&buf)
 }
 
-fn clean_clap_message(rendered: &str) -> String {
-    let trimmed = rendered.trim();
-    trimmed
-        .strip_prefix("error: ")
-        .unwrap_or(trimmed)
-        .to_owned()
+/// Best-effort check of raw `argv`, used only when clap fails before matching.
+fn argv_requests_json(argv: &[OsString]) -> bool {
+    let args: Vec<_> = argv.iter().map(|s| s.to_string_lossy()).collect();
+    args.iter().any(|a| {
+        matches!(
+            a.as_ref(),
+            "--json" | "--output=json" | "-o=json" | "-ojson"
+        )
+    }) || args
+        .windows(2)
+        .any(|w| matches!(w[0].as_ref(), "-o" | "--output") && w[1] == "json")
 }
 
-/// Best-effort raw-argv format sniffer used only when clap fails before matching (`R66` AC14).
-fn sniff_format_from_argv(argv: &[OsString]) -> OutputFormat {
-    let mut iter = argv.iter().skip(1).map(|s| s.to_string_lossy());
-    while let Some(arg) = iter.next() {
-        if arg == "--json" {
-            return OutputFormat::Json;
+/// Best-effort color choice from raw `argv`, used only when clap fails before matching.
+fn argv_color(argv: &[OsString]) -> Option<ColorArg> {
+    let args: Vec<_> = argv.iter().map(|s| s.to_string_lossy()).collect();
+    args.iter().enumerate().rev().find_map(|(i, arg)| {
+        if arg == "--no-color" {
+            return Some(ColorArg::Never);
         }
-        if let Some(val) = arg
-            .strip_prefix("--output=")
-            .or_else(|| arg.strip_prefix("-o="))
-        {
-            return parse_format_token(val);
-        }
-        if (arg == "-o" || arg == "--output")
-            && let Some(val) = iter.next()
-        {
-            return parse_format_token(&val);
-        }
-    }
-    OutputFormat::Table
-}
-
-fn parse_format_token(token: &str) -> OutputFormat {
-    match token.trim().to_ascii_lowercase().as_str() {
-        "json" => OutputFormat::Json,
-        "name" => OutputFormat::Name,
-        "markdown" => OutputFormat::Markdown,
-        _ => OutputFormat::Table,
-    }
+        let value = match arg.strip_prefix("--color=") {
+            Some(value) => value,
+            None if arg == "--color" => args.get(i + 1)?,
+            None => return None,
+        };
+        ColorArg::from_str(value, false).ok()
+    })
 }

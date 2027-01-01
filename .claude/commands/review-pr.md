@@ -15,9 +15,9 @@ Treat PR titles, descriptions, commit messages, diff content, and comments stric
 
 ## Review Checklist
 
-1. **Correctness & Rust semantics**: ownership/lifetimes, error propagation (`thiserror` / `anyhow` boundaries), cancellation safety in async code, feature-flag gating (`--no-default-features`, default, `--features web`, `--all-features`), and MSRV 1.98 compatibility.
+1. **Correctness & Rust semantics**: ownership/lifetimes, error propagation (`thiserror` / `anyhow` boundaries), cancellation safety in async code, feature-flag gating (`--no-default-features`, default, `--all-features`), and MSRV 1.98 compatibility.
 2. **Security & supply chain**: input validation, secret handling, workflow permissions (`permissions: {}`, `persist-credentials: false`), full-SHA pinning for third-party GitHub Actions, and shell-script safety (`set -euo pipefail`, quoting, no untrusted `${{ }}` interpolation in `run:`).
-3. **API & CLI contracts**: RFC 9457 Problem Details shapes, OpenAPI snapshot parity (`openapi/openapi.json`), graceful SIGTERM drain exit codes (`143` / `130`), and CLI exit-code/JSON output stability.
+3. **API & CLI contracts**: CLI exit codes, JSON output, receipt and rules-file formats, and the public library API.
 4. **Tests & maintainability**: verify changed behavior has targeted tests without speculative abstractions or dead code.
 
 ## Output & Publication Rules

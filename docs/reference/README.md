@@ -1,9 +1,6 @@
 # Reference
 
-Reference pages provide concise, authoritative technical specifications of the
-standalone `template-press` Rust library crate, the `press` CLI grammar and
-error catalog, the optional `press-serve` HTTP API and environment variables,
-and the repository's physical file layout.
+Exact descriptions of the `press` command line, the rules file, the `template-press` Rust library, and
+the repository's layout.
 
-Use the navigation sidebar (defined in `docs/SUMMARY.md`) to select a reference
-page.
+Use the navigation sidebar (defined in `docs/SUMMARY.md`) to select a page.

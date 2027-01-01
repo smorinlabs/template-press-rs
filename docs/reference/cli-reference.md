@@ -1,102 +1,93 @@
 # CLI Reference (`press`)
 
-`press` is the primary command-line binary built from `template-press`
-(`crates/cli/src/args.rs`, `R60`–`R67`, `R85`).
+`press` is the command-line program in `crates/cli`. `press <command> --help` prints the same options.
 
-## Command Tree
+## Commands
 
-```text
-press [GLOBAL FLAGS] <COMMAND>
+| Command                    | What it does                                                                     |
+| -------------------------- | -------------------------------------------------------------------------------- |
+| `press rebrand`            | Gives a repository its new identity.                                             |
+| `press verify`             | Tests a template in a private copy. Your repository is not changed.              |
+| `press check-tools`        | Checks that the programs your rules run are installed. Runs none of them.        |
+| `press clean`              | Deletes the ignored files that your `[[clean]]` rules list.                      |
+| `press version`            | Prints the version, target platform, and compiler.                               |
+| `press completion <SHELL>` | Prints a completion script for `bash`, `zsh`, `fish`, `elvish`, or `powershell`. |
 
-Commands:
-  project      Manage project resources (alias: projects)
-    list       List project records [--workspace <NAME>] [--limit <N>] [--select]
-    get        Fetch a single project by ID <ID>
-    create     Create a project <NAME> [--workspace <NAME>] [--dry-run]
-    delete     Delete a project <ID> [--dry-run] [-y|--yes]
-  config       Inspect and edit layered TOML configuration
-    show       Show merged effective configuration and contributing sources
-    get        Show one resolved dotted key (or `token` for masked status) <KEY>
-    set        Write a non-secret dotted key <KEY> <VALUE> [--dry-run] [-y|--yes]
-    path       Show active user config file path and existence status
-    init       Create or update config via guided prompts [--dry-run] [-y|--yes]
-  version      Print SemVer version, target triple, and rustc release
-  diagnostics  Inspect environment, config, and credential readiness (alias: doctor)
-               [--bundle]
-  completion   Print shell completion script <bash|zsh|fish|elvish|powershell>
+`press provision` and `press status` are reserved for a later release. Today they only print an error
+and exit with code `2`.
+
+### `press rebrand`
+
+| Option                     | Meaning                                                                                      |
+| -------------------------- | -------------------------------------------------------------------------------------------- |
+| `--target <PATH>`          | The repository to change. Required.                                                          |
+| `--config <PATH>`          | The answers file, which holds the new names.                                                 |
+| `--source-config <PATH>`   | Read the current names from this file instead of `press/press-source.toml`.                  |
+| `--accept-discovery`       | Use the current names that `press` finds when the repository has no `press-source.toml`.     |
+| `--accept-origin-mismatch` | Continue when Git's `origin` matches neither the current nor the new owner and repository.   |
+| `--dry-run`                | Print the full plan and change nothing.                                                      |
+| `--force`                  | Press again although a receipt exists, or allow a rename that the disk cannot do atomically. |
+| `--allow-dirty`            | Allow uncommitted changes.                                                                   |
+| `--diagnostics-json`       | Print JSON when unlisted files stop a folder from being renamed.                             |
+
+### `press verify`
+
+| Option                  | Meaning                                            |
+| ----------------------- | -------------------------------------------------- |
+| `--target <PATH>`       | The template to test. Default: the current folder. |
+| `-o, --output <FORMAT>` | `text` (default) or `json`.                        |
+| `--json`                | Short for `--output json`.                         |
+
+### `press check-tools` and `press clean`
+
+Both need `--target <PATH>`. `press clean --show` lists what would be deleted and deletes nothing.
+
+### `press version`
+
+Takes `--json` and `-o, --output <FORMAT>`, like `press verify`. `press --version` prints one line,
+such as `press 6.1.0`.
+
+## Options for every command
+
+These work before or after the command name.
+
+| Option                  | Environment variable | Meaning                                                             |
+| ----------------------- | -------------------- | ------------------------------------------------------------------- |
+| `-q, --quiet`           | —                    | Print only warnings, errors, and results you asked for.             |
+| `-v, --verbose`         | —                    | Show more detail: `-v` info, `-vv` debug, `-vvv` trace.             |
+| `--debug`               | —                    | Log everything, with the source file, line, and thread.             |
+| `--log-level <LEVEL>`   | `PRESS_LOG_LEVEL`    | `off`, `error`, `warn` (default), `info`, `debug`, or `trace`.      |
+| `--log-format <FORMAT>` | `PRESS_LOG_FORMAT`   | `auto` (default), `console`, or `json`.                             |
+| `--log-file[=<PATH>]`   | `PRESS_LOG_FILE`     | Also write a debug log to a file.                                   |
+| `--color <WHEN>`        | —                    | `auto` (default), `always`, or `never`. Applies to errors and logs. |
+| `--no-color`            | —                    | Same as `--color never`.                                            |
+| `-V, --version`         | —                    | Print the version and exit.                                         |
+| `-h, --help`            | —                    | Print help and exit.                                                |
+
+`--quiet` never hides a failure. Results you request with `--json`, `--dry-run`, `--show`, or
+`press check-tools` are still printed.
+
+With `--color auto`, `press` also follows `NO_COLOR`, `FORCE_COLOR`, and `CLICOLOR_FORCE`.
+[Logging](../tasks/logging.md) explains the log options.
+
+## Exit codes
+
+| Code  | Meaning                                                                                    |
+| ----- | ------------------------------------------------------------------------------------------ |
+| `0`   | Success.                                                                                   |
+| `1`   | The check or a step failed, such as old names being found or a rule's command failing.     |
+| `2`   | Something must be fixed first, such as a wrong option, a bad file, or uncommitted changes. |
+| `130` | Interrupted with Ctrl-C (`SIGINT`).                                                        |
+| `143` | Stopped by `SIGTERM`.                                                                      |
+
+Errors go to stderr and start with `error:`. Some are followed by a `hint:` line. If the command line
+itself is wrong and you passed `--json`, the error is a JSON object instead:
+
+```json
+{ "error": { "message": "…", "hint": "…" } }
 ```
 
-## Global Flags & Curated Environment Variables
+The `hint` key is left out when there is no hint.
 
-All global flags are stackable before or after any subcommand. Only four
-curated environment bindings appear directly on the `clap` command (`R60` AC5):
-
-| Flag                    | Env Binding        | Values / Default                                           |
-| ----------------------- | ------------------ | ---------------------------------------------------------- |
-| `-o, --output <FORMAT>` | `PRESS_OUTPUT`     | `table` (default), `json`, `markdown`, `name`              |
-| `--json`                | —                  | Shorthand for `--output json`                              |
-| `--output-file <PATH>`  | —                  | Destination path (`-` writes to `stdout`)                  |
-| `--no-clobber`          | —                  | Refuse overwrite of existing `--output-file` (`RSLB501`)   |
-| `--copy`                | —                  | Copy rendered output to clipboard (`clipboard` feature)    |
-| `--no-pager`            | —                  | Disable automatic `table` paging                           |
-| `--no-input`            | —                  | Forbid interactive prompts (`RSLB205` if input required)   |
-| `--color <WHEN>`        | —                  | `auto` (default), `always`, `never`                        |
-| `--no-color`            | —                  | Alias for `--color never`                                  |
-| `-v, --verbose`         | —                  | Repeatable count (`-v` info, `-vv` debug, `-vvv` trace)    |
-| `-q, --quiet`           | —                  | Console level `error`; suppresses progress spinner         |
-| `--debug`               | —                  | `trace` level with source file, line, and thread metadata  |
-| `--log-level <LEVEL>`   | `PRESS_LOG_LEVEL`  | `off`, `error`, `warn` (default), `info`, `debug`, `trace` |
-| `--log-format <FORMAT>` | `PRESS_LOG_FORMAT` | `auto` (default), `console`, `json`                        |
-| `--log-file[=PATH]`     | —                  | Enable rotating file sink (omit value for XDG state path)  |
-| `--config <PATH>`       | `PRESS_CONFIG`     | Explicit TOML config file (replaces 6-rung discovery)      |
-| `--token-file <PATH>`   | —                  | Read API token from file (`-` reads `stdin`)               |
-| `-V, --version`         | —                  | Single-line `press <semver>` to `stdout`, exit `0`         |
-| `-h, --help`            | —                  | Rendered help text to `stdout`, exit `0`                   |
-
-Additional environment variables honored outside `clap`:
-
-- `PRESS_TOKEN` — Tier 2 credential source (`R56`; empty string treated as unset)
-- `PRESS_PAGER` / `PAGER` — Pager command override (empty string disables paging, `R64`)
-- `NO_COLOR` / `FORCE_COLOR` / `CLICOLOR_FORCE` — Color precedence chain (`R65`)
-- `CI` — Suppresses interactive progress spinner (`R63`)
-- `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` — XDG paths (`R54`, `R57`)
-
-## Writable Configuration Keys
-
-| Dotted Key            | Type / Allowed Values                            | Default   |
-| --------------------- | ------------------------------------------------ | --------- |
-| `output.format`       | `table`, `json`, `markdown`, `name`              | `table`   |
-| `output.color`        | `auto`, `always`, `never`                        | `auto`    |
-| `output.limit`        | Positive integer (`>= 1`)                        | _(unset)_ |
-| `logging.level`       | `off`, `error`, `warn`, `info`, `debug`, `trace` | `warn`    |
-| `logging.file`        | Filesystem path                                  | _(unset)_ |
-| `logging.file-format` | `text`, `json`                                   | `text`    |
-| `logging.file-level`  | `off`, `error`, `warn`, `info`, `debug`, `trace` | _(unset)_ |
-
-Attempting `press config set token <value>` is always refused with `RSLB204`
-(exit `2`).
-
-## Append-Only `error-contract/v1` Catalog (`R67`)
-
-| Code      | Exit  | Meaning                                             |
-| --------- | ----- | --------------------------------------------------- |
-| `RSLB000` | `1`   | Unexpected/internal error (persisted to crash sink) |
-| `RSLB101` | `1`   | Local I/O, clipboard, or unavailable adapter error  |
-| `RSLB102` | `1`   | Network transport failure (DNS/connect/timeout/TLS) |
-| `RSLB103` | `1`   | Remote API status or payload failure                |
-| `RSLB104` | `1`   | Explicit configuration file unreadable              |
-| `RSLB201` | `2`   | CLI usage or argument parse error                   |
-| `RSLB202` | `2`   | Explicit configuration file unparsable TOML         |
-| `RSLB203` | `2`   | Configuration key or value invalid                  |
-| `RSLB204` | `2`   | Secret supplied through prohibited config channel   |
-| `RSLB205` | `2`   | Required non-auth input or consent unavailable      |
-| `RSLB301` | `3`   | Requested resource not found                        |
-| `RSLB401` | `4`   | Required credentials absent                         |
-| `RSLB402` | `4`   | Credentials rejected by remote API (`401`/`403`)    |
-| `RSLB501` | `5`   | Resource conflict or precondition failed            |
-| `RSLB901` | `130` | Process interrupted by `SIGINT`                     |
-| `RSLB902` | `143` | Process terminated by `SIGTERM`                     |
-| `RSLB903` | `130` | Interactive prompt interrupted by `Ctrl-C`          |
-
-For a hands-on walkthrough with examples, see `EXAMPLECLI.md` at the repository
-root.
+For worked examples, see `EXAMPLECLI.md` at the repository root. For the files that `press` reads,
+see the [Rules Reference](rules-reference.md).

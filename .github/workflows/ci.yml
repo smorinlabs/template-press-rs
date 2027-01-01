@@ -467,6 +467,15 @@ jobs:
           if [ -n "${baseline}" ]; then
             echo "rev=${baseline}" >> "${GITHUB_OUTPUT}"
             echo "SemVer baseline tag: ${baseline}"
+            # release-please raises the version after the merge, so a breaking change declared in
+            # a commit is checked as the major release it will become.
+            subjects="$(git log --format=%s "${baseline}..HEAD")"
+            bodies="$(git log --format=%b "${baseline}..HEAD")"
+            if grep -qE '^[a-z]+(\([^)]*\))?!: ' <<< "${subjects}" \
+              || grep -qE '^BREAKING[ -]CHANGE: ' <<< "${bodies}"; then
+              echo "release-type=major" >> "${GITHUB_OUTPUT}"
+              echo "::notice title=cargo-semver-checks::A commit since ${baseline} declares a breaking change; checking as a major release."
+            fi
           else
             echo "rev=" >> "${GITHUB_OUTPUT}"
             echo "::notice title=cargo-semver-checks baseline::No prior Rust crate release tag found; skipping baseline comparison before initial publication."
@@ -485,6 +494,7 @@ jobs:
           package: template-press-core
           baseline-rev: ${{ steps.semver-baseline.outputs.rev }}
           feature-group: all-features
+          release-type: ${{ steps.semver-baseline.outputs.release-type }}
           rust-toolchain: stable
       - name: Check template-press standalone library public API with cargo-semver-checks (R04)
         if: ${{ steps.semver-baseline.outputs.rev != '' }}
@@ -493,6 +503,7 @@ jobs:
           package: template-press
           baseline-rev: ${{ steps.semver-baseline.outputs.rev }}
           feature-group: all-features
+          release-type: ${{ steps.semver-baseline.outputs.release-type }}
           rust-toolchain: stable
 
   # Tier 2 — pack -> extract -> library consumer + CLI install smoke checks (R50, OV-18).

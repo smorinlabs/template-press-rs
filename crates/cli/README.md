@@ -1,7 +1,7 @@
 # template-press-cli (`press`)
 
-Command-line interface (`press`) for `template-press`, built on top of the standalone
-[`template-press`](https://crates.io/crates/template-press) library crate.
+Turn any working repository into a template. This crate is the `press` program, built on the
+[`template-press`](https://crates.io/crates/template-press) library.
 
 ## Installation
 
@@ -9,28 +9,16 @@ Command-line interface (`press`) for `template-press`, built on top of the stand
 cargo install template-press-cli --locked
 ```
 
-Disable desktop clipboard support (`arboard`) on headless systems:
-
-```sh
-cargo install template-press-cli --locked --no-default-features
-```
-
 ## Usage
 
 ```sh
+press rebrand --target ./my-app --config press-answers.toml --dry-run
+press verify
 press --help
-press --version
-press diagnostics --json
-press config show
-press project list --output json
 ```
 
-## Feature flags
-
-| Feature     | Default | Description                                                       |
-| ----------- | ------- | ----------------------------------------------------------------- |
-| `clipboard` | yes     | Enables `--copy` OS clipboard support via `arboard`.              |
-| `keychain`  | no      | Enables native OS keychain storage via `template-press/keychain`. |
+The [Template Press README](https://github.com/smorinlabs/template-press-rs#readme) explains how to make and
+use a template, and how to install `press` without Rust.
 
 ## License
 

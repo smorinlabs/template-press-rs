@@ -14,7 +14,7 @@ Actions (`ci-ok`).
 2. **Work on a topic branch** branched from `origin/main` (never commit
    directly to `main`).
 3. **Write tests first where applicable** and keep domain code inside
-   `crates/core` free of CLI, web, and async framework imports (`R02`, `R05`).
+   `crates/core` free of CLI and async framework imports (`R02`, `R05`).
 4. **Run the full local quality suite:**
    ```bash
    just format
@@ -23,13 +23,7 @@ Actions (`ci-ok`).
    just docs-check
    just docs-api
    ```
-5. **If you changed web routes or schemas**, regenerate and commit the OpenAPI
-   snapshot:
-   ```bash
-   just export-openapi
-   just check-openapi
-   ```
-6. **If you changed workflows or package manifests**, run:
+5. **If you changed workflows or package manifests**, run:
    ```bash
    just check-workflows
    just check-packaging
@@ -56,7 +50,7 @@ at `commit-msg` time and in CI):
   are configured), an `OWNER`, `MEMBER`, or `COLLABORATOR` can comment
   `@claude please re-review` as documented in `.github/CONTRIBUTING.md`.
 - When filing a bug report, include the output of `just debug-info` (and
-  `press diagnostics --bundle --json` for runtime issues).
+  `press version --json` for runtime issues).
 
 ## Community Standards & Security
 

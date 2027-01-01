@@ -23,7 +23,7 @@ fn normalize_command(mut cmd: Command) -> Command {
 
 fn collect_help_snapshots(cmd: &Command, path: &mut Vec<String>, out: &mut Vec<(String, String)>) {
     let mut rendered_cmd = normalize_command(cmd.clone());
-    // Set bin_name so subcommand Usage lines render `press project list [OPTIONS]` cleanly.
+    // Set bin_name so subcommand Usage lines render `press verify [OPTIONS]` cleanly.
     let bin_name = path.join(" ");
     rendered_cmd = rendered_cmd.bin_name(bin_name);
     let help = rendered_cmd.render_long_help().to_string();
@@ -52,16 +52,12 @@ fn cli_help_tree_snapshots() {
     collect_help_snapshots(&root, &mut path, &mut snapshots);
 
     assert!(
-        snapshots.len() >= 10,
+        snapshots.len() >= 7,
         "expected full press command tree snapshots, got {}",
         snapshots.len()
     );
 
     for (name, help) in snapshots {
-        assert!(
-            !help.contains("projects"),
-            "rendered help `{name}` must use singular canonical noun `project` (R60 AC9):\n{help}"
-        );
         insta::assert_snapshot!(name, help);
     }
 }

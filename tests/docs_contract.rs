@@ -161,7 +161,7 @@ fn book_toml_summary_and_dialect_satisfy_r81() {
         "tutorials/getting-started.md",
         "tasks/README.md",
         "tasks/development-workflow.md",
-        "tasks/config-secrets-logging.md",
+        "tasks/logging.md",
         "tasks/testing-and-coverage.md",
         "tasks/ci-cd-and-security.md",
         "tasks/troubleshooting.md",
@@ -404,16 +404,16 @@ fn justfile_provides_r81_and_r82_docs_recipes_and_example_guides_exist() {
         );
     }
 
-    // Top-level example guides exist and cover key CLI & Web surfaces.
+    // Top-level example guides exist and cover key CLI surfaces.
     let cli_guide = read_text(&root, "EXAMPLECLI.md");
     for required in [
-        "project list",
-        "config init",
-        "diagnostics",
-        "completion",
-        "RSLB000",
-        "--token-file",
-        "--output-file",
+        "press rebrand",
+        "press verify",
+        "press check-tools",
+        "press clean",
+        "press completion",
+        "--quiet",
+        "--log-file",
     ] {
         assert!(
             cli_guide.contains(required),

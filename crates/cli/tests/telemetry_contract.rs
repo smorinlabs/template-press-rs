@@ -6,16 +6,14 @@ use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use template_press::{ErrorCode, FileLogFormat, LogLevel, Token};
 use template_press_cli::{
-    CliTelemetryProfile, LevelLadderInput, LogFormat, REDACTED, ResolvedLogFormat, RotatingFile,
-    SENSITIVE_KEY_PARTS, TelemetryInit, build_scoped_subscriber, init_telemetry, is_sensitive_key,
-    resolve_console_level, resolve_log_file, resolve_log_format,
+    CliTelemetryProfile, LevelLadderInput, LogFormat, LogLevel, REDACTED, ResolvedLogFormat,
+    RotatingFile, SENSITIVE_KEY_PARTS, TelemetryInit, build_scoped_subscriber, init_telemetry,
+    is_sensitive_key, resolve_console_level, resolve_log_file,
 };
 use tracing::{debug, info, info_span, warn};
 
@@ -124,7 +122,6 @@ fn json_formatter_redacts_event_and_span_fields_with_utc_timestamp_and_key_order
         move || writer_buf.clone(),
     );
 
-    let typed_secret = Token::new("sk_live_TYPED_SECRET");
     let _guard = tracing::subscriber::set_default(subscriber);
     {
         let span = info_span!(
@@ -139,7 +136,7 @@ fn json_formatter_redacts_event_and_span_fields_with_utc_timestamp_and_key_order
             password = "hunter2",
             authorization = "Bearer xyz",
             cookie = "sid=secret",
-            secret_box = ?typed_secret,
+            secret_box = ?Some("sk_live_TYPED_SECRET"),
             "processing request"
         );
     }
@@ -241,27 +238,17 @@ fn console_formatter_redacts_fields_escapes_control_bytes_and_documents_ov09_bou
 }
 
 #[test]
-fn level_ladder_follows_seven_rung_r58_order() {
-    // Rung 7: default WARN.
+fn level_ladder_follows_six_rung_r58_order() {
+    // Rung 6: default WARN.
     assert_eq!(
         resolve_console_level(&LevelLadderInput::default()),
         LogLevel::Warn
     );
 
-    // Rung 6: config beats default.
-    assert_eq!(
-        resolve_console_level(&LevelLadderInput {
-            config_log_level: Some(LogLevel::Info),
-            ..LevelLadderInput::default()
-        }),
-        LogLevel::Info
-    );
-
-    // Rung 5: env beats config.
+    // Rung 5: env beats default.
     assert_eq!(
         resolve_console_level(&LevelLadderInput {
             env_log_level: Some(LogLevel::Debug),
-            config_log_level: Some(LogLevel::Error),
             ..LevelLadderInput::default()
         }),
         LogLevel::Debug
@@ -328,7 +315,7 @@ fn level_ladder_follows_seven_rung_r58_order() {
 }
 
 #[test]
-fn format_resolution_and_validation_match_r58() {
+fn format_resolution_matches_r58() {
     assert_eq!(LogFormat::Auto.resolve(true), ResolvedLogFormat::Console);
     assert_eq!(LogFormat::Auto.resolve(false), ResolvedLogFormat::Json);
     assert_eq!(
@@ -336,26 +323,12 @@ fn format_resolution_and_validation_match_r58() {
         ResolvedLogFormat::Console
     );
     assert_eq!(LogFormat::Json.resolve(true), ResolvedLogFormat::Json);
-
-    assert_eq!(
-        resolve_log_format(Some(LogFormat::Json), Some(LogFormat::Console)),
-        LogFormat::Json
-    );
-    assert_eq!(
-        resolve_log_format(None, Some(LogFormat::Console)),
-        LogFormat::Console
-    );
-    assert_eq!(resolve_log_format(None, None), LogFormat::Auto);
-
-    let err_xml = LogFormat::from_str("xml").expect_err("reject unknown log format");
-    assert_eq!(err_xml.error_code(), ErrorCode::ConfigInvalid);
 }
 
 #[test]
 fn reload_handle_swaps_level_and_file_sink_slot_has_independent_level_and_redaction() {
     let tmp = TempDir::new("sink-slot");
     let text_log = tmp.path().join("logs/app-text.log");
-    let json_log = tmp.path().join("logs/app-json.log");
 
     // 1. Text file sink with independent DEBUG level while console is WARN.
     {
@@ -376,7 +349,7 @@ fn reload_handle_swaps_level_and_file_sink_slot_has_independent_level_and_redact
 
         // Attach file sink at DEBUG while console stays WARN (R59 AC5).
         handles
-            .attach_file_sink(&text_log, LogLevel::Debug, FileLogFormat::Text)
+            .attach_file_sink(&text_log, LogLevel::Debug)
             .expect("attach text file sink");
 
         debug!(token = "file_secret_1", "FILE-ONLY-DEBUG");
@@ -409,36 +382,6 @@ fn reload_handle_swaps_level_and_file_sink_slot_has_independent_level_and_redact
         assert!(!file_text.contains("file_secret_1"), "{file_text}");
         assert!(!file_text.contains("file_secret_2"), "{file_text}");
         assert!(file_text.contains("[REDACTED]"), "{file_text}");
-    }
-
-    // 2. JSON file sink redacts events and emits valid JSON lines.
-    {
-        let writer_buf = CaptureBuf::default();
-        let (subscriber, handles) = build_scoped_subscriber(
-            CliTelemetryProfile {
-                format: LogFormat::Console,
-                level: LogLevel::Warn,
-                ansi: false,
-                debug: false,
-            },
-            move || writer_buf.clone(),
-        );
-
-        let _guard = tracing::subscriber::set_default(subscriber);
-        handles
-            .attach_file_sink(&json_log, LogLevel::Debug, FileLogFormat::Json)
-            .expect("attach json file sink");
-
-        debug!(password = "json_secret_9", user = "bob", "JSON-FILE-EVENT");
-        drop(_guard);
-
-        let file_text = fs::read_to_string(&json_log).expect("read json log");
-        assert!(!file_text.contains("json_secret_9"), "{file_text}");
-        let line = file_text.trim();
-        let val: serde_json::Value = serde_json::from_str(line).expect("valid json file line");
-        assert_eq!(val["level"], "DEBUG");
-        assert_eq!(val["user"], "bob");
-        assert_eq!(val["password"], "[REDACTED]");
     }
 }
 
@@ -515,58 +458,26 @@ fn rotating_file_rotates_by_size_keeps_five_backups_and_returns_errors_without_p
 }
 
 #[test]
-fn resolve_log_file_matches_r59_eight_precedence_cases() {
+fn resolve_log_file_follows_r59_precedence() {
     let default = || Some(PathBuf::from("/state/press/press.log"));
+    let env = || Some(OsString::from("/e.log"));
 
-    // P1: nothing -> off
-    assert_eq!(resolve_log_file(None, None, None, default), None);
-    // P2: config path used
+    assert_eq!(resolve_log_file(None, None, default), None);
     assert_eq!(
-        resolve_log_file(None, None, Some(Path::new("/c.log")), default),
-        Some(PathBuf::from("/c.log"))
-    );
-    // P3: empty config -> off
-    assert_eq!(
-        resolve_log_file(None, None, Some(Path::new("")), default),
-        None
-    );
-    // P4: env beats config
-    assert_eq!(
-        resolve_log_file(
-            None,
-            Some(OsString::from("/e.log")),
-            Some(Path::new("/c.log")),
-            default
-        ),
+        resolve_log_file(None, env(), default),
         Some(PathBuf::from("/e.log"))
     );
-    // P5: present-but-empty env selects default
+    // A present but empty variable, or a bare flag, selects the default path.
     assert_eq!(
-        resolve_log_file(
-            None,
-            Some(OsString::from("")),
-            Some(Path::new("/c.log")),
-            default
-        ),
-        Some(PathBuf::from("/state/press/press.log"))
+        resolve_log_file(None, Some(OsString::new()), default),
+        default()
     );
-    // P6: explicit flag beats env
+    assert_eq!(resolve_log_file(Some(None), env(), default), default());
     assert_eq!(
-        resolve_log_file(
-            Some(Some(PathBuf::from("/f.log"))),
-            Some(OsString::from("/e.log")),
-            None,
-            default
-        ),
+        resolve_log_file(Some(Some(PathBuf::from("/f.log"))), env(), default),
         Some(PathBuf::from("/f.log"))
     );
-    // P7: bare flag selects default
-    assert_eq!(
-        resolve_log_file(Some(None), Some(OsString::from("/e.log")), None, default),
-        Some(PathBuf::from("/state/press/press.log"))
-    );
-    // P8: bare flag with unresolvable state dir -> off
-    assert_eq!(resolve_log_file(Some(None), None, None, || None), None);
+    assert_eq!(resolve_log_file(Some(None), None, || None), None);
 }
 
 #[test]
@@ -585,13 +496,9 @@ fn init_telemetry_never_panics_when_called_twice_and_renders_sample_lines() {
     );
     let _g1 = tracing::subscriber::set_default(json_sub);
     {
-        let span = info_span!(
-            "projects_list",
-            request_id = "req-42",
-            api_key = "sk_span_secret"
-        );
+        let span = info_span!("rebrand", request_id = "req-42", api_key = "sk_span_secret");
         let _e = span.enter();
-        info!(user = "alice", token = "sk_live_secret", "fetched projects");
+        info!(user = "alice", token = "sk_live_secret", "renamed files");
     }
     drop(_g1);
     let json_line = json_buf.text();
@@ -614,13 +521,9 @@ fn init_telemetry_never_panics_when_called_twice_and_renders_sample_lines() {
     );
     let _g2 = tracing::subscriber::set_default(console_sub);
     {
-        let span = info_span!(
-            "projects_list",
-            request_id = "req-42",
-            api_key = "sk_span_secret"
-        );
+        let span = info_span!("rebrand", request_id = "req-42", api_key = "sk_span_secret");
         let _e = span.enter();
-        info!(user = "alice", token = "sk_live_secret", "fetched projects");
+        info!(user = "alice", token = "sk_live_secret", "renamed files");
     }
     drop(_g2);
     let console_line = console_buf.text();
@@ -651,18 +554,6 @@ fn init_telemetry_never_panics_when_called_twice_and_renders_sample_lines() {
 
 #[test]
 fn telemetry_formats_visitors_span_updates_and_handle_controls() {
-    // LogFormat Display / as_str / FromStr coverage.
-    for (raw, expected) in [
-        ("auto", LogFormat::Auto),
-        ("console", LogFormat::Console),
-        ("json", LogFormat::Json),
-    ] {
-        assert_eq!(LogFormat::from_str(raw).unwrap(), expected);
-        assert_eq!(expected.as_str(), raw);
-        assert_eq!(expected.to_string(), raw);
-    }
-    assert!(LogFormat::from_str("xml").is_err());
-
     let sample_err = std::io::Error::other("sample-io-err");
 
     // Exercise every Visit scalar type (f64, NaN, i64, u64, i128, u128, bool, error)
@@ -705,11 +596,7 @@ fn telemetry_formats_visitors_span_updates_and_handle_controls() {
         fs::write(&blocker, b"file").unwrap();
         assert!(
             handles
-                .attach_file_sink(
-                    blocker.join("nested.log"),
-                    LogLevel::Info,
-                    FileLogFormat::Text,
-                )
+                .attach_file_sink(blocker.join("nested.log"), LogLevel::Info,)
                 .is_err()
         );
 
@@ -758,13 +645,10 @@ fn telemetry_formats_visitors_span_updates_and_handle_controls() {
     }
 
     // Exercise ANSI + debug console levels (ERROR, WARN, INFO, DEBUG, TRACE) and rotating
-    // file sink with tiny max_bytes triggering rotation in both Text and Json formats.
+    // file sink with tiny max_bytes triggering rotation.
     let tmp_rot = TempDir::new("rot-sink");
-    for (file_fmt, name) in [
-        (FileLogFormat::Text, "rot-text.log"),
-        (FileLogFormat::Json, "rot-json.log"),
-    ] {
-        let log_path = tmp_rot.path().join(name);
+    {
+        let log_path = tmp_rot.path().join("rot-text.log");
         let writer_buf = CaptureBuf::default();
         let (subscriber, handles) = build_scoped_subscriber(
             CliTelemetryProfile {
@@ -776,7 +660,7 @@ fn telemetry_formats_visitors_span_updates_and_handle_controls() {
             move || writer_buf.clone(),
         );
         handles
-            .attach_file_sink_with_limits(&log_path, LogLevel::Trace, file_fmt, 64, 2)
+            .attach_file_sink_with_limits(&log_path, LogLevel::Trace, 64, 2)
             .expect("attach rotating sink");
         let _guard = tracing::subscriber::set_default(subscriber);
         tracing::error!(detail = "e", "level-error");
@@ -810,7 +694,7 @@ fn telemetry_formats_visitors_span_updates_and_handle_controls() {
     let drop_log = tmp_rot.path().join("dropped.log");
     assert!(
         handles_res
-            .attach_file_sink_with_limits(&drop_log, LogLevel::Info, FileLogFormat::Text, 1024, 1)
+            .attach_file_sink_with_limits(&drop_log, LogLevel::Info, 1024, 1)
             .is_err()
     );
 

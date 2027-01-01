@@ -1,20 +1,18 @@
 # Testing and Coverage
 
 `template-press` pairs `cargo-nextest` for fast isolated test execution
-with property-based tests, golden snapshots, hand-written fakes, built-binary
-CLI verification, OpenAPI contract fuzzing, and LLVM source-based coverage
-gates (`R32`–`R35`, `R48`, `R83`).
+with property-based tests, golden snapshots, built-binary CLI verification, and
+LLVM source-based coverage gates (`R32`–`R35`, `R48`).
 
 ## Test Suites & Commands
 
 ```bash
 just test-changed         # Fast inner loop: diff-scoped nextest (`[profile.tdd]`, docs-only exit 0)
-just test-prepush         # Outer loop: single-pass `--workspace` tests + doctests (`live` excluded)
+just test-prepush         # Outer loop: single-pass `--workspace` tests + doctests
 just check-fast           # Quick edit-loop check: Clippy + single-pass nextest once
 just test                 # Full 6-pass matrix: default ci-code, all-features + 4 doctest passes
 just test-slow            # Ignored slow tests (`slow::` filter)
-just test-live            # Ignored live tests (`live::`, e.g. Template Press acceptance)
-just test-all             # Full suite including slow, live, and doc tests
+just test-all             # Full suite including slow and doc tests
 ```
 
 `just test-changed [base]` inspects staged, unstaged, deleted, and untracked
@@ -32,25 +30,19 @@ Filter a single test file via `just test`, or invoke `cargo nextest` directly
 for filter expressions containing parentheses (so the shell preserves quotes):
 
 ```bash
-just test --test error_contract
-cargo nextest run --locked --workspace --features web -E 'test(idempotency)'
+just test --test properties
+cargo nextest run --locked --workspace -E 'test(quiet)'
 ```
 
 ## Test Tiers & Doubles (`R32`, `R33`, `R48`)
 
-- **Unit & domain tests:** live alongside modules in `crates/core`, `crates/cli`,
-  `crates/web`, and `src/`, using the shipped `InMemoryProjectsPort` and
-  `RecordingPort<P>` spy rather than mocking HTTP clients.
-- **Built-binary CLI integration tests (`tests/cli/`):** invoke the compiled
-  `CARGO_BIN_EXE_press` binary via `assert_cmd` and `predicates`, verifying
-  real argv parsing, exit codes, stdout/stderr separation, and `insta` golden
-  snapshots.
+- **Unit tests:** live alongside modules in `crates/core` and `crates/cli`. They
+  use real temporary Git repositories.
+- **Built-binary CLI tests (`crates/cli/tests/`):** run the compiled `press`
+  program and check its exit codes, stdout, stderr, and `insta` golden snapshots.
+  `options.rs` proves that every option has an effect.
 - **Property-based testing (`tests/properties.rs`):** exercises invariants across
   generated inputs with `proptest 1.11.0`.
-- **HTTP transport boundary tests (`tests/http_adapter_boundary.rs`):** test
-  `UreqProjectsAdapter` against a local `httpmock 0.8.3` server.
-- **Optional trait mocking (`--features mock`):** enables `mockall 0.15.0`
-  automock support on `ProjectsPort` without adding `mockall` to default builds.
 - **Repository contract & hygiene meta-tests:** `tests/workspace_edges.rs`,
   `tests/justfile_contract.rs`, `tests/repo_hygiene.rs`, `tests/workflows_contract.rs`,
   `tests/release_contract.rs`, `tests/community_contract.rs`, `tests/press_source.rs`,
