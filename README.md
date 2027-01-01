@@ -50,10 +50,10 @@ Template Press starts from the real names instead:
 | **Asks questions interactively**       | No, it reads an answers file | Yes                               | Yes                               | No                               |
 | **Optional features based on answers** | No                           | Yes                               | Yes                               | No                               |
 | **Updates projects made earlier**      | No                           | No, but [Cruft] adds this         | Yes                               | No                               |
-| **Project types**                      | Python, Node, and Rust       | Any                               | Any                               | Any                              |
+| **Project types**                      | Any; finds names in 3 types  | Any                               | Any                               | Any                              |
 
-**Choose Template Press** when you have a real Python, Node, or Rust project and want to start new
-ones from it.
+**Choose Template Press** when you have a real project and want to start new ones from it. It finds the
+names in Python, Node, and Rust projects itself; for other types, you list them in a file.
 
 **Choose Copier** when generated projects must keep receiving template updates. **Choose Cookiecutter**
 when you want prompts, optional features, or one of its many existing templates.
@@ -134,8 +134,13 @@ You also need Git. Windows on ARM64 has no prebuilt program yet.
 
 ## Quick start
 
-**1. Copy your template.** Use GitHub's **Use this template** button, or clone the repository. The copy
-must be a Git repository with no uncommitted changes.
+**1. Copy your template.** Clone it, and leave its `origin` remote unchanged until the last step:
+`press` reads the template's owner and repository name from there. The clone must have no uncommitted
+changes.
+
+If the template has a [`press/press-source.toml`](#prepare-a-template) file, you can use GitHub's
+**Use this template** button instead. Without that file, don't use the button: `press` would miss links
+to the original owner.
 
 **2. Describe the new project.** Save this as `press-answers.toml`, next to the copy and not inside it:
 
@@ -151,9 +156,11 @@ owner = "janedev"
 
 Some projects need more names. `press` stops and tells you which one is missing:
 
-- **Node:** add `npm_name = "@janedev/orbit-tools"`, the full package name.
-- **Rust:** add a `cargo_names` section. Each key is a current crate or program name, written with
-  underscores. For a crate `acme-widget` with a program named `acmectl`:
+- **Node:** if `press` asks for `npm_name`, add the full new package name, such as
+  `npm_name = "@janedev/orbit-tools"`. This is usual for names that start with `@`.
+- **Rust:** add a `cargo_names` section. If the template has a `press/press-source.toml`, use the same
+  keys as its `[identity.cargo_names]`. Otherwise, each key is a current crate or program name, written
+  with underscores. For a crate `acme-widget` with a program named `acmectl`:
 
   ```toml
   [answers.cargo_names]
@@ -288,8 +295,8 @@ Run `press <command> --help` for every option.
 
 ## Limits
 
-- **Python, Node, and Rust only.** `press` needs a `pyproject.toml`, `package.json`, or `Cargo.toml` to
-  check names against.
+- **Automatic name discovery covers Python, Node, and Rust.** It reads `pyproject.toml`, `package.json`,
+  or `Cargo.toml`. Other projects need a `press/press-source.toml` that lists their names.
 - **Names inside longer words need a look.** `press` treats `acme-widgets` as a different name from
   `acme-widget`, and does not always report it. Search for such names yourself.
 - **Keeping the package name while changing only the repository name** can fail when the two match
