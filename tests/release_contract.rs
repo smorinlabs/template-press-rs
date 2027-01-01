@@ -956,6 +956,38 @@ fn release_and_publish_workflows_and_docs_match_p11_contract() {
         .filter_map(|line| line.trim().strip_prefix("for plat in "))
         .collect();
     assert_eq!(platform_loops.len(), 3, "npm stamp, pack and publish loops");
+    // The npm wrapper must be published right after an unconditional wait for its platform
+    // packages. Comparing the whole step also rejects `if:`, `continue-on-error` and comments.
+    let npm_steps: Vec<&str> = pub_wf
+        .split("\n  publish-npm:\n")
+        .nth(1)
+        .expect("publish.yml must define publish-npm")
+        .split("\n      - ")
+        .collect();
+    let wrapper = npm_steps
+        .iter()
+        .position(|step| step.starts_with("name: Publish unscoped template-press wrapper package"))
+        .expect("publish-npm must publish the wrapper");
+    assert_eq!(
+        npm_steps[wrapper - 1],
+        r#"name: Wait until every platform package is downloadable
+        timeout-minutes: 17
+        shell: bash
+        env:
+          GIT_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          bash scripts/wait-for-npm-packages.sh "${GIT_TAG#v}" \
+            @smorinlabs/template-press-{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64}
+          # npm lets caches keep an old version list for 300 seconds.
+          sleep 300"#,
+        "publish.yml must wait for every platform package just before it publishes the npm wrapper"
+    );
+    assert!(
+        npm_steps[wrapper].contains("\n            (cd npm/template-press && npm publish ")
+            && !npm_steps[wrapper].contains("\n        if:"),
+        "the npm wrapper step must publish, and must not run after a failed wait"
+    );
 
     // 3b. PyPI maturin bin-wheel manifest (`pyproject.toml`) and npm wrapper/platform packages.
     let pyproject: toml::Value =

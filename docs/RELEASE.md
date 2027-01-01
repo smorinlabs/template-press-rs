@@ -183,8 +183,11 @@ both glibc and musl Linux.
   wheels to PyPI as `template-press`.
 - **npm** — After approval, `publish-npm` extracts `press` or `press.exe` from the five
   musl, macOS and Windows wheels. It stamps all versions from the tag and checks the six
-  tarballs with `npm pack --dry-run`. It publishes the five platform packages before the
-  `template-press` wrapper and skips versions already on the registry.
+  tarballs with `npm pack --dry-run`. It publishes the five platform packages,
+  waits up to about 10 minutes until npm serves all of them, and then waits 5 more minutes
+  for cached version lists to expire. Only then does it publish the `template-press`
+  wrapper. Without the wait, npm can install the wrapper without its platform package. If
+  the wait times out, rerun the job. It skips versions already on the registry.
 
 ### Updating `dist-workspace.toml`
 

@@ -834,6 +834,7 @@ ci-hygiene: format-check check-files security check-hygiene check-shell check-to
     bash scripts/test-check-large-files.sh
     bash scripts/test-security-rules.sh
     bash scripts/test-committed.sh
+    bash scripts/test-wait-for-npm-packages.sh
     bash scripts/test-check-cargo-lock.sh
     python3 -B -m unittest discover -s scripts -p 'test_test_changed.py'
     tmpdir=$(mktemp -d)
