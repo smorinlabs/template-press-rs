@@ -18,7 +18,6 @@ resolver = "3"
 # because release-please rejects `version.workspace = true` (R23 S7c).
 authors = ["Steve Morin <steve.morin@gmail.com>"]
 edition = "2024"
-homepage = "https://github.com/smorinlabs/template-press-rs"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/smorinlabs/template-press-rs"
 rust-version = "1.98"
@@ -69,7 +68,6 @@ authors.workspace = true
 autobins = false
 categories = ["development-tools"]
 edition.workspace = true
-homepage.workspace = true
 include = [
     "/src",
     "/README.md",

@@ -6,7 +6,6 @@ autobins = false
 categories = ["command-line-utilities"]
 default-run = "press"
 edition.workspace = true
-homepage.workspace = true
 include = [
     "/src",
     "/build.rs",
