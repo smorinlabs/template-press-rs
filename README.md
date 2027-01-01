@@ -225,6 +225,15 @@ email = "ann@acme.test"
 owner = "acme-labs"
 ```
 
+A Rust template also lists its crate and program names. You choose the keys, and every answers file must
+use the same ones:
+
+```toml
+[identity.cargo_names]
+acme_widget = "acme-widget"
+acmectl = "acmectl"
+```
+
 **`press/press-rules.toml`** is optional. It handles everything that is more than a rename:
 
 ```toml
