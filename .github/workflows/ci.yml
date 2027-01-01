@@ -469,8 +469,10 @@ jobs:
             echo "SemVer baseline tag: ${baseline}"
             # release-please raises the version after the merge, so a breaking change declared in
             # a commit is checked as the major release it will become.
-            log="$(git log --format=%B "${baseline}..HEAD")"
-            if grep -qE '^[a-z]+(\([^)]*\))?!: |^BREAKING[ -]CHANGE: ' <<< "${log}"; then
+            subjects="$(git log --format=%s "${baseline}..HEAD")"
+            bodies="$(git log --format=%b "${baseline}..HEAD")"
+            if grep -qE '^[a-z]+(\([^)]*\))?!: ' <<< "${subjects}" \
+              || grep -qE '^BREAKING[ -]CHANGE: ' <<< "${bodies}"; then
               echo "release-type=major" >> "${GITHUB_OUTPUT}"
               echo "::notice title=cargo-semver-checks::A commit since ${baseline} declares a breaking change; checking as a major release."
             fi

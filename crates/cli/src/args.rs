@@ -287,6 +287,8 @@ pub enum ParseShortCircuit {
         message: String,
         /// `true` when the raw `argv` asked for JSON.
         json: bool,
+        /// Color choice given on the command line.
+        color: Option<ColorArg>,
     },
 }
 
@@ -313,6 +315,7 @@ pub fn parse_cli(argv: &[OsString]) -> Result<ParsedCli, ParseShortCircuit> {
                 .unwrap_or(message)
                 .to_owned(),
             json: argv_requests_json(argv),
+            color: argv_color(argv),
         }
     })
 }
@@ -342,4 +345,20 @@ fn argv_requests_json(argv: &[OsString]) -> bool {
     }) || args
         .windows(2)
         .any(|w| matches!(w[0].as_ref(), "-o" | "--output") && w[1] == "json")
+}
+
+/// Best-effort color choice from raw `argv`, used only when clap fails before matching.
+fn argv_color(argv: &[OsString]) -> Option<ColorArg> {
+    let args: Vec<_> = argv.iter().map(|s| s.to_string_lossy()).collect();
+    args.iter().enumerate().rev().find_map(|(i, arg)| {
+        if arg == "--no-color" {
+            return Some(ColorArg::Never);
+        }
+        let value = match arg.strip_prefix("--color=") {
+            Some(value) => value,
+            None if arg == "--color" => args.get(i + 1)?,
+            None => return None,
+        };
+        ColorArg::from_str(value, false).ok()
+    })
 }

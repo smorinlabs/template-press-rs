@@ -425,3 +425,57 @@ fn color_options_apply_to_errors_and_logs() {
     );
     assert!(!err(&o).contains('\u{1b}'), "{}", err(&o));
 }
+
+#[test]
+fn color_options_apply_when_the_command_line_is_invalid() {
+    let dir = template();
+    for flags in [&["--color", "always"][..], &["--color=always"]] {
+        let o = press(dir.path(), &with(&["verify", "--nope"], flags));
+        assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+        assert!(err(&o).contains('\u{1b}'), "{}", err(&o));
+    }
+    for flags in [
+        &["--no-color"][..],
+        &["--color=never"],
+        &["--color", "never"],
+    ] {
+        let args = with(&["verify", "--nope"], flags);
+        let o = press_env(dir.path(), &args, &[("FORCE_COLOR", "1")]);
+        assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+        assert!(!err(&o).contains('\u{1b}'), "{}", err(&o));
+    }
+}
+
+#[test]
+fn color_options_apply_to_errors_from_commands() {
+    let dir = template();
+    fs::create_dir(dir.path().join("empty")).expect("mkdir");
+    for command in [
+        &["verify", "--target", "empty"][..],
+        &["clean", "--target", "empty"],
+        &[
+            "rebrand",
+            "--target",
+            "empty",
+            "--config",
+            "no-answers.toml",
+        ],
+        &["status", "--target", "empty"],
+    ] {
+        let plain = press(dir.path(), command);
+        let colored = press(dir.path(), &with(&["--color", "always"], command));
+        assert_ne!(plain.status.code(), Some(0), "{command:?}");
+        assert_eq!(colored.status.code(), plain.status.code(), "{command:?}");
+        assert!(err(&plain).contains("error:"), "{}", err(&plain));
+        assert!(!err(&plain).contains('\u{1b}'), "{}", err(&plain));
+        assert!(
+            err(&colored).contains("\u{1b}[31merror:\u{1b}[0m"),
+            "{}",
+            err(&colored)
+        );
+
+        let args = with(&["--no-color"], command);
+        let forced_off = press_env(dir.path(), &args, &[("FORCE_COLOR", "1")]);
+        assert_eq!(err(&forced_off), err(&plain));
+    }
+}

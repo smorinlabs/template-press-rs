@@ -7,13 +7,13 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::args::{
-    Command, GlobalArgs, ParseShortCircuit, ParsedCli, generate_completion, parse_cli,
+    ColorArg, Command, GlobalArgs, ParseShortCircuit, ParsedCli, generate_completion, parse_cli,
 };
 use crate::check_tools_cmd::{run_check_tools, run_reserved};
 use crate::clean_cmd::run_clean;
 use crate::color::{EnvLookup, resolve_color, resolve_stream_color};
 use crate::exit::Exit;
-use crate::output::{render_error, render_version};
+use crate::output::{LabelColor, render_error, render_version};
 use crate::paths::StateDir;
 use crate::rebrand_cmd::{RebrandOptions, run_rebrand};
 use crate::telemetry::{
@@ -107,11 +107,15 @@ pub fn execute_parsed(
             rt.stdout.write_all(help.as_bytes())?;
             return Ok(Exit::Success);
         }
-        Err(ParseShortCircuit::UsageError { message, json }) => {
+        Err(ParseShortCircuit::UsageError {
+            message,
+            json,
+            color,
+        }) => {
             return Err(CliError::Usage {
                 message,
                 json,
-                color: stderr_color(None, rt.stderr_is_tty, rt.env),
+                color: stderr_color(color, rt.stderr_is_tty, rt.env),
             });
         }
     };
@@ -123,14 +127,31 @@ pub fn execute_parsed(
         return Err(CliError::Usage {
             message: "a subcommand is required".to_owned(),
             json: false,
-            color: stderr_color(Some(&cli.global), rt.stderr_is_tty, rt.env),
+            color: stderr_color(cli.global.color_choice(), rt.stderr_is_tty, rt.env),
         });
     };
 
     let name = command_name(&command);
     let started = Instant::now();
     tracing::info!(command = name, "started");
-    let exit = dispatch(rt, &cli.global, command)?;
+    let exit = if stderr_color(cli.global.color_choice(), rt.stderr_is_tty, rt.env) {
+        let mut stderr = LabelColor::new(&mut *rt.stderr);
+        let exit = dispatch(
+            &mut CliRuntime {
+                env: rt.env,
+                cwd: rt.cwd.clone(),
+                stderr_is_tty: rt.stderr_is_tty,
+                stdout: &mut *rt.stdout,
+                stderr: &mut stderr,
+            },
+            &cli.global,
+            command,
+        );
+        stderr.finish()?;
+        exit?
+    } else {
+        dispatch(rt, &cli.global, command)?
+    };
     tracing::info!(
         command = name,
         exit = exit.code(),
@@ -240,8 +261,8 @@ fn run_command(
     Ok(exit)
 }
 
-fn stderr_color(global: Option<&GlobalArgs>, stderr_is_tty: bool, env: &dyn EnvLookup) -> bool {
-    let choice = resolve_color(global.and_then(GlobalArgs::color_choice), env);
+fn stderr_color(flag: Option<ColorArg>, stderr_is_tty: bool, env: &dyn EnvLookup) -> bool {
+    let choice = resolve_color(flag, env);
     resolve_stream_color(choice, stderr_is_tty, env)
 }
 
@@ -267,7 +288,7 @@ pub fn start_logging(
             verbose: global.verbose,
             env_log_level,
         }),
-        ansi: stderr_color(Some(global), stderr_is_tty, env),
+        ansi: stderr_color(global.color_choice(), stderr_is_tty, env),
         debug: global.debug,
     });
     let TelemetryInit::Installed(handles) = init else {
