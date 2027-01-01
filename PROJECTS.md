@@ -11,7 +11,7 @@ Track active initiatives and planned milestones here.
 
 ## Ready
 
-- _None yet._
+- [ ] **P03** — [Remove press from new projects](projects/P03-self-removal.md) (v8.0.0)
 
 ## Ideas
 

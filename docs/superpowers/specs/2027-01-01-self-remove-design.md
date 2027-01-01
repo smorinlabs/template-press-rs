@@ -1,6 +1,6 @@
 # Self-removal: `press rebrand` removes `press` from the new project
 
-Status: revised after two adversarial reviews, awaiting owner approval. Based on `press` 7.0.0 (`8dc2dfb`).
+Status: approved by the owner on 2027-01-01 after two adversarial reviews. Based on `press` 7.0.0 (`8dc2dfb`).
 
 ## Intent
 
@@ -199,7 +199,7 @@ Made by the owner:
 1. The `[self_remove]` table with a per-run override.
 2. Removal is on by default, and a template must turn it off.
 
-Made by the author, not yet by the owner:
+Made by the author and approved by the owner:
 
 1. Leftover calls stop the run before any write, except in Markdown, where they warn.
 2. `press verify` rehearses the removal.

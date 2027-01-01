@@ -1,0 +1,342 @@
+# Self-removal Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** `press rebrand` removes `press` from the new project by default, and refuses when the project would still call it.
+
+**Architecture:** A new core module, `self_remove.rs`, holds the marker cutting, the search for leftover calls, the preflight, and the last deletions. `rules.rs` parses `[self_remove]`. Listed files become ordinary `[[remove]]` rules, so the existing removal plan and its checks handle them. The `rebrand` and `verify` commands call the new module.
+
+**Tech Stack:** Rust workspace (`crates/core`, `crates/cli`), `clap`, `toml`, `cargo-nextest`, `insta` snapshots.
+
+**Spec:** `docs/superpowers/specs/2027-01-01-self-remove-design.md`. Read it before any task. It wins over this plan.
+
+## Global Constraints
+
+- Work only in `~/c/template-press-rs-self-remove`, branch `feat/self-remove`. Nothing is pushed until the owner asks.
+- `enabled` defaults to `true`. A missing table or a missing rules file means the defaults.
+- Markers are exactly `press:template-only start` and `press:template-only end`, alone on a line in a `#`, `//`, or `<!-- -->` comment.
+- Only `press/press-rules.toml` and stubs under `press/stubs/` are deleted without being listed.
+- Always keep `press/press-source.toml` and `press/press-receipt.toml`.
+- Exit codes: `0` success, `1` a check or step failed, `2` something must be fixed first.
+- Any refusal happens before the first write and says `nothing written`.
+- New core items are behind the `config` feature, like `remove.rs`, and re-exported from `crates/core/src/lib.rs`.
+- Commit subjects are Conventional Commits of at most 50 characters. End each message with the `Claude-Session` line from `git log -1`.
+- Run tests with `cargo nextest run --locked`. Before the first build, run `just seed-target ~/c/template-press-rs`.
+
+## Review Focus
+
+1. A mention in a file that cannot hold comments, such as `cspell.json`: the refusal names the file and line, and `--keep-press` still works. (Task 6)
+2. A marked file with CRLF endings, or with no newline at the end: the remaining bytes do not change. (Task 2)
+3. A marked script that is executable stays executable. (Task 4)
+4. An untracked file that calls `press`, under `--allow-dirty`: it is reported like a tracked one. (Task 3)
+5. A listed file inside a folder that is renamed, such as `src/demo_widget/hook.py`: it is deleted at its new path. (Task 6)
+
+## File Structure
+
+| File | Responsibility |
+| --- | --- |
+| `crates/core/src/rebrand/self_remove.rs` (new) | Markers, leftover search, preflight, cutting, last deletions |
+| `crates/core/src/rebrand/rules.rs` | Parse and validate `[self_remove]` |
+| `crates/core/src/rebrand/receipt.rs` | Record the removal and read it back |
+| `crates/cli/src/args.rs`, `app.rs` | The two flags |
+| `crates/cli/src/rebrand_cmd.rs` | Order of work and refusals |
+| `crates/cli/src/verify_cmd.rs` | Rehearsal, leftover report, message after self-removal |
+| `crates/cli/tests/self_remove.rs` (new) | End-to-end tests. Copy the helpers `run_press` to `commit_all` from `acceptance.rs` |
+| `Justfile` | Add `--test self_remove` to `code_test_targets`, or CI skips the new tests |
+
+---
+
+### Task 1: Parse `[self_remove]`
+
+**Files:** Modify `crates/core/src/rebrand/rules.rs`, `crates/core/src/lib.rs`. Test in the `rules.rs` test module.
+
+**Interfaces — Produces:**
+
+```rust
+pub const SELF_REMOVE_REASON: &str = "press removed itself";
+
+pub struct SelfRemove {
+    pub enabled: bool,       // default true
+    pub declared: bool,      // the table is present
+    pub rules_file: bool,    // press/press-rules.toml exists
+    pub files: Vec<String>,  // listed files, except stub sources
+    pub blocks: Vec<String>,
+    pub stubs: Vec<String>,  // stub sources to delete last
+}
+// New field on Rules: pub self_remove: SelfRemove
+impl Rules { pub fn with_self_removal(&self) -> Rules }
+```
+
+`stubs` is every `stub_file` under `press/stubs/`, for all platforms, plus any listed file that is a `stub_file` elsewhere. Those must survive until the final check, so they never become `[[remove]]` rules. Collect them in `parse_rules_file`, before `select_rules` drops other platforms.
+
+`with_self_removal` returns a copy whose `remove` also has one `RemoveRule` per entry in `files`, with `SELF_REMOVE_REASON`.
+
+- [ ] **Step 1: Write the failing tests**
+
+| Test | Input | Assertion |
+| --- | --- | --- |
+| `self_remove_defaults_without_rules_file` | no rules file | `enabled`, not `declared`, not `rules_file`, lists empty |
+| `self_remove_defaults_without_table` | rules file, no table | `enabled`, not `declared`, `rules_file` |
+| `self_remove_opt_out` | `enabled = false` | not `enabled`, `declared` |
+| `self_remove_collects_stubs_for_all_platforms` | a `windows`-only reset with `press/stubs/w.md`, and one with `press/license.txt` | `stubs == ["press/stubs/w.md"]` on every host |
+| `self_remove_listed_shared_stub_is_deleted_last` | the same, with `files = ["press/license.txt"]` | it is in `stubs`, not in `files` |
+| `with_self_removal_adds_remove_rules` | `files = ["a.yml"]` | `remove` has `a.yml` with the reason. The original `Rules` is unchanged |
+
+Add `self_remove_rejects_bad_declarations`, one case per line, each asserting the offending path or key is in the error:
+
+- an unknown key, a non-boolean `enabled`, an absolute path, `../x`, and a duplicate in either list;
+- each `ROOT_CONTROL` path in `files` and in `blocks`;
+- `.gitignore`, `.gitattributes`, `.gitmodules`, and `sub/.gitignore` in `files` and in `blocks`;
+- a `files` path that is also a `[[remove]]` file, inside a `[[remove]]` dir, or a `[[reset]]`, `[[regenerate]]`, `[[edit]]`, or `blocks` target;
+- a `blocks` path that is also a `[[remove]]`, `[[reset]]`, or `[[regenerate]]` target. An `[[edit]]` target is accepted;
+- a `files` path that is the manifest of a declared language, such as `Cargo.toml`.
+
+- [ ] **Step 2: Run `cargo nextest run --locked -p template-press-core self_remove`.** Expected: a compile error, because `SelfRemove` does not exist.
+- [ ] **Step 3: Implement.** Add `"self_remove"` to `ROOT_KEYS`, and `SELF_REMOVE_KEYS = ["enabled", "files", "blocks"]`. Reuse `declared_rel_path_str`, `reject_reserved`, `control_alias_key`, and `path_at_or_below`. Put the overlap checks in `validate_self_remove`, whose errors name `[self_remove] files` or `[self_remove] blocks`.
+- [ ] **Step 4: Run the same command.** Expected: PASS. Then run `cargo nextest run --locked -p template-press-core`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat: parse the self_remove rules table`
+
+### Task 2: Cut marked blocks from text
+
+**Files:** Create `crates/core/src/rebrand/self_remove.rs`. Modify `mod.rs` and `lib.rs`. Tests inside the new file.
+
+**Interfaces — Produces:**
+
+```rust
+pub struct CutText { pub text: String, pub blocks: usize }
+/// Errors name the 1-based line of the bad marker.
+pub fn cut_blocks(text: &str) -> Result<CutText, ValidationError>;
+```
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+#[test]
+fn cut_blocks_removes_markers_and_content() {
+    let text = "a\n  # press:template-only start\n  x\n  # press:template-only end\nb\n";
+    let cut = cut_blocks(text).expect("cut");
+    assert_eq!((cut.text.as_str(), cut.blocks), ("a\nb\n", 1));
+}
+
+#[test]
+fn cut_blocks_keeps_remaining_bytes() {
+    let crlf = "a\r\n// press:template-only start\r\nx\r\n// press:template-only end\r\nb";
+    assert_eq!(cut_blocks(crlf).expect("crlf").text, "a\r\nb");
+    let prose = "Write `press:template-only start` above it. # press:template-only end\n";
+    let cut = cut_blocks(prose).expect("prose");
+    assert_eq!((cut.text.as_str(), cut.blocks), (prose, 0));
+}
+```
+
+Also test `<!-- press:template-only start -->`, two blocks in one file, and a file that is only a block (result `""`). Test that a nested start, an unclosed start, and an unopened end each fail and name their line.
+
+- [ ] **Step 2: Run `cargo nextest run --locked -p template-press-core cut_blocks`.** Expected: FAIL to compile.
+- [ ] **Step 3: Implement** with `split_inclusive('\n')`, trimming only to recognize a marker.
+- [ ] **Step 4: Run it again.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat: cut template-only blocks from text`
+
+### Task 3: Search for leftover calls
+
+**Files:** Modify `self_remove.rs` and `lib.rs`.
+
+**Interfaces — Consumes:** `Rules::self_remove`, `cut_blocks`, `RemovalPlan::members()`, `SurfaceSnapshot`. **Produces:**
+
+```rust
+pub struct LeftoverCall { pub path: String, pub line: usize, pub text: String, pub blocking: bool }
+/// Search the tree as it will be. `resets` holds (file, stub text). Paths are source paths.
+pub fn find_planned_leftovers(target: &Path, rules: &Rules, plan: &RemovalPlan,
+    resets: &[(String, String)], snapshot: &SurfaceSnapshot) -> Result<Vec<LeftoverCall>, SafetyError>;
+/// Search files that commands wrote. `paths` are paths on disk now.
+pub fn find_written_leftovers(target: &Path, rules: &Rules,
+    renamed: &BTreeMap<String, String>, paths: &[String]) -> Result<Vec<LeftoverCall>, SafetyError>;
+pub fn render_leftovers(calls: &[LeftoverCall]) -> String; // "  path:line: trimmed text", all of them
+```
+
+A line matches when it contains one of these:
+
+- `press verify`, `press-verify`, `press-rules.toml`, or `press/stubs`;
+- a path in `self_remove.files` or `self_remove.stubs`. `find_written_leftovers` also tries the renamed path;
+- `template-press`, in a dependency file: `pyproject.toml`, `package.json`, `Cargo.toml`, `mise.toml`, `.flox/env/manifest.toml`, a `requirements*` file ending in `.txt` or `.in`, or a name in `REGENERATE_EXEMPTIBLE`;
+- in any other file, `template-press==`, `template-press@`, or `template-press` after `uvx`, `npx`, `bunx`, `pipx`, or `uv` on the same line. A plain link to the Template Press repository is not a call.
+
+`blocking` is false for `.md`, `.markdown`, and `.mdx`.
+
+`find_planned_leftovers` reads every regular UTF-8 file in the snapshot, tracked or not, after cutting `blocks`. It uses stub text for reset files. It skips removal plan members, `self_remove.stubs`, the `ROOT_CONTROL` files, symlinks, and `[[edit]]` and `[[regenerate]]` targets. Line numbers refer to the original file, or to the stub for a reset file.
+
+- [ ] **Step 1: Write the failing tests**, each on a small Git fixture:
+  - `leftovers_found_in_each_kind_of_file`: a hook, `Justfile`, workflow, test, `pyproject.toml`, and a JSON file are blocking, with exact paths and lines. `README.md` is not blocking.
+  - `leftovers_ignore_what_will_be_gone`: listed files, marked blocks, `[[remove]]` files, stubs, and control files give no result.
+  - `leftovers_read_reset_output`: a clean target with a stub that says `press verify` is reported. A target that says it with a clean stub is not.
+  - `leftovers_skip_edit_and_regenerate_targets`, then `written_leftovers_find_them`, using `uv.lock`.
+  - `leftovers_include_untracked_files`.
+  - `leftovers_allow_links`: `https://github.com/smorinlabs/template-press` in a shell script gives no result.
+  - `leftover_lines_match_the_original_file`: a call below a cut block reports its original line.
+- [ ] **Step 2: Run `cargo nextest run --locked -p template-press-core leftover`.** Expected: FAIL to compile.
+- [ ] **Step 3: Implement.** Both functions share one private line matcher.
+- [ ] **Step 4: Run it again.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat: find calls to a removed press`
+
+### Task 4: Preflight, cutting, and last deletions
+
+**Files:** Modify `self_remove.rs` and `lib.rs`.
+
+**Interfaces — Consumes:** Tasks 1 and 2, `is_clean_tracked_file`, `rewrite_file`, `safe_write_with_sync`, `translate_path`. **Produces:**
+
+```rust
+/// Problems with blocks, the rules file, and stubs. Listed files are covered by
+/// `preflight_remove_targets_with_snapshot`.
+pub fn preflight_self_removal(target: &Path, rules: &Rules, table: &SubstitutionTable,
+    already_removed: bool) -> Result<Vec<String>, SubstitutionError>;
+/// Cut every block at its current path. Returns the paths that changed.
+pub fn apply_block_cuts(target: &Path, rules: &Rules, renamed: &BTreeMap<String, String>,
+    fsync: FsyncPolicy) -> Result<Vec<String>, SubstitutionError>;
+pub struct ControlRemoval { pub deleted: Vec<String>, pub failed: Vec<(String, String)> }
+/// Delete the rules file, then stubs, then an empty press/stubs. Continues after a failure.
+pub fn delete_press_files(target: &Path, rules: &Rules,
+    renamed: &BTreeMap<String, String>) -> Result<ControlRemoval, SubstitutionError>;
+```
+
+`preflight_self_removal` reports each block, the rules file, or stub that is missing, untracked, modified, or not a regular file. It reports marker errors. It reports a block file without markers unless `already_removed`. It also runs each marker text through the table's content rows for that file, as the engine selects them, and reports a file whose marker would change.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `preflight_reports_dirty_and_untracked_press_files`: a modified rules file, an untracked stub, and a modified block file give three problems, each naming its file.
+  - `preflight_reports_missing_markers_unless_already_removed`.
+  - `preflight_reports_names_that_rewrite_markers`: with `app_name = "press"`, the problem names the file and the marker. With `app_name = "acmectl"`, there is none.
+  - `apply_block_cuts_follows_renames_and_keeps_mode`: a block file under `src/demo_widget/` is cut at its new path and, on Unix, mode `0o755` is unchanged.
+  - `delete_press_files_keeps_source_and_receipt`: the rules file, stubs, and empty `press/stubs` are gone. An unlisted file in `press/stubs` keeps the folder.
+  - `delete_press_files_continues_after_failure` (Unix): with `press/stubs` at mode `0o555`, the rules file is deleted and the stub is in `failed`. Restore the mode at the end.
+- [ ] **Step 2: Run `cargo nextest run --locked -p template-press-core self_remove`.** Expected: FAIL to compile.
+- [ ] **Step 3: Implement.** Check every path with `assert_under_root` and `assert_ancestors_real`, as `apply_removals` does.
+- [ ] **Step 4: Run it again.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat: check and apply press self-removal`
+
+### Task 5: Record the removal in the receipt
+
+**Files:** Modify `crates/core/src/rebrand/receipt.rs`, `lib.rs`, and the `ReceiptData` literals in `rebrand_cmd.rs`.
+
+**Interfaces — Produces:**
+
+```rust
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SelfRemoveRecord { pub removed: bool, pub press_files: Vec<String>, pub blocks: Vec<String> }
+// New field on ReceiptData: pub self_remove: Option<&'a SelfRemoveRecord>
+pub fn self_remove_from_receipt(text: Option<&str>) -> SelfRemoveRecord; // tolerant, like its neighbors
+/// Some(message) when the receipt says removed and press/press-rules.toml is missing.
+pub fn self_removed_problem(target: &Path) -> Result<Option<String>, SubstitutionError>;
+```
+
+The receipt gains `self_removed = true` when `removed`, and a `[press.self_remove]` table with `press_files` and `blocks`. Listed files stay in the existing `[[press.remove]]` rows. Without a record, the output is byte-for-byte as before.
+
+Message text:
+
+```text
+press removed itself from this project (press/press-receipt.toml), so it has no template rules.
+To make another project, start from a fresh copy of the template.
+To use press here anyway, restore press/press-rules.toml and its stubs. Find the commit that deleted them with:
+  git log --diff-filter=D -1 -- press/press-rules.toml
+```
+
+When `removed`, the header comment says: `To press again, restore press/press-rules.toml and its stubs from Git.` It replaces `Delete it (or use --force) to press again.`
+
+- [ ] **Step 1: Write the failing tests:** a write and read round trip; unchanged output without a record (compare with the time stamp line removed); the header in both cases; and `self_removed_problem` with a receipt and rules, a receipt without rules, a receipt without `self_removed`, and no receipt. Only the second gives a message. Malformed TOML gives a default record.
+- [ ] **Step 2: Run `cargo nextest run --locked -p template-press-core receipt`.** Expected: FAIL to compile.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run it again, then `cargo check --locked --workspace --all-targets`.** Expected: both pass.
+- [ ] **Step 5: Commit** `feat: record self-removal in the receipt`
+
+### Task 6: Remove `press` during `press rebrand`
+
+**Files:** Modify `args.rs`, `app.rs`, `rebrand_cmd.rs`, `Justfile`, existing tests, and the `rebrand` help snapshot. Create `crates/cli/tests/self_remove.rs`.
+
+**Interfaces — Consumes:** everything above. **Produces:** `RebrandOptions { keep_press: bool, remove_press: bool, .. }`.
+
+Order inside the command:
+
+1. `self_removed_problem` is the first check after the Git repository check. It applies with and without `--force`. Exit `2`.
+2. `active = opts.remove_press || (rules.self_remove.enabled && !opts.keep_press)`. When active, use `rules.with_self_removal()` from the first use of `rules`.
+3. Add `preflight_self_removal` to `gate_problems`. `already_removed` is true only if `self_remove_from_receipt(..).removed` and `receipt_binding_problem(..)` is `None`.
+4. Run `find_planned_leftovers`. If any result is blocking, print `error: the new project would still call press, which removes itself — nothing written:`, the rendered blocking calls, and a hint that names `[self_remove]`, `enabled = false`, and `--keep-press`. Exit `2`. Print the others as a warning, and continue.
+5. Show the cuts and the rules file and stubs in the plan, with the listed files. `--dry-run` prints blocking calls too, and exits `2` for them.
+6. In `run_press_apply`, call `apply_block_cuts` directly after `apply_removal_plan`.
+7. After the final validation pass, fail without a receipt if a removed path exists again, or if `find_written_leftovers` returns a blocking call for the written edit and regenerate outputs. For a `dir` output, pass every file below it.
+8. Write the source config, then the receipt, then call `delete_press_files`. If anything is in `failed`, print `error: the rebrand is complete, but these press files could not be deleted:` with the list and `Delete them by hand.` Do not print the restore hint. Exit `1`.
+
+The record has `removed = prior.removed || (active && rules.self_remove.rules_file)`. Its lists are this run's entries plus the earlier ones, without duplicates.
+
+- [ ] **Step 1: Write the failing tests** in `self_remove.rs`. The fixture is a Python template, `demo_widget` to `acme_tool`, with a workflow, `lefthook.yml` and `Justfile` blocks, a stub, and a `uv.lock` rebuilt by `sh -c "cp pyproject.toml uv.lock"`.
+
+| Test | Assertion |
+| --- | --- |
+| `removes_press_by_default` | Exit `0`. Workflow, rules file, and stubs gone. Blocks cut. `uv.lock` has no `template-press`. Source config and receipt present, with `self_removed = true` |
+| `setting_and_flag_matrix` | For no rules file, no table, `enabled = true`, and `enabled = false`, each with no flag, `--keep-press`, and `--remove-press`: removed or kept as the spec says |
+| `no_rules_file_is_not_locked` | No `self_removed` in the receipt, and `--force` can press again |
+| `flags_conflict` | Both flags: exit `2` |
+| `leftover_call_writes_nothing` | For a hook, recipe, workflow, test, dependency, `cspell.json`, and reset output: exit `2`, names `path:line`, and `git status --porcelain` is empty. With `--keep-press`, exit `0` |
+| `markdown_mention_only_warns` | Exit `0`, and stderr names the line |
+| `leftover_in_regenerated_or_edited_file_fails` | Exit `1`, no receipt |
+| `command_that_restores_a_removed_file_fails` | Exit `1`, no receipt |
+| `bad_markers_write_nothing` | Exit `2`, tree clean |
+| `uncommitted_rules_write_nothing` | With `--allow-dirty`: exit `2`, and the edit is still there |
+| `marker_name_collision_writes_nothing` | `app_name = "press"`: exit `2`, tree clean |
+| `listed_file_in_renamed_folder_is_deleted` | Neither `src/demo_widget/hook.py` nor `src/acme_tool/hook.py` exists |
+| `second_press_is_refused_until_restored` | With and without `--force`: exit `2`. After `git checkout <commit> -- press/press-rules.toml press/stubs` and a commit, `--force` exits `0` |
+| `interrupted_after_receipt_is_safe` | Put the rules file back, as if the run stopped before deleting it: a run without `--force` reports the existing receipt. Delete only the rules file and keep stubs: refused |
+| `failed_last_delete_reports_completion` (Unix) | Exit `1`, receipt present, message names the stub, and no `git clean` in stderr |
+| `keep_press_then_stale_path_is_named` | After `--keep-press` renames a listed file, `press verify` passes. A second press with `--force` exits `2`, names the old path, and writes nothing |
+| `dry_run_lists_everything` | Output lists the file, block, rules file, and stub. Tree clean |
+
+- [ ] **Step 2: Add `--test self_remove` to `code_test_targets`. Run `cargo nextest run --locked -p template-press-cli --test self_remove`.** Expected: FAIL, because the flags do not exist.
+- [ ] **Step 3: Implement the order above.** Use `conflicts_with` for the flags. Help text: `Keep press in the new project.` and `Remove press from the new project, even if the template keeps it.`
+- [ ] **Step 4: Run it again.** Expected: PASS.
+- [ ] **Step 5: Run `cargo nextest run --locked --workspace`.** Add `--keep-press` to existing tests that run `verify`, `clean`, or `--force` after a press. Do not weaken an assertion. Update the help snapshot with `cargo insta review` after reading the change. Expected: PASS.
+- [ ] **Step 6: Commit** `feat!: remove press from new projects`, with a `BREAKING CHANGE:` footer that names the default, `enabled = false`, and `--keep-press`.
+
+### Task 7: Rehearse the removal in `press verify`
+
+**Before starting:** read the report from the separate `press verify` investigation (branch `chore/press-verify-audit`, worktree `~/c/template-press-rs-verify-audit`). If a finding changes this task, update the plan and tell the owner first.
+
+**Files:** Modify `crates/cli/src/verify_cmd.rs`. Test in `self_remove.rs`.
+
+**Interfaces — Consumes:** Tasks 1 to 5. **Produces:** an optional `leftover_calls` array of `{path, line, text, blocking}` in the `--json` output.
+
+Behavior:
+
+1. `self_removed_problem` comes first. Exit `2`.
+2. With a receipt, or with `enabled = false`, behave as today.
+3. Otherwise run today's check on the uncut tree. Then run `preflight_self_removal` and `find_planned_leftovers`. Skip the clean-and-tracked part: CI and local edits must be verifiable. Give `preflight_self_removal` a `require_clean: bool` parameter for this, and pass `true` in `rebrand`.
+4. If `files` or `blocks` is not empty, rehearse. Copy the target to a second sandbox, add the origin remote as `pressed_tree_fails_verify` does, apply the cuts and deletions to the source tree, and run today's check there with self-removal off. Prefix its output with `after removing press:`. This doubles the run time only for templates that list something.
+5. Problems from `preflight_self_removal` exit `2`. Blocking calls exit `1` when `declared`, and only warn otherwise. Markdown mentions always only warn.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `verify_passes_complete_template` and `verify_passes_opted_out_template`.
+  - `verify_fails_on_leftover_with_table`: exit `1`, names `path:line`. With `--json`, `verified` is false and `leftover_calls` has it.
+  - `verify_warns_on_leftover_without_table`: exit `0`, and stderr has the same line.
+  - `verify_catches_a_name_only_in_a_block`: a `display_name` found only inside a block passes uncut and fails the rehearsal with exit `1`.
+  - `verify_reports_bad_markers`: exit `2`.
+  - `verify_accepts_uncommitted_template_changes`.
+  - `verify_in_self_removed_project_explains`: exit `2`, and after restoring the files it exits `0`.
+  - `verify_ignore_in_a_block_needs_force`: a `[[verify.ignore]]` entry for cut text fails the rehearsal, and passes with `force = true`.
+  - `verify_does_not_change_the_target`: `git status --porcelain` is empty afterward.
+- [ ] **Step 2: Run `cargo nextest run --locked -p template-press-cli --test self_remove verify`.** Expected: FAIL.
+- [ ] **Step 3: Implement.** Move the body after argument handling into a private function with a `self_removal: bool` parameter, and call it twice.
+- [ ] **Step 4: Run it again, then `cargo nextest run --locked --workspace`.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat: rehearse self-removal in press verify`
+
+### Task 8: Documentation and real templates
+
+**Files:** Modify `docs/reference/rules-reference.md`, `docs/reference/cli-reference.md`, `README.md`, `EXAMPLECLI.md`, `projects/P03-self-removal.md`, and `PROJECTS.md`.
+
+- [ ] **Step 1: Document** the table, markers, flags, leftover rule with its limits, the receipt fields, and the behavior afterward. Say that JSON and prose must be reworded, and that an `[[edit]]` rule also runs with `--keep-press`. In the README CI section, say that the workflow belongs in `[self_remove] files`. Add a short "Moving to 8.0.0" section for template authors.
+- [ ] **Step 2: Try the three blueprints.** Clone `smorinlabs/py-launch-blueprint`, `rs-launch-blueprint`, and `ts-launch-blueprint` into the scratch directory. Never use the checkouts in `~/c`. For each, run the new binary:
+  - `press verify` exits `0` with warnings, because none has the table yet;
+  - `press rebrand` without flags exits `2` and writes nothing;
+  - `press rebrand --keep-press` exits `0`.
+
+  Then add a complete `[self_remove]` table and markers to the `py` clone only. Press it, and run its `just check` in the new project. Record the results, and any edits the blueprint needs, in the project file. Push nothing.
+- [ ] **Step 3: Run the full gate.** `just check`, then `just ci-local`. Expected: both pass.
+- [ ] **Step 4: Update** `projects/P03-self-removal.md` and `PROJECTS.md`.
+- [ ] **Step 5: Commit** `docs: explain press self-removal`
+
+## After the last task
+
+Review the whole branch, then ask the owner before pushing or opening a pull request. The release itself and the blueprint pull requests are separate work.
