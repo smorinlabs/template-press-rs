@@ -12,7 +12,8 @@ hand. Four projects needed that cleanup. A template should be able to say, once,
 
 - A template turns self-removal on in `press/press-rules.toml`. The person running `press` can override
   it for one run.
-- The new project has no `press` wiring, and its lockfiles are rebuilt without the dependency.
+- Everything the template lists or marks is gone from the new project: workflow, hook, recipe, dependency,
+  tests. Lockfiles that the template rebuilds lose the dependency too.
 - A run that fails leaves no receipt, as today.
 
 ## Non-goals
@@ -21,6 +22,7 @@ hand. Four projects needed that cleanup. A template should be able to say, once,
 - Changing the blueprints. Each adopts the setting in its own pull request after the release.
 - Removing text from files without comments, such as JSON. Reword the text so that it fits both outcomes. An
   `[[edit]]` rule can strip it, but that rule also runs with `--keep-press`. The reference must say so.
+- Rewording text. Markers only cut whole lines. See "Checked against real removals".
 - Fixing formatting. Template authors place markers so that the remaining text is well formatted.
 
 It must never delete something the template did not list or mark.
@@ -126,6 +128,38 @@ with `--keep-press`. Files already deleted and blocks already cut are then not e
   paths or markers. The rules file keeps the template's old paths, which a rename can make wrong.
 - **Unused `[[verify.ignore]]` entries:** an entry for a path in `files` or `blocks` may match nothing. Otherwise
   an entry that the template needs would fail the final check after its text was removed.
+- **Entries with a `line` number:** refuse them for a path in `blocks`, before any write. Cutting lines above
+  one would make it point at the wrong line. Use `anchor` instead.
+
+## Checked against real removals
+
+The design was compared on paper with two removals done by hand, `repo-ffwd` #35 (Python) and `coldwire` #58
+(Rust). Nothing was run.
+
+| Part of the removal | Covered by |
+| --- | --- |
+| Workflow, pinned requirements | `files` |
+| Hook, recipes, `ci-local` steps, dependency line, entries on their own line in lists | `blocks` |
+| Rules and stubs | Deleted automatically |
+| `uv.lock` | `[[regenerate]]` |
+| Entries sharing a line, such as `["target", "book", "press/stubs"]` | `blocks`, after the template puts each on its own line |
+| Rust tests mixed with tests that stay, sharing helpers and imports | `files`, after the template moves them to their own file |
+| Sentences that mention `press` among other things, numbered steps, table rows, JSON examples in Markdown | **Not covered** |
+
+For the last row, the template must move the mention into its own paragraph, or reword it to be true for
+both outcomes. Otherwise the new project keeps an outdated mention in its documentation.
+
+A form that replaces text instead of cutting it would cover that row. It is left out because the template
+would then hold two versions of each passage. It can be added later without breaking existing templates.
+
+## Decisions made by the author, not yet by the owner
+
+1. Markers cut text and cannot replace it.
+2. `press rebrand` refuses in a self-removed project, even with `--force`.
+3. Deleting the receipt by hand bypasses that refusal.
+4. `--keep-press` still runs `[[remove]]` and `[[edit]]` rules.
+5. `press verify` in a template checks the table and markers but does not simulate the removal.
+6. Unused `[[verify.ignore]]` entries are allowed for listed paths, and `line` entries are refused.
 
 ## Compatibility
 
@@ -144,7 +178,7 @@ Written first, against small fixture templates:
 - A failed regeneration, a failed final check, and a failed deletion leave no receipt.
 - `rebrand --force` and `verify` in a self-removed project, before and after restoring the rules and stubs.
 - `--keep-press` when a listed path is renamed, followed by `press verify`.
-- A `[[verify.ignore]]` entry inside a cut block, for both outcomes.
+- A `[[verify.ignore]]` entry inside a cut block, for both outcomes, and one with `line`.
 - `--dry-run` changes nothing.
 
 ## Left to the builder
