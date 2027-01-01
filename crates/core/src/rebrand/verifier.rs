@@ -14,7 +14,7 @@ use serde::Serialize;
 use tempfile::TempDir;
 
 use super::clean::py_repr;
-use super::identity::{CARGO_EXACT_PREFIX, Identity, ValidationError, cargo_ident};
+use super::identity::{CARGO_EXACT_PREFIX, Identity, ValidationError, cargo_ident, display_forms};
 use super::inventory::{
     IndexKind, SurfaceSnapshot, WorktreeKind, capture_surface_snapshot,
     core_excludes_from_snapshot, run_git, select_rename_entries, select_verifier_entries,
@@ -446,6 +446,55 @@ fn cargo_literals(source: &Identity, dest: &Identity) -> Vec<(String, String, Ve
     out
 }
 
+/// Text that [`scan`] and [`scan_pressed`] never report: names of other projects, and new names that
+/// happen to contain an old one.
+struct Accepted<'a> {
+    keep_names: &'a [String],
+    new_names: BTreeSet<String>,
+}
+
+impl Accepted<'_> {
+    fn spans(&self, text: &str) -> Vec<(usize, usize)> {
+        let mut spans = kept_spans(text, self.keep_names);
+        self.add_new_names(text, &mut spans);
+        spans
+    }
+
+    fn component_spans(&self, parts: &[&str], index: usize) -> Vec<(usize, usize)> {
+        let mut spans = component_kept_spans(parts, index, self.keep_names);
+        self.add_new_names(parts[index], &mut spans);
+        spans
+    }
+
+    fn add_new_names(&self, text: &str, spans: &mut Vec<(usize, usize)>) {
+        for name in &self.new_names {
+            spans.extend(literal_spans(text, name, &[]));
+        }
+    }
+}
+
+/// Every spelling that a press to `dest` writes on purpose.
+fn new_names(dest: &Identity, rules: &Rules) -> Result<BTreeSet<String>, ValidationError> {
+    let mut names: BTreeSet<String> = dest
+        .as_ordered_fields()
+        .into_iter()
+        .map(|(_, value)| value)
+        .collect();
+    names.insert(dest.package_name.replace('_', "-"));
+    if let Some(display) = &dest.display_name {
+        let forms = display_forms(display);
+        names.extend([forms.spaced, forms.pascal, forms.camel]);
+    }
+    for name in dest.cargo_names.values() {
+        names.extend([name.clone(), cargo_ident(name)]);
+    }
+    for rule in &rules.replace {
+        names.insert(render_replace_pattern(&rule.pattern, dest)?);
+    }
+    names.remove("");
+    Ok(names)
+}
+
 fn literal_spans(text: &str, needle: &str, kept: &[(usize, usize)]) -> Vec<(usize, usize)> {
     if needle.is_empty() {
         return Vec::new();
@@ -517,7 +566,7 @@ fn scan_path_components(
     changed: &[CompiledScanField],
     specs: &[RuleScanSpec],
     renamed: &[(String, String)],
-    keep_names: &[String],
+    accepted: &Accepted<'_>,
 ) -> Result<Vec<Finding>, ValidationError> {
     let path_rules = rule_path_matches(posix, specs, renamed, true)?;
     let any_field_hits = changed
@@ -535,7 +584,7 @@ fn scan_path_components(
     let last_index = parts.len().saturating_sub(1);
     let leaf_len = parts.last().map_or(0, |s| s.len());
     let name_start = posix.len().saturating_sub(leaf_len);
-    let posix_kept = kept_spans(posix, keep_names);
+    let posix_kept = accepted.spans(posix);
 
     for cf in changed {
         if cf.field != "npm_name" || !cf.value.contains('/') {
@@ -572,7 +621,7 @@ fn scan_path_components(
         } else {
             "dirname"
         };
-        let kept = component_kept_spans(&parts, i, keep_names);
+        let kept = accepted.component_spans(&parts, i);
         for cf in changed {
             let Some(ref re) = cf.regex else {
                 continue;
@@ -615,13 +664,13 @@ fn scan_symlink(
     changed: &[CompiledScanField],
     specs: &[RuleScanSpec],
     renamed: &[(String, String)],
-    keep_names: &[String],
+    accepted: &Accepted<'_>,
 ) -> Result<Vec<Finding>, ValidationError> {
     let Ok(link) = cache.readlink_nofollow(rel) else {
         return Ok(vec![unscannable_finding(posix)]);
     };
     let mut findings = Vec::new();
-    let kept = kept_spans(&link, keep_names);
+    let kept = accepted.spans(&link);
     for cf in changed {
         let Some(ref re) = cf.regex else {
             continue;
@@ -691,7 +740,7 @@ fn scan_content(
     changed: &[CompiledScanField],
     specs: &[RuleScanSpec],
     renamed: &[(String, String)],
-    keep_names: &[String],
+    accepted: &Accepted<'_>,
 ) -> Result<Vec<Finding>, ValidationError> {
     let content_rules = rule_path_matches(posix, specs, renamed, false)?;
     // Whole-file fast path: regexes never match across newlines, so if neither any
@@ -721,7 +770,7 @@ fn scan_content(
             continue;
         }
         let lineno = idx + 1;
-        let kept = kept_spans(line, keep_names);
+        let kept = accepted.spans(line);
         if line_has_field {
             for cf in &active_fields {
                 let Some(ref re) = cf.regex else {
@@ -771,15 +820,24 @@ fn scan_binary(
     data: &[u8],
     posix: &str,
     changed: &[CompiledScanField],
-    keep_names: &[String],
+    accepted: &Accepted<'_>,
     cargo_lit_rows: &[(String, String, Vec<String>)],
 ) -> Vec<Finding> {
     let latin1 = bytes_to_latin1(data);
-    let latin1_kept_names: Vec<String> = keep_names
+    let latin1_kept_names: Vec<String> = accepted
+        .keep_names
         .iter()
         .map(|name| bytes_to_latin1(name.as_bytes()))
         .collect();
-    let kept = kept_spans(&latin1, &latin1_kept_names);
+    let latin1_accepted = Accepted {
+        keep_names: &latin1_kept_names,
+        new_names: accepted
+            .new_names
+            .iter()
+            .map(|name| bytes_to_latin1(name.as_bytes()))
+            .collect(),
+    };
+    let kept = latin1_accepted.spans(&latin1);
 
     let mut findings = Vec::new();
     for cf in changed {
@@ -868,21 +926,21 @@ fn scan_file(
     changed: &[CompiledScanField],
     specs: &[RuleScanSpec],
     renamed: &[(String, String)],
-    keep_names: &[String],
+    accepted: &Accepted<'_>,
     cargo_lit_rows: &[(String, String, Vec<String>)],
 ) -> Result<Vec<Finding>, ValidationError> {
     let Ok(data) = cache.read_regular_nofollow(rel) else {
         return Ok(vec![unscannable_finding(posix)]);
     };
     match String::from_utf8(data) {
-        Ok(text) => scan_content(&text, posix, changed, specs, renamed, keep_names),
+        Ok(text) => scan_content(&text, posix, changed, specs, renamed, accepted),
         Err(err) => {
             let bytes = err.into_bytes();
             Ok(scan_binary(
                 &bytes,
                 posix,
                 changed,
-                keep_names,
+                accepted,
                 cargo_lit_rows,
             ))
         }
@@ -986,6 +1044,42 @@ pub fn scan(
     dest: &Identity,
     opts: &ScanOptions<'_>,
 ) -> Result<Vec<Finding>, SubstitutionError> {
+    scan_accepting(target, source, dest, opts, None)
+}
+
+/// [`scan`] for a project pressed to names that a person chose.
+///
+/// A chosen name can contain an old one, such as `jane@acmewidget.dev` in a press from
+/// `acme-widget`. Text that belongs to a new name is not reported. Nor is a listed file that no
+/// longer exists, because the press renamed or removed it.
+pub fn scan_pressed(
+    target: &Path,
+    source: &Identity,
+    dest: &Identity,
+    opts: &ScanOptions<'_>,
+) -> Result<Vec<Finding>, SubstitutionError> {
+    scan_accepting(
+        target,
+        source,
+        dest,
+        opts,
+        Some(new_names(dest, opts.rules)?),
+    )
+}
+
+fn scan_accepting(
+    target: &Path,
+    source: &Identity,
+    dest: &Identity,
+    opts: &ScanOptions<'_>,
+    pressed_to: Option<BTreeSet<String>>,
+) -> Result<Vec<Finding>, SubstitutionError> {
+    // A real press leaves the Git index alone, so the index still lists the old paths.
+    let skip_missing = pressed_to.is_some();
+    let accepted = Accepted {
+        keep_names: &opts.rules.keep_names,
+        new_names: pressed_to.unwrap_or_default(),
+    };
     let changed = compile_changed_fields(
         changed_fields(source, dest, opts.fields, opts.substring_fields),
         opts.substring_fields,
@@ -1004,8 +1098,13 @@ pub fn scan(
         opts.source_snapshot.unwrap_or(&snapshot),
     )?;
     let rc = root_control_set();
-    let selected =
+    let mut selected =
         select_verifier_entries(&snapshot, &opts.rules.verify_ignore, &rc, &exempt_paths);
+    if skip_missing {
+        selected.retain(|e| {
+            e.worktree_kind != WorktreeKind::Missing || e.index_kind == Some(IndexKind::Gitlink)
+        });
+    }
     tracing::debug!(
         files = selected.len(),
         "scanning the pressed copy for leftovers"
@@ -1042,7 +1141,7 @@ pub fn scan(
                     &changed,
                     &rule_specs,
                     opts.renamed,
-                    &opts.rules.keep_names,
+                    &accepted,
                 )?);
                 match kind {
                     ScanKind::Gitlink => {}
@@ -1054,7 +1153,7 @@ pub fn scan(
                             &changed,
                             &rule_specs,
                             opts.renamed,
-                            &opts.rules.keep_names,
+                            &accepted,
                         )?);
                     }
                     ScanKind::Unscannable => local.push(unscannable_finding(&posix)),
@@ -1066,7 +1165,7 @@ pub fn scan(
                             &changed,
                             &rule_specs,
                             opts.renamed,
-                            &opts.rules.keep_names,
+                            &accepted,
                             &cargo_lit_rows,
                         )?);
                     }
@@ -1405,6 +1504,10 @@ mod tests {
         assert!(super::literal_spans("abc", "", &[]).is_empty());
         assert!(super::literal_spans("keep_dw", "dw", &[(0, 7)]).is_empty());
         let cache = super::DirFdCache::open(&repo).expect("cache");
+        let nothing_accepted = super::Accepted {
+            keep_names: &[],
+            new_names: BTreeSet::new(),
+        };
         let bad_sf = super::scan_file(
             &cache,
             Path::new("new_dir"),
@@ -1412,7 +1515,7 @@ mod tests {
             &[],
             &[],
             &[],
-            &[],
+            &nothing_accepted,
             &[],
         )
         .expect("scan_file dir");
@@ -1424,7 +1527,7 @@ mod tests {
             &[],
             &[],
             &[],
-            &[],
+            &nothing_accepted,
         )
         .expect("scan_symlink missing");
         assert_eq!(bad_sl[0].where_kind, "unscannable");

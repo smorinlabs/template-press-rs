@@ -15,6 +15,7 @@ src/crash_sink.rs
 src/exit.rs
 src/lib.rs
 src/main.rs
+src/old_names.rs
 src/output.rs
 src/paths.rs
 src/rebrand_cmd.rs
