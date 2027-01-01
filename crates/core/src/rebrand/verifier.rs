@@ -16,8 +16,9 @@ use tempfile::TempDir;
 use super::clean::py_repr;
 use super::identity::{CARGO_EXACT_PREFIX, Identity, ValidationError, cargo_ident, display_forms};
 use super::inventory::{
-    IndexKind, SurfaceSnapshot, WorktreeKind, capture_surface_snapshot,
+    IndexKind, SurfaceEntry, SurfaceSnapshot, WorktreeKind, capture_surface_snapshot,
     core_excludes_from_snapshot, run_git, select_rename_entries, select_verifier_entries,
+    worktree_kind,
 };
 use super::keep_names::{
     component_kept_spans, find_outside_kept_compiled, kept_spans, matches_outside_kept,
@@ -25,7 +26,7 @@ use super::keep_names::{
 use super::matcher::{MatchMode, build_matcher_regex, identity_pattern_key};
 use super::pathing::{
     ROOT_CONTROL, exempt_regenerated_paths, is_root_press, reverse_renamed_path, rule_scope_hits,
-    symlink_target_posix,
+    symlink_target_posix, translate_path,
 };
 use super::rules::{ReplaceRule, Rules, render_replace_pattern, rule_matches_path};
 use super::safety::{
@@ -1067,6 +1068,35 @@ pub fn scan_pressed(
     )
 }
 
+/// Replace the old path of each renamed file with its new one, and drop removed files.
+///
+/// A press leaves the Git index alone, so the index still lists the old paths. Git does not list a
+/// new path that it ignores, so that file would otherwise be missed.
+fn follow_renames(
+    target: &Path,
+    entries: Vec<SurfaceEntry>,
+    renamed: &BTreeMap<String, String>,
+) -> Result<Vec<SurfaceEntry>, SubstitutionError> {
+    let is_missing = |e: &SurfaceEntry| {
+        e.worktree_kind == WorktreeKind::Missing && e.index_kind != Some(IndexKind::Gitlink)
+    };
+    let (missing, present): (Vec<_>, Vec<_>) = entries.into_iter().partition(is_missing);
+    let mut by_path: BTreeMap<PathBuf, SurfaceEntry> =
+        present.into_iter().map(|e| (e.rel.clone(), e)).collect();
+    for entry in missing {
+        let rel = PathBuf::from(translate_path(&entry.rel_posix(), renamed)?);
+        let worktree_kind = worktree_kind(target, &rel);
+        if worktree_kind != WorktreeKind::Missing {
+            by_path.entry(rel.clone()).or_insert(SurfaceEntry {
+                rel,
+                worktree_kind,
+                ..entry
+            });
+        }
+    }
+    Ok(by_path.into_values().collect())
+}
+
 fn scan_accepting(
     target: &Path,
     source: &Identity,
@@ -1074,8 +1104,7 @@ fn scan_accepting(
     opts: &ScanOptions<'_>,
     pressed_to: Option<BTreeSet<String>>,
 ) -> Result<Vec<Finding>, SubstitutionError> {
-    // A real press leaves the Git index alone, so the index still lists the old paths.
-    let skip_missing = pressed_to.is_some();
+    let is_pressed = pressed_to.is_some();
     let accepted = Accepted {
         keep_names: &opts.rules.keep_names,
         new_names: pressed_to.unwrap_or_default(),
@@ -1090,7 +1119,10 @@ fn scan_accepting(
         .into_iter()
         .map(|(path, _)| path)
         .collect();
-    let snapshot = capture_surface_snapshot(target)?;
+    let mut snapshot = capture_surface_snapshot(target)?;
+    if is_pressed {
+        snapshot.entries = follow_renames(target, snapshot.entries, &renamed_map)?;
+    }
     let rule_specs = rule_scan_specs(
         source,
         dest,
@@ -1098,13 +1130,8 @@ fn scan_accepting(
         opts.source_snapshot.unwrap_or(&snapshot),
     )?;
     let rc = root_control_set();
-    let mut selected =
+    let selected =
         select_verifier_entries(&snapshot, &opts.rules.verify_ignore, &rc, &exempt_paths);
-    if skip_missing {
-        selected.retain(|e| {
-            e.worktree_kind != WorktreeKind::Missing || e.index_kind == Some(IndexKind::Gitlink)
-        });
-    }
     tracing::debug!(
         files = selected.len(),
         "scanning the pressed copy for leftovers"
@@ -1112,7 +1139,7 @@ fn scan_accepting(
     let untracked: BTreeSet<String> = selected
         .iter()
         .filter(|e| !e.tracked)
-        .map(super::inventory::SurfaceEntry::rel_posix)
+        .map(SurfaceEntry::rel_posix)
         .collect();
     let core_excludes = core_excludes_from_snapshot(&snapshot);
     let cache = DirFdCache::open(target)?;

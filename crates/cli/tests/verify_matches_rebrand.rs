@@ -331,3 +331,47 @@ fn a_late_refusal_does_not_claim_that_nothing_was_written() {
     assert!(out.stderr.contains("PARTIALLY rewritten"), "{}", out.all());
     assert!(!out.stderr.to_lowercase().contains("nothing written"));
 }
+
+#[test]
+fn rebrand_finds_old_names_in_a_renamed_file_that_git_ignores() {
+    let template = Template::python(&[
+        ("acme_widget.bin", b"\xff acme-widget"),
+        (".gitignore", b"*.bin\n"),
+    ]);
+    template.commit();
+    assert_eq!(template.verify(&[]).exit, Exit::Runtime);
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("orbit_tools.bin"), "{}", out.all());
+    assert!(!template.has_receipt());
+}
+
+#[test]
+fn rebrand_accepts_an_exact_old_name_that_verify_ignore_lists() {
+    let template = Template::python(&[("vendor/v.txt", b"first line\nupstream acme-widget\n")])
+        .rules(
+            "[rules]\nextra_exclude_dirs = [\"vendor\"]\n\n\
+             [[verify.ignore]]\nfield = \"repo_name\"\nfile = \"vendor/v.txt\"\nanchor = \"upstream\"\n\n\
+             [[verify.ignore]]\nfield = \"package_name\"\nfile = \"vendor/v.txt\"\nanchor = \"upstream\"\n",
+        );
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_file_with_a_related_name_can_be_pressed() {
+    let template = Template::node(&[("src/acme-widget-core.js", b"// core\n")]);
+    std::os::unix::fs::symlink("src/acme-widget-core.js", template.repo.join("core.js"))
+        .expect("symlink");
+    template.commit();
+    let mut names = answers("zephyr", "zephyr", "zephyr");
+    names.push(("cli_name", "zephyr"));
+    let out = template.rebrand(&names, &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "zephyr");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+}

@@ -1229,7 +1229,8 @@ fn run_press_apply(
             ..Rules::default()
         };
         doctor_rules.display_forms.clone_from(&rules.display_forms);
-        let leaks = find_leaks_with_snapshot(
+        let found = old_names.run(target, source, dest, rules, &report.renamed)?;
+        let mut leaks = find_leaks_with_snapshot(
             target,
             source,
             &doctor_rules,
@@ -1243,13 +1244,15 @@ fn run_press_apply(
             },
             Some(&post_snapshot),
         )?;
+        leaks.retain(|leak| !found.accepts(leak));
         if !leaks.is_empty() {
             let _ = writeln!(stderr, "{}", render_leak_report(&leaks, 20));
             let _ = writeln!(stderr, "{}", report.render());
             return Ok(Exit::Runtime);
         }
 
-        if old_names.report_leftovers(target, source, dest, rules, &report.renamed, stderr)? {
+        if !found.leftovers.is_empty() {
+            found.write(source, stderr);
             let _ = writeln!(stderr, "{}", partial_rewrite_restore_hint(target));
             let _ = writeln!(stderr, "{}", report.render());
             write_skipped_review(stderr, &report.skipped);

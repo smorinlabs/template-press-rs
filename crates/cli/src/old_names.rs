@@ -6,8 +6,9 @@ use std::path::Path;
 
 use anyhow::Result;
 use template_press::{
-    Identity, Rules, ScanOptions, SurfaceSnapshot, VerifyConfig, apply_ignores, build_forward_map,
-    capture_surface_snapshot, is_regular_lstat, load_verify_config, scan_pressed,
+    Finding, Identity, Leak, Rules, ScanOptions, SurfaceSnapshot, VerifyConfig, apply_ignores,
+    build_forward_map, capture_surface_snapshot, is_regular_lstat, load_verify_config,
+    scan_pressed,
 };
 
 use crate::verify_cmd::{scan_scope, splitlines_py, write_findings};
@@ -39,16 +40,15 @@ impl OldNameSearch {
         })
     }
 
-    /// Report old names left in `target`, and return whether there are any.
-    pub(crate) fn report_leftovers(
+    /// Find the old names left in `target`.
+    pub(crate) fn run(
         &self,
         target: &Path,
         source: &Identity,
         dest: &Identity,
         rules: &Rules,
         renamed: &[(String, String)],
-        stderr: &mut dyn Write,
-    ) -> Result<bool> {
+    ) -> Result<OldNames> {
         let (fields, substring_fields): (Vec<String>, BTreeSet<String>) =
             scan_scope(&self.config, source, rules);
         let findings = scan_pressed(
@@ -75,14 +75,36 @@ impl OldNameSearch {
                     .cloned()
             },
         )?;
-        if leftovers.is_empty() {
-            return Ok(false);
+        let place = |f: &Finding| (f.path.clone(), f.field.clone());
+        let mut accepted: BTreeSet<(String, String)> = findings.iter().map(place).collect();
+        for finding in &leftovers {
+            accepted.remove(&place(finding));
         }
+        Ok(OldNames {
+            leftovers,
+            accepted,
+        })
+    }
+}
+
+/// Old names found in a pressed project.
+pub(crate) struct OldNames {
+    pub(crate) leftovers: Vec<Finding>,
+    /// Path and field of the names that `[[verify.ignore]]` accepts completely.
+    accepted: BTreeSet<(String, String)>,
+}
+
+impl OldNames {
+    pub(crate) fn accepts(&self, leak: &Leak) -> bool {
+        self.accepted
+            .contains(&(leak.path.clone(), leak.field.clone()))
+    }
+
+    pub(crate) fn write(&self, source: &Identity, stderr: &mut dyn Write) {
         let _ = writeln!(
             stderr,
             "error: old names remain in the new project \u{2014} no receipt written:"
         );
-        write_findings(&leftovers, source, stderr);
-        Ok(true)
+        write_findings(&self.leftovers, source, stderr);
     }
 }

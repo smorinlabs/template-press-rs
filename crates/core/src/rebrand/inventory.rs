@@ -453,7 +453,7 @@ pub fn parse_ls_files(raw: &[u8]) -> Result<Vec<(PathBuf, bool, Option<IndexKind
     Ok(parsed.into_values().collect())
 }
 
-fn worktree_kind(target: &Path, rel: &Path) -> WorktreeKind {
+pub(super) fn worktree_kind(target: &Path, rel: &Path) -> WorktreeKind {
     let mut current = target.to_path_buf();
     let comps: Vec<_> = rel.components().collect();
     if let Some((_leaf, parents)) = comps.split_last() {

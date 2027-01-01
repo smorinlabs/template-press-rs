@@ -3613,6 +3613,23 @@ fn identity_row_matcher(row: &RenderedSubstitution) -> RowTokenMatcher {
     }
 }
 
+/// The surface and the path that decide which rows rewrite `text`. `None` if it is a link that
+/// leaves the target, which no row rewrites.
+fn rewrite_scope(path: &str, where_found: &str, text: &str) -> Option<(Surface, String)> {
+    if where_found == "content" {
+        return Some((Surface::Content, path.to_owned()));
+    }
+    if where_found != "symlink" {
+        return Some((Surface::Path, path.to_owned()));
+    }
+    let scope_path = symlink_target_posix(path, text);
+    let leaves_target = Path::new(text).is_absolute()
+        || text.starts_with('/')
+        || scope_path == ".."
+        || scope_path.starts_with("../");
+    (!leaves_target).then_some((Surface::Path, scope_path))
+}
+
 /// Where an identity row matches `text`.
 fn row_spans(row: &RenderedSubstitution, text: &str) -> Vec<Span> {
     match &row.matcher.identity_field {
@@ -3712,22 +3729,9 @@ pub fn check_target_keep_names_with_snapshot(
     let cargo_dep_names = checked_cargo_dependency_names(target, source, removed, languages)?;
 
     let rewritten = |path: &str, where_found: &str, text: &str| -> RewrittenForms {
-        let mut scope_path = path.to_owned();
-        let surface = if where_found == "content" {
-            Surface::Content
-        } else {
-            Surface::Path
+        let Some((surface, scope_path)) = rewrite_scope(path, where_found, text) else {
+            return RewrittenForms::default();
         };
-        if where_found == "symlink" {
-            scope_path = symlink_target_posix(path, text);
-            if Path::new(text).is_absolute()
-                || text.starts_with('/')
-                || scope_path == ".."
-                || scope_path.starts_with("../")
-            {
-                return RewrittenForms::default();
-            }
-        }
         let mut tokens = BTreeSet::new();
         let mut literals = BTreeSet::new();
         for row in &rows {
@@ -3766,13 +3770,11 @@ pub fn check_target_keep_names_with_snapshot(
         else {
             return Vec::new();
         };
-        if !matches!(field, "cli_name" | "npm_name") || where_found == "symlink" {
+        if !matches!(field, "cli_name" | "npm_name") {
             return Vec::new();
         }
-        let surface = if where_found == "content" {
-            Surface::Content
-        } else {
-            Surface::Path
+        let Some((surface, scope_path)) = rewrite_scope(path, where_found, text) else {
+            return Vec::new();
         };
         let mut spans = Vec::new();
         for row in &compiled {
@@ -3788,7 +3790,7 @@ pub fn check_target_keep_names_with_snapshot(
                     ProvenanceKind::ReplaceRule | ProvenanceKind::ManifestName
                 )
                 && row.rewrite_surfaces.contains(&surface)
-                && row_matches_scope(row, path)
+                && row_matches_scope(row, &scope_path)
             {
                 spans.extend(row_spans(row, text));
             }
