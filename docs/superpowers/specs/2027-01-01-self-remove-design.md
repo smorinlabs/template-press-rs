@@ -19,7 +19,8 @@ hand. Four projects needed that cleanup. A template should be able to say, once,
 
 - Cleaning projects that were already pressed.
 - Changing the blueprints. Each adopts the setting in its own pull request after the release.
-- Removing text from files without comments, such as JSON. Use an `[[edit]]` rule or reword the text.
+- Removing text from files without comments, such as JSON. Reword the text so that it fits both outcomes. An
+  `[[edit]]` rule can strip it, but that rule also runs with `--keep-press`. The reference must say so.
 - Fixing formatting. Template authors place markers so that the remaining text is well formatted.
 
 It must never delete something the template did not list or mark.
@@ -77,7 +78,7 @@ pre-push:
 
 | Flag on `press rebrand` | Effect |
 | --- | --- |
-| `--keep-press` | Keep everything, even with `enabled = true`. Markers stay in the files. |
+| `--keep-press` | Skip self-removal, even with `enabled = true`. Markers stay in the files. `[[remove]]` and `[[edit]]` rules still run. |
 | `--remove-press` | Remove, even with `enabled = false`. |
 
 The flags cannot be combined. `--remove-press` without a `[self_remove]` table is an error, because
@@ -101,16 +102,30 @@ instructions for restoring the files from Git.
 
 ## After self-removal
 
-The receipt gains `self_removed = true` and lists the deleted files and cut blocks. When it says so and the
-rules file is missing:
+The receipt gains `self_removed = true` and lists the deleted files, stubs, and cut blocks. When it says so
+and the rules file is missing:
 
 - `press rebrand` refuses, even with `--force`. Running without the template's rules could rewrite protected
-  names. Restoring the rules file from Git lifts the refusal.
+  names. The message lists the rules file and stubs to restore from Git, which lifts the refusal.
 - `press verify` exits with `2` and says that `press` removed itself. A leftover call in CI then fails
   visibly instead of passing without checking anything.
 
-In a template, `press verify` also validates the `[self_remove]` table and its markers, so a broken marker
-fails the template's own CI.
+The receipt header currently tells people to delete the receipt to press again. For a self-removed project,
+the header says to restore those files instead. Someone who still deletes the receipt by hand bypasses the
+refusal. This design accepts that.
+
+A second press carries the earlier removals forward in the new receipt, as it does for `[[remove]]`, even
+with `--keep-press`. Files already deleted and blocks already cut are then not errors.
+
+## `press verify` and `[self_remove]`
+
+- **In a template (no receipt):** validate the table, paths, and markers, so a mistake fails the template's own
+  CI. Do not simulate the removal. The uncut files are what `--keep-press` produces, and removal only takes
+  text away, so searching them covers both outcomes.
+- **In a pressed project (receipt present), including the final check of a rebrand:** do not check the listed
+  paths or markers. The rules file keeps the template's old paths, which a rename can make wrong.
+- **Unused `[[verify.ignore]]` entries:** an entry for a path in `files` or `blocks` may match nothing. Otherwise
+  an entry that the template needs would fail the final check after its text was removed.
 
 ## Compatibility
 
@@ -127,7 +142,9 @@ Written first, against small fixture templates:
 - Each marker error, each rule conflict, and untracked or modified files stop the run before any write.
 - Markers in all three comment styles, with LF and CRLF endings. Prose that mentions a marker is kept.
 - A failed regeneration, a failed final check, and a failed deletion leave no receipt.
-- `rebrand --force` and `verify` in a self-removed project.
+- `rebrand --force` and `verify` in a self-removed project, before and after restoring the rules and stubs.
+- `--keep-press` when a listed path is renamed, followed by `press verify`.
+- A `[[verify.ignore]]` entry inside a cut block, for both outcomes.
 - `--dry-run` changes nothing.
 
 ## Left to the builder
