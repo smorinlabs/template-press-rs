@@ -153,12 +153,16 @@ Some projects need more names. `press` stops and tells you which one is missing:
 
 - **Node:** add `npm_name = "@janedev/orbit-tools"`, the full package name.
 - **Rust:** add a `cargo_names` section. Each key is a current crate or program name, written with
-  underscores:
+  underscores. For a crate `acme-widget` with a program named `acmectl`:
 
   ```toml
   [answers.cargo_names]
   acme_widget = "orbit-tools"
+  acmectl = "orbit"
   ```
+
+  If the program has the same name as the crate, leave out the second line and set `app_name` to
+  `"orbit_tools"`.
 
 - **Templates with a `press/press-source.toml`:** also add any other name listed there, such as
   `display_name` or `cli_name`.
@@ -184,9 +188,8 @@ Applied: 5 replaced, 2 renamed, 0 reset, 0 removed, 0 edited, 0 regenerated, 0 s
 verified: no identity leftovers. receipt: ./orbit-tools/press/press-receipt.toml
 ```
 
-**5. Review and commit.** Open the new project with `cd orbit-tools`. Check `git diff`, run your tests,
-then commit, including the new `press/`
-folder. It holds the project's current names and the receipt.
+**5. Review and commit.** Open the new project with `cd orbit-tools`. Check `git diff`, run your
+tests, then commit, including the new `press/` folder. It holds the project's current names and the receipt.
 
 If you cloned the template, also point `origin` at the new repository, from inside that folder.
 `press verify` checks it:
