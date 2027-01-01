@@ -480,6 +480,13 @@ fn verify_refuses_each_rule_mistake_that_rebrand_refuses() {
             "reset absent.txt: not git-tracked",
         ),
         (
+            "reset that changes what Git ignores",
+            "[rules]\nextra_exclude_files = [\".gitignore\"]\n\n[[reset]]\nfile = \".gitignore\"\n\
+             stub = \"new\"\n"
+                .to_owned(),
+            "reset would change Git visibility input",
+        ),
+        (
             "regenerate command that names a removed path",
             format!(
                 "{lock}command = [\"cargo\", \"notes.txt\"]\n\n[[remove]]\nfile = \"notes.txt\"\n\
@@ -488,8 +495,12 @@ fn verify_refuses_each_rule_mistake_that_rebrand_refuses() {
             "notes.txt",
         ),
     ] {
-        let template =
-            Template::python(&[("gen.txt", b"plain\n"), ("notes.txt", b"plain\n")]).rules(&rules);
+        let template = Template::python(&[
+            ("gen.txt", b"plain\n"),
+            ("notes.txt", b"plain\n"),
+            (".gitignore", b"*.tmp\n"),
+        ])
+        .rules(&rules);
         template.commit();
         let before = template.read("gen.txt");
 
@@ -588,6 +599,13 @@ fn verify_names_everything_it_did_not_check() {
     }
     assert!(!out.stdout.contains("unused"), "{}", out.all());
 
+    let quiet = template.verify(&["--quiet"]);
+    assert_eq!(quiet.exit, Exit::Success, "{}", quiet.all());
+    assert_eq!(quiet.stdout, "");
+    for line in out.stdout.lines().filter(|l| l.starts_with("not ")) {
+        assert!(quiet.stderr.contains(line), "{line}: {}", quiet.all());
+    }
+
     let json = template.verify(&["--json"]);
     let data: serde_json::Value = serde_json::from_str(&json.stdout).expect("json");
     assert_eq!(data["verified"], true);
@@ -611,13 +629,23 @@ fn verify_names_everything_it_did_not_check() {
 
 #[test]
 fn rebrand_names_the_files_that_its_last_check_skipped() {
-    let template = Template::python(&[("assets/one.bin", b"\xff acme-widget")])
+    let line = "not verified (verify_ignore): assets \u{2014} 2 files";
+    for quiet in [false, true] {
+        let template = Template::python(&[
+            ("assets/one.bin", b"\xff acme-widget"),
+            ("src/acme_widget/assets/two.bin", b"\xff acme-widget"),
+        ])
         .rules("[rules]\nverify_ignore = [\"assets\"]\n");
-    template.commit();
-    let out = template.rebrand(&orbit(), &[]);
-    assert_eq!(out.exit, Exit::Success, "{}", out.all());
-    let line = "not verified (verify_ignore): assets \u{2014} 1 file";
-    assert!(out.stdout.contains(line), "{}", out.all());
+        template.commit();
+        // Git ignores the file's new path, but the file is still part of the project.
+        template.write(".gitignore", "*.bin\n");
+        template.commit();
+        let args: &[&str] = if quiet { &["--quiet"] } else { &[] };
+        let out = template.rebrand(&orbit(), args);
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        let shown = if quiet { &out.stderr } else { &out.stdout };
+        assert!(shown.contains(line), "{}", out.all());
+    }
 }
 
 /// Every relation between the new names, with longer names in every place that `press` rewrites.

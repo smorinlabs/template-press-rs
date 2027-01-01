@@ -340,20 +340,34 @@ pub(crate) struct IgnoredPath<'a> {
     files: usize,
 }
 
-/// The `verify_ignore` names that match at least one file.
+/// The `verify_ignore` names that match at least one file of `target`.
+///
+/// After a press, Git still lists the old path of each file in `renamed`.
 pub(crate) fn ignored_paths<'a>(
+    target: &Path,
     rules: &'a Rules,
     snapshot: &SurfaceSnapshot,
-) -> Vec<IgnoredPath<'a>> {
+    renamed: &BTreeMap<String, String>,
+) -> Result<Vec<IgnoredPath<'a>>> {
+    let mut files = BTreeSet::new();
+    for entry in &snapshot.entries {
+        let path = entry.rel_posix();
+        if entry.worktree_kind != WorktreeKind::Missing {
+            files.insert(path);
+            continue;
+        }
+        let path = translate_path(&path, renamed)?;
+        if std::fs::symlink_metadata(target.join(&path)).is_ok() {
+            files.insert(path);
+        }
+    }
     let matches = |name: &str| {
-        snapshot
-            .entries
+        files
             .iter()
-            .filter(|e| e.worktree_kind != WorktreeKind::Missing)
-            .filter(|e| e.rel_posix().split('/').any(|part| part == name))
+            .filter(|path| path.split('/').any(|part| part == name))
             .count()
     };
-    rules
+    Ok(rules
         .verify_ignore
         .iter()
         .map(|name| IgnoredPath {
@@ -361,14 +375,14 @@ pub(crate) fn ignored_paths<'a>(
             files: matches(name),
         })
         .filter(|ignored| ignored.files > 0)
-        .collect()
+        .collect())
 }
 
-pub(crate) fn write_ignored_paths(ignored: &[IgnoredPath<'_>], stdout: &mut dyn Write) {
+pub(crate) fn write_ignored_paths(ignored: &[IgnoredPath<'_>], out: &mut dyn Write) {
     for IgnoredPath { name, files } in ignored {
         let unit = if *files == 1 { "file" } else { "files" };
         let _ = writeln!(
-            stdout,
+            out,
             "not verified (verify_ignore): {name} \u{2014} {files} {unit}"
         );
     }
@@ -496,17 +510,12 @@ pub(crate) fn run_verify(
     cwd: &Path,
     target_arg: &Path,
     as_json: bool,
+    quiet: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Exit {
-    run_verify_with_sync(
-        cwd,
-        target_arg,
-        as_json,
-        FsyncPolicy::SkipSync,
-        stdout,
-        stderr,
-    )
+    let fsync = FsyncPolicy::SkipSync;
+    verify(cwd, target_arg, as_json, quiet, fsync, stdout, stderr)
 }
 
 /// Execute `press verify` with an explicit [`FsyncPolicy`] for the throwaway sandbox.
@@ -514,6 +523,19 @@ pub fn run_verify_with_sync(
     cwd: &Path,
     target_arg: &Path,
     as_json: bool,
+    fsync: FsyncPolicy,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Exit {
+    verify(cwd, target_arg, as_json, false, fsync, stdout, stderr)
+}
+
+/// `quiet` sends the list of unchecked files to `stderr`, because the caller drops `stdout`.
+fn verify(
+    cwd: &Path,
+    target_arg: &Path,
+    as_json: bool,
+    quiet: bool,
     fsync: FsyncPolicy,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -917,7 +939,10 @@ pub fn run_verify_with_sync(
         .chain(rules.regenerate.iter().map(|r| ("regenerate", &r.file)))
         .map(|(rule, file)| CommandNotRun { rule, file })
         .collect();
-    let not_searched = ignored_paths(&rules, &target_snapshot);
+    let not_searched = match ignored_paths(&target, &rules, &target_snapshot, &BTreeMap::new()) {
+        Ok(ignored) => ignored,
+        Err(err) => return fail(stderr, &err.to_string()),
+    };
 
     let unavailable = sandbox.unavailable_submodules;
     // The template's ignores accept names that the press replaced, so in a pressed project they
@@ -953,8 +978,9 @@ pub fn run_verify_with_sync(
             let _ = writeln!(stdout, "{rendered}");
         }
     } else {
+        let review: &mut dyn Write = if quiet { &mut *stderr } else { &mut *stdout };
         for (file, reason) in &exempt {
-            let _ = writeln!(stdout, "not verified (exempt): {file} \u{2014} {reason}");
+            let _ = writeln!(review, "not verified (exempt): {file} \u{2014} {reason}");
         }
         for CommandNotRun { rule, file } in &commands_not_run {
             if *rule == "regenerate" && exempt.iter().any(|(e, _)| e.trim_end_matches('/') == *file)
@@ -962,14 +988,14 @@ pub fn run_verify_with_sync(
                 continue;
             }
             let _ = writeln!(
-                stdout,
+                review,
                 "not verified (command not run): {file} \u{2014} [[{rule}]] rule"
             );
         }
-        write_ignored_paths(&not_searched, stdout);
+        write_ignored_paths(&not_searched, review);
         if pressed && !commands_not_run.is_empty() {
             let _ = writeln!(
-                stdout,
+                review,
                 "not verified (already pressed): the rules in {RULES_REL}"
             );
         }

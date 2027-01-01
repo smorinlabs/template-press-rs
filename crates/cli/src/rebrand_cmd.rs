@@ -987,6 +987,7 @@ fn pressed_tree_fails_verify(
             &sandbox.path,
             &sandbox.path,
             false,
+            false,
             &mut out_buf,
             &mut err_buf,
         );
@@ -1295,7 +1296,12 @@ fn run_press_apply(
             return Ok(Exit::Runtime);
         }
 
-        let not_searched = ignored_paths(rules, &capture_surface_snapshot(target)?);
+        let not_searched = ignored_paths(
+            target,
+            rules,
+            &capture_surface_snapshot(target)?,
+            &renamed_map,
+        )?;
 
         let src_rel = SafeRelPath::new(SOURCE_CONFIG_REL)?;
         let _ = write_control(target, &src_rel, &render_source_config(dest))?;
@@ -1305,7 +1311,7 @@ fn run_press_apply(
         let _ = writeln!(stdout, "{}", report.render());
         let review: &mut dyn Write = if quiet { &mut *stderr } else { &mut *stdout };
         write_skipped_review(review, &report.skipped);
-        write_ignored_paths(&not_searched, stdout);
+        write_ignored_paths(&not_searched, review);
         let _ = writeln!(
             stdout,
             "verified: no identity leftovers. receipt: {}",

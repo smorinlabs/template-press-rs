@@ -217,7 +217,7 @@ fn dispatch(
         Command::Verify { target, output } => {
             let json = output.is_json();
             run_command(rt, global.quiet, json, |out, err| {
-                run_verify(&cwd, &target, json, out, err)
+                run_verify(&cwd, &target, json, global.quiet, out, err)
             })?
         }
         Command::Clean { target, show } => run_command(rt, global.quiet, show, |out, err| {

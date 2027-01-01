@@ -14,7 +14,7 @@ use super::remove::{check_remove_targets, frozen_remove_command_conflicts};
 use super::reset::{ResetPreview, check_reset_targets};
 use super::rules::Rules;
 use super::safety::SafetyError;
-use super::substitutions::{SubstitutionError, validate_reset_visibility};
+use super::substitutions::{RenamePlan, SubstitutionError, validate_reset_visibility};
 
 /// Who runs [`check_rules`], which decides what counts as a problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,7 +130,12 @@ pub fn check_rules(
             .iter()
             .map(|p| (p.rule.file.clone(), p.stub_text.clone()))
             .collect();
-        if let Err(err) = validate_reset_visibility(target, &table.rename_plan, &stubs) {
+        // `press verify` builds the table from a private copy, whose paths are not in `target`.
+        let plan = RenamePlan {
+            visibility_inputs: snapshot.visibility_inputs.clone(),
+            ..table.rename_plan.clone()
+        };
+        if let Err(err) = validate_reset_visibility(target, &plan, &stubs) {
             problems.push(err.to_string());
         }
     }

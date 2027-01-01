@@ -64,7 +64,7 @@ These work before or after the command name.
 | `-V, --version`         | —                    | Print the version and exit.                                         |
 | `-h, --help`            | —                    | Print help and exit.                                                |
 
-`--quiet` never hides a failure. Results you request with `--json`, `--dry-run`, `--show`, or
+`--quiet` never hides a failure or a `not verified` line. Results you request with `--json`, `--dry-run`, `--show`, or
 `press check-tools` are still printed.
 
 With `--color auto`, `press` also follows `NO_COLOR`, `FORCE_COLOR`, and `CLICOLOR_FORCE`.
