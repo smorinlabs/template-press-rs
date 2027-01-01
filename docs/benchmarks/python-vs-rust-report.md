@@ -218,3 +218,17 @@ scoped to a fast targeted job.**
    and `crates/cli/src/{rebrand,verify,clean}_cmd.rs`. The pure domain engine (`identity`, `matcher`,
    `rules`, `pathing`, `keep_names`, `pipeline`, `rust_text`, `synthesize`, `ignores`,
    `verify_config`, `removal_types`) is already 100% portable Rust.
+
+## Python 5.0.0 and Rust 6.1.0
+
+These runs compare the two published releases, installed from PyPI. They were made on 2026-12-31 on an
+Apple M4 Pro (14 cores, 64 GB) running macOS 27.2.1. Each time is the median wall-clock time, and every
+run exited `0`.
+
+| Command                              | Repository            | Files | Runs (5.0.0 / 6.1.0) | Python 5.0.0 | Rust 6.1.0 | Speedup |
+| ------------------------------------ | --------------------- | ----: | -------------------: | -----------: | ---------: | ------: |
+| `press verify`                       | `rs-launch-blueprint` | 9,905 |                2 / 3 |      119.32s |     11.96s |   10.0× |
+| `press verify`                       | `py-launch-blueprint` |   378 |                3 / 3 |        7.19s |      1.26s |    5.7× |
+| `press verify`                       | `ts-launch-blueprint` |   389 |                3 / 3 |        7.35s |      1.28s |    5.7× |
+| `press rebrand --config … --dry-run` | `py-launch-blueprint` |   378 |                5 / 5 |        7.02s |      0.99s |    7.1× |
+| `press --version`                    | none                  |     — |              20 / 20 |       60.9ms |      4.0ms |     15× |
