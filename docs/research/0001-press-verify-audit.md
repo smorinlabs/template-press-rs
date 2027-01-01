@@ -400,8 +400,10 @@ F4 needs a clone of the real template, as described there.
 Save the script as `repro.sh`, then run it with the path of a `press` program and an existing, empty folder:
 
 ```bash
-cargo build --locked -p template-press-cli --bin press
-PRESS="$PWD/target/debug/press" W="$(mktemp -d)" bash repro.sh
+git clone https://github.com/smorinlabs/template-press-rs.git audited
+git -C audited checkout e4f2e3b
+(cd audited && cargo build --locked -p template-press-cli --bin press)
+PRESS="$PWD/audited/target/debug/press" W="$(mktemp -d)" bash repro.sh
 ```
 
 Each line shows the exit codes of `press verify`, `press rebrand --dry-run`, and `press rebrand`, and how often
