@@ -1,6 +1,6 @@
 [package]
 name = "template-press-cli"
-version = "6.1.0"
+version = "7.0.0"
 authors.workspace = true
 autobins = false
 categories = ["command-line-utilities"]
@@ -41,7 +41,7 @@ clap_complete = "4.6.9"
 etcetera = "0.11.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-template-press = { version = "6.1.0", path = "../.." }
+template-press = { version = "7.0.0", path = "../.." }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 

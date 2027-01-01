@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "template-press"
-version = "6.1.0"
+version = "7.0.0"
 dependencies = [
  "proptest",
  "serde_json",
@@ -827,7 +827,7 @@ dependencies = [
 
 [[package]]
 name = "template-press-cli"
-version = "6.1.0"
+version = "7.0.0"
 dependencies = [
  "anstream",
  "anstyle",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "template-press-core"
-version = "6.1.0"
+version = "7.0.0"
 dependencies = [
  "regex",
  "rustix",

@@ -1,5 +1,33 @@
 # Changelog
 
+## [7.0.0](https://github.com/smorinlabs/template-press-rs/compare/v6.1.0...v7.0.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* The project, config, and diagnostics commands are gone, and so are --token-file, --no-input, --copy, --no-pager, --output-file, and --no-clobber. --output and --json work only on verify and version. Errors no longer carry RSLB codes, and exit codes 3, 4, and 5 are no longer used. The libraries no longer export the sample project, HTTP, credential, and settings APIs or the http, keychain, and mock features.
+
+### Features
+
+* remove the starter sample app ([31510ec](https://github.com/smorinlabs/template-press-rs/commit/31510ecda98c7a04dbef114a6458c91b70f4d61c))
+
+
+### Bug Fixes
+
+* **deps:** update zbus for RUSTSEC-2026-0752 ([064dcc8](https://github.com/smorinlabs/template-press-rs/commit/064dcc81537aaeb49485863c2d57180beecd9823))
+* **deps:** update zbus for RUSTSEC-2026-0752 ([00cdcfb](https://github.com/smorinlabs/template-press-rs/commit/00cdcfbd14a83466cd6fe81405b1b150d209c771))
+* honor color options in every error ([9d7426f](https://github.com/smorinlabs/template-press-rs/commit/9d7426fd7e3592f6102972f40eecb178a6534934))
+
+
+### Documentation
+
+* correct README setup steps and exit codes ([9d87060](https://github.com/smorinlabs/template-press-rs/commit/9d87060ea859d1f72e3edfc5a9b80cfcdacfbbda))
+* correct the quick start for copied templates ([27b8b73](https://github.com/smorinlabs/template-press-rs/commit/27b8b73b57d33e8156e012ad85b09aa2072d069e))
+* rewrite README for the second generation ([70833f2](https://github.com/smorinlabs/template-press-rs/commit/70833f21c10f0d41c4c7890fc83243c8295cf7a7))
+* rewrite README for the second generation ([a97750d](https://github.com/smorinlabs/template-press-rs/commit/a97750de6dbdcd837f075a76a0e7730593643d04))
+* show cargo_names in the source file example ([ade6e13](https://github.com/smorinlabs/template-press-rs/commit/ade6e13451da77355e114cb8615e3e66a84089d3))
+* show working Rust answers in the README ([e9a38cf](https://github.com/smorinlabs/template-press-rs/commit/e9a38cf148065edd81fae43ef32fa7f92cfe021b))
+
 ## [6.1.0](https://github.com/smorinlabs/template-press-rs/compare/v6.0.2...v6.1.0) (2026-12-31)
 
 
