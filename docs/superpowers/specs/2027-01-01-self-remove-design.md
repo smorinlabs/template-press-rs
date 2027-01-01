@@ -1,20 +1,22 @@
 # Self-removal: `press rebrand` removes `press` from the new project
 
-Status: proposed, awaiting owner approval. Based on `press` 7.0.0 (`8dc2dfb`).
+Status: revised after two adversarial reviews, awaiting owner approval. Based on `press` 7.0.0 (`8dc2dfb`).
 
 ## Intent
 
 A project made from a template is not a template, so it does not need `press verify`. Today each new
 project keeps the workflow, hook, recipe, dependency, rules, and stubs until someone deletes them by
-hand. Four projects needed that cleanup. A template should be able to say, once, that `press` leaves.
+hand. Four projects needed that cleanup. Most templates do not produce templates, so `press` should leave by
+default. A template whose output is itself a template turns this off.
 
 ## Goals
 
-- A template turns self-removal on in `press/press-rules.toml`. The person running `press` can override
-  it for one run.
+- Self-removal is on by default. A template turns it off in `press/press-rules.toml`. The person running
+  `press` can override either choice for one run.
+- `press` never reports success while the new project still calls a `press` that was removed.
 - Everything the template lists or marks is gone from the new project: workflow, hook, recipe, dependency,
   tests. Lockfiles that the template rebuilds lose the dependency too.
-- A run that fails leaves no receipt, as today.
+- A run that fails before the new project is verified leaves no receipt, as today.
 
 ## Non-goals
 
@@ -25,7 +27,7 @@ hand. Four projects needed that cleanup. A template should be able to say, once,
 - Rewording text. Markers only cut whole lines. See "Checked against real removals".
 - Fixing formatting. Template authors place markers so that the remaining text is well formatted.
 
-It must never delete something the template did not list or mark.
+Apart from its own rules file and stubs, it must never delete something the template did not list or mark.
 
 ## Approaches
 
@@ -39,24 +41,50 @@ It must never delete something the template did not list or mark.
 
 ```toml
 [self_remove]
-enabled = true
 files = [".github/workflows/press-verify.yml"]
 blocks = ["lefthook.yml", "Justfile", "pyproject.toml", "AGENTS.md"]
 ```
 
+A template whose output is itself a template opts out:
+
+```toml
+[self_remove]
+enabled = false
+```
+
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | required | Whether `press rebrand` removes `press` when no flag is given. |
+| `enabled` | `true` | Whether `press rebrand` removes `press` when no flag is given. |
 | `files` | none | Whole files to delete. |
 | `blocks` | none | Files that contain marked sections to cut. |
 
-Without the table, nothing changes. `files` is separate from `[[remove]]` because `[[remove]]` always
-deletes, so `--keep-press` could not keep those files. Paths use the template's current names, have no
-patterns, and are translated after a rename, as in the other rules.
+A missing table, or a missing rules file, means the defaults: removal is on and nothing is listed. `files` is
+separate from `[[remove]]` because `[[remove]]` always deletes, so `--keep-press` could not keep those files.
+Paths use the template's current names, have no patterns, and are translated after a rename, as in the other
+rules.
 
-`press` also deletes `press/press-rules.toml` and every `stub_file` under `press/` that a `[[reset]]` rule
-names, for all platforms. These need no listing. It keeps `press/press-source.toml` and
-`press/press-receipt.toml`, which record where the project came from.
+`press` also deletes `press/press-rules.toml` and every `stub_file` under `press/stubs/` that a `[[reset]]` rule
+names, for all platforms. These need no listing. A stub stored anywhere else may be shared with the project, so
+it is deleted only if listed. Other files under `press/`, such as a pinned requirements file, must be listed.
+`press` keeps `press/press-source.toml` and `press/press-receipt.toml`, which record where the project came from.
+
+### Leftover calls
+
+Before any write, `press` searches the planned result for calls to what it is about to remove: `press verify`,
+`press-verify`, `press-rules.toml`, `press/stubs`, each deleted path, and a `template-press` dependency. The result
+includes text that `[[reset]]` rules will write. The source config and receipt are not searched.
+
+| Where the match is | Effect |
+| --- | --- |
+| Any file except Markdown | Refuse, and list every file and line. |
+| Markdown | Warn, and list every file and line. An outdated sentence does not break a project. |
+
+This is the rule for a missing table and for an incomplete list. The author completes the list or sets
+`enabled = false`. The person running `press` can use `--keep-press`.
+
+Targets of `[[edit]]` and `[[regenerate]]` are searched after those steps instead, because their final text does not
+exist earlier. A match there fails the run without a receipt. The search finds text, not behavior: a comment can
+cause a refusal, and a call built from variables is missed.
 
 ### Markers
 
@@ -73,42 +101,49 @@ pre-push:
 
 - A marker is alone on its line, in a `#`, `//`, or `<!-- -->` comment. Other text is never a marker.
 - `press` deletes both marker lines and everything between them.
-- Nested, unclosed, or unopened markers are errors. So is a file in `blocks` without any marker, unless the
-  receipt records that its blocks were already cut.
+- Nested, unclosed, or unopened markers are errors. So is a file in `blocks` without any marker, unless a
+  valid receipt says `self_removed = true`.
+- A template whose names would rewrite the marker text, such as an `app_name` of `press`, cannot use `blocks`.
+  `press` refuses before any write.
+- `.gitignore`, `.gitattributes`, `.gitmodules`, and `[[reset]]` targets cannot be in `blocks`.
 
 ### Flags
 
 | Flag on `press rebrand` | Effect |
 | --- | --- |
-| `--keep-press` | Skip self-removal, even with `enabled = true`. Markers stay in the files. `[[remove]]` and `[[edit]]` rules still run. |
-| `--remove-press` | Remove, even with `enabled = false`. |
+| `--keep-press` | Skip self-removal. Markers stay in the files. `[[remove]]` and `[[edit]]` rules still run. |
+| `--remove-press` | Remove, even with `enabled = false`. The search for leftover calls still applies. |
 
-The flags cannot be combined. `--remove-press` without a `[self_remove]` table is an error, because
-`press` would not know which wiring to remove. `--dry-run` lists every file and block to be removed.
+The flags cannot be combined. `--dry-run` lists every file and block to be removed, and every leftover call.
 
 ## Order of work
 
-1. **Before any write:** validate the table, files, and markers. Listed files must be tracked by Git with no
-   uncommitted changes, even with `--allow-dirty`. No listed path may also be a `[[remove]]`, `[[reset]]`,
-   or `[[regenerate]]` target. A `blocks` file may be an `[[edit]]` target. Control files are refused.
+1. **Before any write:** validate the table, files, and markers, and search for leftover calls. Every file to be
+   deleted or cut, including the rules file and stubs, must be tracked by Git with no uncommitted changes, even
+   with `--allow-dirty`. No listed path may also be a `[[remove]]`, `[[reset]]`, or `[[regenerate]]` target. A
+   `blocks` file may be an `[[edit]]` target. Control files are refused.
 2. Rewrite, reset, and rename, as today.
 3. **Delete `files` and cut `blocks`** in the existing removal step. This comes before `[[edit]]` and
-   `[[regenerate]]`, so lockfiles are rebuilt without `press`. `files` join the existing removal plan and
-   get its safety checks.
+   `[[regenerate]]`, so lockfiles are rebuilt without `press`. Turn `files` into ordinary removal rules before the
+   existing checks run: those checks read the rules, not the removal plan.
 4. Run edits, regenerations, the search for leftover names, and the final `press verify` in a private copy.
-   That check needs the rules and stubs, so they still exist here.
-5. Write `press-source.toml`. **Delete the stubs and the rules file.** Then write the receipt.
+   That check needs the rules and stubs, so they still exist here. Then confirm that the deleted files are
+   still gone and search the edited and regenerated files for leftover calls.
+5. Write `press-source.toml`, then the receipt. **Then delete the rules file and the stubs.**
 
-The receipt is last, so an interrupted run never looks complete. A failure in step 5 prints the existing
-instructions for restoring the files from Git.
+The receipt comes before the last deletions because the project is already verified at that point. If a deletion
+fails, `press` exits with `1`, says that the rebrand is complete, and lists what is left to delete. It does not print
+the instructions for restoring files from Git, which would discard a good result. An interruption leaves either the
+rules file or a receipt that records the removal, so the next run never proceeds without the template's rules.
 
 ## After self-removal
 
-The receipt gains `self_removed = true` and lists the deleted files, stubs, and cut blocks. When it says so
-and the rules file is missing:
+The receipt lists the deleted files, stubs, and cut blocks. It gains `self_removed = true` only if there was a rules
+file to delete. When it says so and the rules file is missing:
 
 - `press rebrand` refuses, even with `--force`. Running without the template's rules could rewrite protected
-  names. The message lists the rules file and stubs to restore from Git, which lifts the refusal.
+  names. The message recommends a fresh copy of the template. It also says how to find the commit that still has the
+  rules file and stubs, because restoring them lifts the refusal.
 - `press verify` exits with `2` and says that `press` removed itself. A leftover call in CI then fails
   visibly instead of passing without checking anything.
 
@@ -117,19 +152,24 @@ the header says to restore those files instead. Someone who still deletes the re
 refusal. This design accepts that.
 
 A second press carries the earlier removals forward in the new receipt, as it does for `[[remove]]`, even
-with `--keep-press`. Files already deleted and blocks already cut are then not errors.
+with `--keep-press`. Files already deleted and blocks already cut are then not errors. After `--keep-press`, a listed
+path can be out of date because the file was renamed. A second press refuses before any write and names that path.
 
-## `press verify` and `[self_remove]`
+## `press verify` and self-removal
 
-- **In a template (no receipt):** validate the table, paths, and markers, so a mistake fails the template's own
-  CI. Do not simulate the removal. The uncut files are what `--keep-press` produces, and removal only takes
-  text away, so searching them covers both outcomes.
+- **In a template (no receipt), with removal on:** check both outcomes. First check the uncut files, as today, which is
+  what `--keep-press` produces. Then apply the removal in the private copy, as `[[remove]]` already is, and check
+  again, including the search for leftover calls. `press verify` runs no commands, so it reports regenerated files as
+  not checked.
+- **Leftover calls** fail `press verify` when the template has the table. Without the table they only warn, and the
+  exit code stays `0`. Otherwise this repository's own CI, which runs the new `press` on the blueprints, would
+  fail before they can adopt the table.
+- **With `enabled = false`:** check the uncut files only.
 - **In a pressed project (receipt present), including the final check of a rebrand:** do not check the listed
   paths or markers. The rules file keeps the template's old paths, which a rename can make wrong.
-- **Unused `[[verify.ignore]]` entries:** an entry for a path in `files` or `blocks` may match nothing. Otherwise
-  an entry that the template needs would fail the final check after its text was removed.
-- **Entries with a `line` number:** refuse them for a path in `blocks`, before any write. Cutting lines above
-  one would make it point at the wrong line. Use `anchor` instead.
+- **`[[verify.ignore]]`** gets no special handling. An entry for text that is cut can use the existing `force = true`.
+
+Passing `press verify` does not prove that the new project builds. Each blueprint's acceptance tests must do that.
 
 ## Checked against real removals
 
@@ -152,33 +192,57 @@ both outcomes. Otherwise the new project keeps an outdated mention in its docume
 A form that replaces text instead of cutting it would cover that row. It is left out because the template
 would then hold two versions of each passage. It can be added later without breaking existing templates.
 
-## Decisions made by the author, not yet by the owner
+## Decisions
 
-1. Markers cut text and cannot replace it.
-2. `press rebrand` refuses in a self-removed project, even with `--force`.
-3. Deleting the receipt by hand bypasses that refusal.
-4. `--keep-press` still runs `[[remove]]` and `[[edit]]` rules.
-5. `press verify` in a template checks the table and markers but does not simulate the removal.
-6. Unused `[[verify.ignore]]` entries are allowed for listed paths, and `line` entries are refused.
+Made by the owner:
 
-## Compatibility
+1. The `[self_remove]` table with a per-run override.
+2. Removal is on by default, and a template must turn it off.
 
-This is a minor release. Earlier versions reject the unknown table, so a template must pin the new version
-before it adds `[self_remove]`.
+Made by the author, not yet by the owner:
+
+1. Leftover calls stop the run before any write, except in Markdown, where they warn.
+2. `press verify` rehearses the removal.
+3. The receipt is written before the rules file and stubs are deleted.
+4. This is a major release, 8.0.0.
+5. Markers cut text and cannot replace it.
+6. `press rebrand` refuses in a self-removed project, even with `--force`. Deleting the receipt by hand bypasses that.
+7. `--keep-press` still runs `[[remove]]` and `[[edit]]` rules.
+
+Suggested by a reviewer and not adopted: replacing `files` with a flag on `[[remove]]`, and dropping `--remove-press`.
+The owner had already accepted the table and the flags.
+
+## Compatibility and rollout
+
+This is a major release, 8.0.0. The same command now deletes files that it used to keep, and public library types
+gain fields. Templates that pin an older version are not affected.
+
+Earlier versions reject the unknown table. Each blueprint therefore pins 8.0.0 and adds the table, markers, and
+documentation edits in one pull request. That pull request must also change:
+
+- acceptance tests that run `press verify` after pressing;
+- setup skills that tell the user to run it;
+- stub text that mentions it, such as the Rust blueprint's `post-init.md`.
 
 ## Tests
 
 Written first, against small fixture templates:
 
-- `enabled` true and false, each with no flag, `--keep-press`, and `--remove-press`.
+- No rules file, no table, `enabled` true, and `enabled` false, each with no flag, `--keep-press`, and
+  `--remove-press`.
+- A leftover call in a hook, recipe, workflow, test, dependency, and reset output stops the run before any write.
+  In Markdown it warns. In a regenerated or edited file it fails without a receipt.
+- `press verify` fails on a leftover call with the table, and warns without it.
+- A stub outside `press/stubs/` is kept. An uncommitted change to the rules file or a stub stops the run.
+- A name that would rewrite a marker stops the run.
+- An interruption at each point in step 5, followed by another `press rebrand`.
 - The result has no listed file, marked block, rules file, or stub, and keeps source and receipt.
 - A `[[regenerate]]` command sees files with the blocks already cut.
 - Each marker error, each rule conflict, and untracked or modified files stop the run before any write.
 - Markers in all three comment styles, with LF and CRLF endings. Prose that mentions a marker is kept.
-- A failed regeneration, a failed final check, and a failed deletion leave no receipt.
+- A failed regeneration and a failed final check leave no receipt. A failed deletion in step 5 leaves one.
 - `rebrand --force` and `verify` in a self-removed project, before and after restoring the rules and stubs.
 - `--keep-press` when a listed path is renamed, followed by `press verify`.
-- A `[[verify.ignore]]` entry inside a cut block, for both outcomes, and one with `line`.
 - `--dry-run` changes nothing.
 
 ## Left to the builder
