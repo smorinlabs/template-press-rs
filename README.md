@@ -84,7 +84,8 @@ These are median times on an Apple M4 Pro. See
 What else changed:
 
 - **No Python needed.** You get one native program from PyPI, npm, Cargo, or GitHub Releases.
-- **Prebuilt programs.** Linux (glibc and musl) and macOS on x64 and ARM64, and Windows on x64.
+- **Prebuilt programs.** Linux and macOS on x64 and ARM64, and Windows on x64. For Alpine and other musl
+  systems, install from PyPI or npm.
 - **A stricter finish.** The pressed project must pass `press verify` in a private copy before you
   get a receipt.
 - **No `unsafe` Rust** in this project's own code.
@@ -148,8 +149,19 @@ email = "jane@example.com"
 owner = "janedev"
 ```
 
-If the template's `press/press-source.toml` also has a `display_name`, add one here too, such as
-`display_name = "Orbit Tools"`.
+Some projects need more names. `press` stops and tells you which one is missing:
+
+- **Node:** add `npm_name = "@janedev/orbit-tools"`, the full package name.
+- **Rust:** add a `cargo_names` section. Each key is a current crate or program name, written with
+  underscores:
+
+  ```toml
+  [answers.cargo_names]
+  acme_widget = "orbit-tools"
+  ```
+
+- **Templates with a `press/press-source.toml`:** also add any other name listed there, such as
+  `display_name` or `cli_name`.
 
 **3. Preview the changes.** This writes nothing:
 
@@ -172,10 +184,12 @@ Applied: 5 replaced, 2 renamed, 0 reset, 0 removed, 0 edited, 0 regenerated, 0 s
 verified: no identity leftovers. receipt: ./orbit-tools/press/press-receipt.toml
 ```
 
-**5. Review and commit.** Check `git diff`, run your tests, then commit, including the new `press/`
+**5. Review and commit.** Open the new project with `cd orbit-tools`. Check `git diff`, run your tests,
+then commit, including the new `press/`
 folder. It holds the project's current names and the receipt.
 
-If you cloned the template, also point `origin` at the new repository. `press verify` checks it:
+If you cloned the template, also point `origin` at the new repository, from inside that folder.
+`press verify` checks it:
 
 ```bash
 git remote set-url origin https://github.com/janedev/orbit-tools.git
@@ -266,7 +280,7 @@ Run `press <command> --help` for every option.
 | Code | Meaning                                                                                     |
 | ---- | ------------------------------------------------------------------------------------------- |
 | `0`  | Success                                                                                     |
-| `1`  | Old names were found, or would survive                                                      |
+| `1`  | The check or a step failed, such as old names being found or a rule's command failing       |
 | `2`  | Something must be fixed first, such as a missing file, bad settings, or uncommitted changes |
 
 ## Limits
