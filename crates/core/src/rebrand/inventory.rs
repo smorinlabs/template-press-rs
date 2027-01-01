@@ -1675,6 +1675,30 @@ pub fn tracked_path_strings(snapshot: &SurfaceSnapshot) -> BTreeSet<String> {
         .collect()
 }
 
+/// Files that a declared rule may write. They must be tracked if `committed`; otherwise it is enough
+/// that Git does not ignore them.
+#[cfg(feature = "config")]
+pub(super) fn rule_file_paths(
+    target: &Path,
+    snapshot: Option<&SurfaceSnapshot>,
+    committed: bool,
+) -> Result<BTreeSet<String>, SafetyError> {
+    let owned;
+    let snapshot = match snapshot {
+        Some(existing) => existing,
+        None => {
+            owned = capture_surface_snapshot(target)?;
+            &owned
+        }
+    };
+    Ok(snapshot
+        .entries
+        .iter()
+        .filter(|e| e.tracked || !committed)
+        .map(SurfaceEntry::rel_posix)
+        .collect())
+}
+
 /// Every gitlink index path, regardless of checkout state.
 #[must_use]
 pub fn gitlink_path_strings(snapshot: &SurfaceSnapshot) -> BTreeSet<String> {

@@ -17,7 +17,7 @@ use super::identity::{
 };
 use super::inventory::{
     GitConfigInput, IndexKind, SurfaceSnapshot, VisibilityInput, capture_surface_snapshot,
-    tracked_path_strings,
+    rule_file_paths, tracked_path_strings,
 };
 use super::keep_names::{find_outside_kept, kept_spans, literal_occurs};
 use super::matcher::MatchMode;
@@ -971,10 +971,7 @@ pub(super) fn check_regenerate_outputs(
         return Ok(Vec::new());
     }
     let mut problems = Vec::new();
-    let tracked = match snapshot {
-        Some(existing) => tracked_path_strings(existing),
-        None => tracked_paths(target)?,
-    };
+    let tracked = rule_file_paths(target, snapshot, committed)?;
     for rule in &rules.regenerate {
         if rule.raw_dir.is_some() {
             let owned;
@@ -1065,7 +1062,7 @@ pub(super) fn check_edit_targets(
             &owned_snapshot
         }
     };
-    let tracked = tracked_path_strings(snapshot);
+    let tracked = rule_file_paths(target, Some(snapshot), committed)?;
     let mut visibility_nodes: BTreeMap<(u64, u64), &VisibilityInput> = BTreeMap::new();
     let mut visibility_paths: BTreeMap<PathBuf, &VisibilityInput> = BTreeMap::new();
     for item in &snapshot.visibility_inputs {

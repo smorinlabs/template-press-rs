@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use super::clean::py_repr;
 use super::engine::rendered_replace_rules;
 use super::identity::ValidationError;
-use super::inventory::{SurfaceSnapshot, tracked_path_strings};
+use super::inventory::{SurfaceSnapshot, rule_file_paths};
 use super::keep_names::{find_outside_kept, kept_spans, literal_occurs};
 use super::matcher::MatchMode;
 use super::pathing::translate_path;
-use super::regen::{ScanContext, changed_identity_pairs, is_clean_tracked_file, tracked_paths};
+use super::regen::{ScanContext, changed_identity_pairs, is_clean_tracked_file};
 use super::rules::{ReplaceRule, ResetRule, ResetStub, rule_matches_path};
 use super::safety::{
     HardlinkPolicy, SafeRelPath, SafetyError, assert_ancestors_real, assert_under_root,
@@ -276,10 +276,7 @@ pub(super) fn check_reset_targets(
     }
     let mut previews = Vec::new();
     let mut problems = Vec::new();
-    let tracked = match snapshot {
-        Some(existing) => tracked_path_strings(existing),
-        None => tracked_paths(target)?,
-    };
+    let tracked = rule_file_paths(target, snapshot, committed)?;
     for rule in &ctx.rules.reset {
         let prefix = format!("reset {}: ", rule.file);
         let path = target.join(&rule.file);

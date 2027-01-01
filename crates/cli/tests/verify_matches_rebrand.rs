@@ -514,6 +514,11 @@ fn verify_allows_uncommitted_changes_to_files_that_rules_write() {
     fs::remove_file(template.repo.join("generated/b.txt")).expect("remove");
     let out = template.verify(&[]);
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
+
+    // The same files, not yet added to Git.
+    git(&template.repo, &["rm", "-r", "-q", "--cached", "."]);
+    let out = template.verify(&[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
 }
 
 #[test]
@@ -579,4 +584,41 @@ fn rebrand_names_the_files_that_its_last_check_skipped() {
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let line = "not verified (verify_ignore): assets \u{2014} 1 file";
     assert!(out.stdout.contains(line), "{}", out.all());
+}
+
+/// Every relation between the new names, with longer names in every place that `press` rewrites.
+#[test]
+fn related_names_work_in_every_place() {
+    let text = "acme-widget-core acme_widget_core @acme-labs/acme-widget @acme-labs/acme-widget-ui\n\
+                acme-ctl acme_ctl ACME_CTL ACME_CTL_LOG_LEVEL acme-widget.config acme-widget/core\n\
+                https://github.com/acme-labs/acme-widget/issues \"acme-ctl\" 'acme_ctl_x'\n";
+    for (package, repo, app, cli) in [
+        ("zephyr", "zephyr", "zephyr", "zephyr"),
+        ("orbit_tools", "orbit-tools", "orbit", "orbit"),
+        ("orbit_tools", "orbit-tools", "orbit_tools", "orbit-tools"),
+        ("orbit", "orbit", "orbit_tools", "orbit-tools"),
+        ("orbit_tools", "tools", "orbit", "tools"),
+        ("alpha_beta", "gamma-delta", "epsilon", "zeta"),
+        ("orbit", "my-orbit", "orbit_cli", "orbit"),
+    ] {
+        let template = Template::node(&[
+            ("docs/all.md", text.as_bytes()),
+            ("lib/acme-widget-core.js", b"// file\n"),
+            ("packages/acme-widget-ui/index.js", b"// folder\n"),
+            ("packages/@acme/acme-widget/index.js", b"// scoped folder\n"),
+        ]);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("lib/acme-widget-core.js", template.repo.join("link.js"))
+            .expect("symlink");
+        template.commit();
+        let case = format!("{package} {repo} {app} {cli}");
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{case}: {}", verify.all());
+        let mut names = answers(package, repo, app);
+        names.push(("cli_name", cli));
+        let out = template.rebrand(&names, &[]);
+        assert_eq!(out.exit, Exit::Success, "{case}: {}", out.all());
+        let after = template.verify_as_new_project("janedev", repo);
+        assert_eq!(after.exit, Exit::Success, "{case}: {}", after.all());
+    }
 }

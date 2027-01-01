@@ -9,15 +9,13 @@ use std::process::Command;
 
 use super::clean::py_repr;
 use super::identity::Identity;
-use super::inventory::{
-    IndexKind, SurfaceSnapshot, capture_surface_snapshot, tracked_path_strings,
-};
+use super::inventory::{IndexKind, SurfaceSnapshot, capture_surface_snapshot, rule_file_paths};
 use super::pathing::{posix_normpath, translate_path};
 use super::receipt::{
     REMOVE_HISTORY_MAX_BYTES, read_receipt, removed_files_from_receipt, selected_directory_history,
     validate_directory_history,
 };
-use super::regen::{is_clean_tracked_file, tracked_paths};
+use super::regen::is_clean_tracked_file;
 use super::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
 use super::rules::{RemoveDirRule, RemoveRule, Rules, control_alias_key, reject_reserved};
 use super::safety::{
@@ -1161,10 +1159,7 @@ pub(super) fn check_remove_targets(
         return Ok(Vec::new());
     }
     let mut problems = Vec::new();
-    let tracked = match snapshot {
-        Some(existing) => tracked_path_strings(existing),
-        None => tracked_paths(target)?,
-    };
+    let tracked = rule_file_paths(target, snapshot, committed)?;
     for rule in &rules.remove {
         let prefix = format!("remove target {}: ", rule.file);
         let path = target.join(&rule.file);
