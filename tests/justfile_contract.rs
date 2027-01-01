@@ -119,7 +119,6 @@ fn justfile_lists_required_p04_recipes() {
         "test-changed",
         "test-prepush",
         "test-slow",
-        "test-live",
         "test-all",
         "coverage",
         "lib-check",

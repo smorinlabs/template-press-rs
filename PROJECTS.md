@@ -4,6 +4,7 @@ Track active initiatives and planned milestones here.
 
 ## In Progress
 
+- [x] **P02** — [Remove the starter sample app](projects/P02-remove-sample-app.md) (v7.0.0)
 - [x] **P01** — [Smaller build output and optional tool managers](projects/P01-build-output-and-tool-versions.md)
 
 ## Ready
@@ -12,7 +13,7 @@ Track active initiatives and planned milestones here.
 
 ## Ideas
 
-- Replace starter domain models and commands with your application's capabilities.
+- _None yet._
 
 ## Completed
 

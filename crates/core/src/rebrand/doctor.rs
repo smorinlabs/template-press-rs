@@ -401,6 +401,7 @@ pub fn find_leaks_with_snapshot(
     opts: &FindLeaksOptions<'_>,
     snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<Vec<Leak>, SubstitutionError> {
+    tracing::debug!("checking for leftovers of the old identity");
     if let Some(table) = opts.table {
         return find_table_leaks(target, rules, table, opts.renamed, snapshot);
     }

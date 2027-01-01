@@ -107,7 +107,9 @@ The `verify` job runs the following checks before the registry jobs can publish.
    (`feature-group: all-features`) on **both** `template-press-core` and
    `template-press` against the most recent prior Rust crate release tag (both on PRs in
    `ci.yml` and on release tags in `publish.yml`), skipping with a notice before the initial
-   crate publication.
+   crate publication. On PRs, a commit that declares a breaking change (`feat!:` or a
+   `BREAKING CHANGE:` footer) is checked as a major release, because Release Please raises the version
+   only after the merge. The release-tag check always uses the real version.
 
 For automated uploads, the separate `publish-crates-io` job requires both successful
 verification and a configured authentication method. It runs in the protected
@@ -141,8 +143,8 @@ verification and a configured authentication method. It runs in the protected
 
 Standalone Rust library:
 
-1. `cargo add template-press` (default `http` + `config` features)
-2. `cargo add template-press --no-default-features` (minimal domain/ports surface)
+1. `cargo add template-press` (default `config` feature)
+2. `cargo add template-press --no-default-features` (only the name-matching and file safety code)
 
 CLI binary (`press` in `template-press-cli`):
 

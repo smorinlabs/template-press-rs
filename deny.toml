@@ -8,18 +8,11 @@ all-features = true
 ignore = []
 
 [licenses]
-# Permissive licenses covering our MIT/Apache-2.0 workspace and audited transitive deps
-# (ring/rustls-webpki: ISC, subtle: BSD-3-Clause, unicode-ident: Unicode-3.0,
-# webpki-roots Mozilla CA bundle: CDLA-Permissive-2.0,
-# clipboard-win/error-code via arboard: BSL-1.0, foldhash via wl-clipboard-rs: Zlib).
+# Permissive licenses used by the workspace and its dependencies.
 allow = [
     "MIT",
     "Apache-2.0",
-    "ISC",
-    "BSD-3-Clause",
     "Unicode-3.0",
-    "CDLA-Permissive-2.0",
-    "BSL-1.0",
     "Zlib",
 ]
 
@@ -31,13 +24,7 @@ wildcards = "deny"
 # ever depend on CLI, web, OTel, subscriber, or `anyhow` crates.
 deny = [
     { crate = "axum", reason = "template-press is a local CLI + library with no HTTP server" },
-    { crate = "tokio", wrappers = [
-        "httpmock",
-        "hyper",
-        "hyper-util",
-        "h2",
-        "tokio-util",
-    ], reason = "template-press runtime is synchronous; tokio is allowed only transitively under dev-only httpmock" },
+    { crate = "tokio", reason = "template-press runs synchronously" },
     { crate = "clap", wrappers = [
         "template-press-cli",
         "clap_complete",
@@ -45,23 +32,9 @@ deny = [
     { crate = "clap_complete", wrappers = [
         "template-press-cli",
     ], reason = "shell completion generation belongs to crates/cli only (R60)" },
-    { crate = "inquire", wrappers = [
-        "template-press-cli",
-    ], reason = "interactive terminal prompting belongs to crates/cli only (R61, OV-18)" },
-    { crate = "indicatif", wrappers = [
-        "template-press-cli",
-    ], reason = "terminal progress spinners belong to crates/cli only (R63, OV-18)" },
-    { crate = "tabled", wrappers = [
-        "template-press-cli",
-    ], reason = "terminal table rendering belongs to crates/cli only (R66, OV-18)" },
-    { crate = "arboard", wrappers = [
-        "template-press-cli",
-    ], reason = "desktop clipboard access belongs to crates/cli only (R62, OV-18)" },
     { crate = "signal-hook", wrappers = [
         "template-press-cli",
-        "crossterm",
-        "signal-hook-mio",
-    ], reason = "OS signal handling belongs to binary entrypoints (and CLI terminal backend crossterm) only (R67, OV-18)" },
+    ], reason = "OS signal handling belongs to binary entrypoints only (R67, OV-18)" },
     { crate = "tracing-subscriber", wrappers = [
         "template-press-cli",
     ], reason = "subscriber initialization belongs to binary crates only (R58, OV-18)" },

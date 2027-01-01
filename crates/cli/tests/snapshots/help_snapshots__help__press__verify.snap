@@ -12,5 +12,15 @@ Options:
           
           [default: .]
 
+  -o, --output <FORMAT>
+          Output format [default: text]
+
+          Possible values:
+          - text: Human-readable text
+          - json: Machine-readable JSON document
+
+      --json
+          Shorthand for `--output json`
+
   -h, --help
-          Print help
+          Print help (see a summary with '-h')

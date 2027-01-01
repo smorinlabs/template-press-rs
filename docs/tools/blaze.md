@@ -34,27 +34,16 @@ just blaze-run -- --version # Run `press` via Blaze (falls back to `cargo run` i
 ## Live Compatibility Matrix (`blaze 0.20261127.0`)
 
 Empirical probes recorded in `just blaze-status` show the exact surfaces where
-Blaze accelerates work today versus where Cargo / `bacon` remain required:
+Blaze accelerates work today versus where Cargo remains required:
 
-| Surface / Command                                         | Status (`blaze 0.20261127.0`)                                                 | Recommended Loop                             |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------- |
-| `blaze test -p template-press-core`                       | **PASS**                                                                      | Fast local domain unit-test loop             |
-| `blaze build -p template-press --bin press`               | **PASS**                                                                      | Fast local CLI binary rebuild                |
-| Workspace-wide `blaze check` / `blaze test`               | **Blocked** (`utoipa-axum 0.3.0` `routes!` macro in `crates/web`)             | Fall back to `cargo` / `just check`          |
-| `--features web`, `--features metrics`, `--features otel` | **Unsupported by CLI** (`blaze` rejects `--features`)                         | Use `cargo` / `bacon` (`just serve`)         |
-| `tests/http_adapter_boundary.rs`                          | **Blocked** (`async-lock` `easy_wrapper!` macro)                              | Use `just test --test http_adapter_boundary` |
-| Built-binary CLI / `insta` / `proptest` suites            | **Cargo-authoritative** (`ring` C objects & virtualized `CARGO_MANIFEST_DIR`) | Use `just test`                              |
+| Surface / Command                              | Status (`blaze 0.20261127.0`)                              | Recommended Loop                 |
+| ---------------------------------------------- | ---------------------------------------------------------- | -------------------------------- |
+| `blaze test -p template-press-core`            | **PASS**                                                   | Fast local domain unit-test loop |
+| `blaze build -p template-press --bin press`    | **PASS**                                                   | Fast local CLI binary rebuild    |
+| `--features`                                   | **Unsupported by CLI** (`blaze` rejects `--features`)      | Use `cargo`                      |
+| Built-binary CLI / `insta` / `proptest` suites | **Cargo-authoritative** (virtualized `CARGO_MANIFEST_DIR`) | Use `just test`                  |
 
 > [!NOTE]
-> Isolated crate probes show upstream `indexable-inc/blaze#598` (`utoipa-gen
-> 6.0.1`) and `indexable-inc/blaze#1826` (`metrics 0.24.6` +
-> `metrics-exporter-prometheus 0.18.3`) resolved in `v0.20261127.0`. Run
-> `just blaze-status` after upgrading Blaze to re-probe workspace and feature
-> compatibility live.
+> Run `just blaze-status` after upgrading Blaze to probe the workspace again.
 
-## Coexistence with `bacon`
-
-Use `blaze` for fast `crates/core` and `press` edit-compile loops and `bacon`
-(`bacon.toml`, `just serve`) for continuous Clippy and `crates/web` live-reload
-development. Always finish with `just check` before committing or opening a
-pull request.
+Always finish with `just check` before committing or opening a pull request.

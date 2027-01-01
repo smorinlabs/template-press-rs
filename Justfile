@@ -526,7 +526,7 @@ test-prepush:
 
 # Code-surface test targets (excludes the 9 feature-invariant repo-contract binaries so
 # cross-OS legs and the default-feature pass avoid compiling and linking skipped binaries).
-code_test_targets := "--lib --bins --test config_and_secrets_contract --test error_contract --test http_adapter_boundary --test ports_contract --test properties --test acceptance --test cli --test contracts --test help_snapshots --test press_cli --test telemetry_contract"
+code_test_targets := "--lib --bins --test properties --test acceptance --test cli --test contracts --test help_snapshots --test options --test press_cli --test telemetry_contract"
 
 # Run CI nextest suites across default code and all-features workspace including 1x repo contracts (ubuntu-latest)
 [group('test')]
@@ -556,11 +556,6 @@ test-docs-all-features:
 [group('test')]
 test-slow:
     cargo nextest run --locked --workspace --run-ignored only -E 'test(/(^|::)slow::/)'
-
-# Run ignored live tests only (R32 M5)
-[group('test')]
-test-live:
-    cargo nextest run --locked --workspace --run-ignored only -E 'test(/(^|::)live::/)'
 
 # Run all workspace tests including slow, live, and doc tests (R32 rev 3)
 [group('test')]
@@ -599,7 +594,7 @@ lib-check:
         tar -xzf "$archive" -C "$scratch"
     done
 
-    # 1. Downstream consumer with default features (http + config)
+    # 1. Downstream consumer with default features (config)
     mkdir -p "${scratch}/consumer-default/src"
     cp Cargo.lock "${scratch}/consumer-default/Cargo.lock"
     cat > "${scratch}/consumer-default/Cargo.toml" <<EOF
@@ -616,35 +611,18 @@ lib-check:
     template-press = { path = "${scratch}/template-press-${ver}" }
     EOF
     cat > "${scratch}/consumer-default/src/main.rs" <<'EOF'
-    use template_press::{
-        CreateProjectInput, HttpProjectsPort, Paths, ProjectQuery, Token, in_memory_service,
-        workspace_info,
-    };
+    use template_press::{load_rules, replace_token};
 
     fn main() {
-        let info = workspace_info();
-        assert_eq!(info.version, template_press::VERSION);
-        let svc = in_memory_service([]);
-        let created = svc
-            .create_project(&CreateProjectInput {
-                name: "smoke".to_owned(),
-                workspace: None,
-            })
-            .expect("create project");
-        assert_eq!(svc.list_projects(&ProjectQuery::default()).unwrap().len(), 1);
-        svc.delete_project(&created.id).expect("delete project");
-        let _port = HttpProjectsPort::new("http://127.0.0.1:1", Token::new("tok"));
-        let _paths = Paths::from_roots(
-            "/tmp/c".into(),
-            "/tmp/d".into(),
-            "/tmp/s".into(),
-            "/tmp/k".into(),
-        );
+        let renamed = replace_token("old_name", "package_name", "old_name", "new_name");
+        assert_eq!(renamed.expect("replace"), "new_name");
+        let rules = load_rules(std::path::Path::new(".")).expect("load rules");
+        assert!(rules.replace.is_empty());
     }
     EOF
     cargo run --offline --manifest-path "${scratch}/consumer-default/Cargo.toml" --target-dir "${target_dir}/lib-check"
 
-    # 2. Downstream consumer with default-features = false (minimal core + traits)
+    # 2. Downstream consumer with default-features = false (names, matching, and file safety only)
     mkdir -p "${scratch}/consumer-minimal/src"
     cp Cargo.lock "${scratch}/consumer-minimal/Cargo.lock"
     cat > "${scratch}/consumer-minimal/Cargo.toml" <<EOF
@@ -661,22 +639,11 @@ lib-check:
     template-press = { path = "${scratch}/template-press-${ver}" }
     EOF
     cat > "${scratch}/consumer-minimal/src/main.rs" <<'EOF'
-    use template_press::{CreateProjectInput, ErrorCode, ProjectQuery, in_memory_service};
+    use template_press::replace_token;
 
     fn main() {
-        let svc = in_memory_service([]);
-        let created = svc
-            .create_project(&CreateProjectInput {
-                name: "minimal".to_owned(),
-                workspace: None,
-            })
-            .expect("create project");
-        assert_eq!(svc.get_project(&created.id).unwrap().name, "minimal");
-        assert_eq!(
-            svc.get_project("missing").unwrap_err().error_code(),
-            ErrorCode::NotFound
-        );
-        assert_eq!(svc.list_projects(&ProjectQuery::default()).unwrap().len(), 1);
+        let renamed = replace_token("old_name", "package_name", "old_name", "new_name");
+        assert_eq!(renamed.expect("replace"), "new_name");
     }
     EOF
     cargo run --offline --manifest-path "${scratch}/consumer-minimal/Cargo.toml" --target-dir "${target_dir}/lib-check"
@@ -1183,8 +1150,6 @@ blaze-status:
             printf '  %-25s : PASS\n' "$label"
         elif grep -q "unknown flag \`--features\`" <<<"$out"; then
             printf '  %-25s : UNSUPPORTED BY CLI (blaze rejects --features; Cargo-authoritative)\n' "$label"
-        elif grep -q "crate :: routes" <<<"$out"; then
-            printf '  %-25s : BLOCKED (utoipa-axum routes! macro-call-failed in crates/web; Cargo-authoritative)\n' "$label"
         else
             local first_err
             first_err=$(grep -m1 "error" <<<"$out" || printf 'exit %d' "$rc")
@@ -1197,12 +1162,8 @@ blaze-status:
     probe_blaze "root library crate" check -p template-press
     echo ""
     echo "Upstream issue & feature policy (re-probed in P09 on blaze 0.20261127.0):"
-    echo "  #598 (utoipa-gen 6.0.1)   : RESOLVED in isolated probe; web crate check still blocked by utoipa-axum 0.3.0 routes! macro"
-    echo "  #1826 (metrics-util/prom) : RESOLVED in isolated probe (metrics 0.24.6 + metrics-exporter-prometheus 0.18.3 pass)"
-    echo "  otel (0.33 / t-otel 0.34) : PASS in isolated probe; CLI lacks --features so Cargo remains authoritative"
     echo "  core/library loop         : \`blaze test -p template-press-core\` and \`blaze build -p template-press-cli --bin press\` pass"
-    echo "  http_adapter_boundary     : Cargo-authoritative while blaze hits async-lock easy_wrapper! macro resolution"
-    echo "  cli binary/insta/proptest : Cargo-authoritative while blaze skips ring C objs and virtualizes CARGO_MANIFEST_DIR"
+    echo "  cli binary/insta/proptest : Cargo-authoritative while blaze virtualizes CARGO_MANIFEST_DIR"
 
 # Print official Blaze installer instructions and caveats (pass `apply` to run the installer)
 [group('blaze'), group('install')]
@@ -1218,7 +1179,6 @@ install-blaze mode="":
     echo "  - Supported platforms: macOS Apple Silicon (arm64) and Linux (x86_64 / arm64, glibc >= 2.34)."
     echo "  - Builds with Blaze's own pinned nightly toolchain (ignores rust-toolchain.toml and MSRV)."
     echo "  - Cargo remains authoritative for CI, MSRV, clippy, rustfmt, coverage, deny, and releases."
-    echo "  - Optional web/metrics features stay on Cargo while upstream #598 and #1826 remain open."
     if [ "{{mode}}" = "apply" ] || [ "{{mode}}" = "--apply" ]; then
         echo ""
         echo "Running official Blaze installer..."

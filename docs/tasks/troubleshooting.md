@@ -1,11 +1,11 @@
 # Troubleshooting
 
-Use the built-in diagnostic commands first to gather a redacted snapshot of your
-environment before filing an issue:
+Gather these details before filing an issue:
 
 ```bash
 just debug-info                 # System, Rust toolchain, and all pinned dev-tool versions
-press diagnostics --bundle --json  # Redacted CLI config & credential status bundle
+press version --json             # The version of press, its platform, and its compiler
+press verify --log-file=press.log  # A debug log. Read it before you share it
 ```
 
 ## Missing or Mismatched Dev Tools
@@ -50,7 +50,7 @@ Ensure `~/.local/bin` and `~/.cargo/bin` appear on your `PATH`.
 ## Blaze Local Accelerator Issues
 
 `blaze` is opt-in and builds with its own pinned nightly. If a Blaze invocation
-fails on `crates/web`, `--features`, or a missing toolchain manifest:
+fails on `--features` or a missing toolchain manifest:
 
 ```bash
 just blaze-status               # Shows live compatibility probes vs. Cargo
@@ -58,13 +58,11 @@ just check                      # Authoritative Cargo-backed verification
 ```
 
 See [Blaze Local Accelerator](../tools/blaze.md) for current upstream blocker
-details and when to use `blaze test -p template-press-core` vs. `bacon` /
+details and when to use `blaze test -p template-press-core` vs.
 `cargo`.
 
-## OpenAPI Snapshot or Packaging Drift
+## Packaging Drift
 
-- **OpenAPI test failed after route edit:** run `just export-openapi` and commit
-  `openapi/openapi.json`.
 - **Packed `.crate` guard failed (`R26`):** run `just check-packaging` to see
   the exact diff against `ci/expected-packed-files/` or
   `ci/expected-packaged-targets/`. If you intentionally added a source file,

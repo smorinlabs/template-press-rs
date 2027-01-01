@@ -7,8 +7,7 @@
 #   five targets (Linux and macOS on x64 and ARM64, plus Windows on x64),
 #   uploads them to the draft release (`create-release = false`), and undrafts it.
 # - `allow-dirty = ["ci"]` preserves our R08/R09/R20/zizmor-hardened `.github/workflows/release.yml`.
-# - `[dist.binaries]` restricts release archives to `press`; the optional `web`-gated
-#   `press-serve` binary ships via the container image (owner review-gate 1a-A override of R51).
+# - `[dist.binaries]` restricts release archives to `press`.
 
 [workspace]
 members = ["cargo:."]

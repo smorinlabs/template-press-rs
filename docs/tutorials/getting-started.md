@@ -1,40 +1,30 @@
 # Getting Started
 
-This tutorial walks through a fresh clone of `template-press`, verifying
-the full quality gate suite, running both `press` and `press-serve`, and
-optionally stamping a new downstream repository.
+This tutorial sets up a fresh clone of `template-press`, runs every check, and tries `press` on the
+repository itself. To use `press` on your own project, start with the README instead.
 
 ## 1. Prerequisites
 
-Supported developer platforms match the CI matrix (`ubuntu-latest` and
-`macos-latest`):
-
+- macOS or Linux
 - Git and Bash
-- A C linker (`xcode-select --install` on macOS, `build-essential` on Linux)
-- `curl` (used by `make bootstrap` to install `rustup` and `just` if absent)
+- A C linker (`xcode-select --install` on macOS, `build-essential` on Debian and Ubuntu)
+- `curl`, which `make bootstrap` uses to install `rustup` and `just` if they are missing
 
-## 2. Two-Level Bootstrap (`R42`)
+## 2. Set up
 
 ```bash
 git clone https://github.com/smorinlabs/template-press-rs.git
 cd template-press-rs
-
-# Level 1: verify/install base toolchain (rustup + just)
-make bootstrap
-
-# Level 2: activate rust-toolchain.toml, install pinned dev tools, wire lefthook hooks
-just setup
-
-# Verify every tool and rustup component is present
-just check-deps
+make bootstrap    # install rustup and just if needed
+just setup        # install the pinned tools and the Git hooks
+just check-deps   # confirm that every tool is there
 ```
 
 > [!TIP]
-> You can also open the repository in VS Code or GitHub Codespaces using the
-> image-only `.devcontainer/devcontainer.json` environment (`R44`), which runs
-> `rustup toolchain install`, `make bootstrap`, and `just setup` automatically.
+> You can also open the repository in VS Code or GitHub Codespaces with the
+> `.devcontainer/devcontainer.json` environment (`R44`), which runs these steps for you.
 
-## 3. Run the Full Quality Suite
+## 3. Run the checks
 
 ```bash
 just check
@@ -44,7 +34,7 @@ just check
 `check-files`, `security`, `check-hygiene`, `check-shell`, `lint`, `typecheck`,
 `test`, and `deny`).
 
-To verify the documentation build and strict rustdoc as well:
+Check the documentation too:
 
 ```bash
 just docs-build
@@ -52,58 +42,29 @@ just docs-check
 just docs-api
 ```
 
-## 4. Verify the Standalone Rust Library (`template-press`)
-
-The root crate is a standalone `[lib]`-only Rust library with zero CLI or web dependencies.
-Run the downstream consumer smoke check to pack `template-press-core` and
-`template-press`, extract them outside the workspace, and verify both default
-(`http`, `config`) and minimal (`--no-default-features`) consumption:
+## 4. Check the library
 
 ```bash
 just lib-check
 ```
 
-See [Library Reference](../reference/library-reference.md) for feature flags, dependency
-footprints, and API examples.
+This packs `template-press-core` and `template-press`, and builds small programs against the packed files, with
+and without default features. See the [Library Reference](../reference/library-reference.md).
 
-## 5. Exercise the CLI (`press`)
+## 5. Try `press`
+
+This repository is a template too, so `press` can check it:
 
 ```bash
 cargo run --bin press -- --version
-cargo run --bin press -- diagnostics --json
-cargo run --bin press -- config init --dry-run --yes
-cargo run --bin press -- project list --json
+cargo run --bin press -- check-tools --target .
+cargo run --bin press -- verify
 ```
 
-See [CLI Reference](../reference/cli-reference.md) for every flag, output
-format, config rung, and `RSLB###` error code.
+See the [CLI Reference](../reference/cli-reference.md) for every command and option.
 
-## 6. Run the Optional Web Service (`press-serve`)
+## 6. Next steps
 
-```bash
-just serve-once
-```
-
-In another terminal, probe liveness, readiness, and `/v1/projects`:
-
-```bash
-curl -s http://127.0.0.1:8000/healthz
-curl -s http://127.0.0.1:8000/readyz
-curl -s -X POST http://127.0.0.1:8000/v1/projects \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: tutorial-1" \
-  -d '{"name":"Demo","workspace":"Core"}'
-```
-
-For hot-reloading while editing `crates/web`, install `bacon` (`cargo binstall
---locked bacon`) and run `just serve`.
-
-## 7. Create Your Own Project from This Template
-
-To stamp a new Rust repository with your own crate, binary, owner, and package
-identity:
-
-1. Follow the [Bootstrap Skill Guide](../skills/new-rust-project.md) (or ask
-   Claude Code / Codex to _"create a new Rust project from template-press"_).
-2. Review the generated `press/press-receipt.toml` and complete the one-time
-   repository settings in [Project Setup Checklist](../PROJECT_SETUP.md).
+- [Development Workflow](../tasks/development-workflow.md) covers daily work.
+- [Rules Reference](../reference/rules-reference.md) explains `press/press-rules.toml`.
+- [Bootstrap Skill Guide](../skills/new-rust-project.md) covers creating a new project from this repository.

@@ -9,10 +9,8 @@ use std::process::Command;
 use assert_cmd::cargo::cargo_bin_cmd;
 use serde_json::Value;
 use tempfile::TempDir;
-use template_press::{Paths, git_hardening_args, resolve_target_path, scrubbed_git_env};
-use template_press_cli::{
-    CliRuntime, Exit, MapEnv, RecordingClipboard, ScriptedPrompter, TerminalState, execute_cli,
-};
+use template_press::{git_hardening_args, resolve_target_path, scrubbed_git_env};
+use template_press_cli::{CliRuntime, Exit, MapEnv, execute_cli};
 
 fn create_symlink(target: impl AsRef<Path>, link: &Path, is_dir: bool) -> std::io::Result<()> {
     let target = target.as_ref();
@@ -47,31 +45,14 @@ struct RunOut {
 
 fn run_in_process(cwd: &Path, args: &[&str]) -> RunOut {
     let env = MapEnv::default();
-    let paths = Paths::from_roots(
-        cwd.join(".cfg"),
-        cwd.join(".data"),
-        cwd.join(".state"),
-        cwd.join(".cache"),
-    );
-    let prompter = ScriptedPrompter::default();
-    let clipboard = RecordingClipboard::default();
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut rt = CliRuntime {
         env: &env,
         cwd: cwd.to_path_buf(),
-        paths,
-        terminal: TerminalState::default(),
-        stdin_token: None,
-        credential_store: None,
-        injected_port: None,
-        port_factory: None,
-        prompter: &prompter,
-        clipboard: &clipboard,
+        stderr_is_tty: false,
         stdout: &mut stdout,
         stderr: &mut stderr,
-        on_telemetry: None,
-        allow_spawn_pager: false,
     };
     let mut argv = vec![OsString::from("press")];
     argv.extend(args.iter().map(OsString::from));

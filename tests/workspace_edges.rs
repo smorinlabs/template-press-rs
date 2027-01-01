@@ -406,19 +406,7 @@ fn workspace_intra_edges_match_declared_topology() {
 #[test]
 fn root_external_dependencies_within_allowlist() {
     // Standalone root library normal dependencies only (OV-18): zero CLI, web, or OTel crates.
-    const ROOT_NORMAL_ALLOWLIST: &[&str] = &[
-        "apple-native-keyring-store",
-        "keyring-core",
-        "linux-keyutils-keyring-store",
-        "template-press-core",
-        "serde",
-        "serde_json",
-        "tracing",
-        "ureq",
-        "windows-native-keyring-store",
-        "zbus-secret-service-keyring-store",
-        "zeroize",
-    ];
+    const ROOT_NORMAL_ALLOWLIST: &[&str] = &["template-press-core"];
     const FORBIDDEN_CRATES: &[&str] = &[
         "anyhow",
         "arboard",
@@ -534,7 +522,7 @@ fn standalone_library_dependency_trees_contain_zero_cli_or_web_crates() {
             );
         }
         if extra_args == ["--no-default-features"] {
-            for opt_crate in ["ureq ", "toml ", "toml_edit ", "etcetera ", "keyring-core "] {
+            for opt_crate in ["toml ", "serde_json "] {
                 assert!(
                     !tree.contains(opt_crate),
                     "--no-default-features library tree must omit optional `{opt_crate}`:\n{tree}"
@@ -587,23 +575,18 @@ fn core_and_root_library_sources_contain_zero_cli_or_web_leaks() {
 fn core_external_dependencies_within_allowlist() {
     // Audited R## core dependencies only (R01, R02 F010, R48, R52, R53, R56, R57, R58, R67).
     const CORE_EXTERNAL_ALLOWLIST: &[&str] = &[
-        "etcetera",
-        "mockall",
         "regex",
         "rustix",
-        "secrecy",
         "serde",
         "serde_json",
         "sha2",
         "tempfile",
         "thiserror",
         "toml",
-        "toml_edit",
         "tracing",
         "unicode-normalization",
         "winapi-util",
         "winsafe",
-        "zeroize",
     ];
     const FORBIDDEN_FRAMEWORKS: &[&str] = &[
         "axum",
@@ -741,7 +724,7 @@ fn workspace_package_targets_and_publish_settings_match_ov18() {
         .get("features")
         .and_then(Json::as_object)
         .expect("features map");
-    for required_feat in ["default", "http", "config", "mock", "keychain"] {
+    for required_feat in ["default", "config"] {
         assert!(
             features.contains_key(required_feat),
             "root library missing expected feature `{required_feat}`"

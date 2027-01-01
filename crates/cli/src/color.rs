@@ -13,9 +13,10 @@ use std::env;
 use std::ffi::OsString;
 
 use anstream::ColorChoice;
-use template_press::ColorPreference;
 
-/// Read-only environment lookup seam keeping color, pager, spinner, and diagnostics pure.
+use crate::args::ColorArg;
+
+/// Read-only environment lookup seam keeping color and logging setup testable.
 pub trait EnvLookup: Send + Sync {
     /// Look up raw OS value of environment variable `key`.
     fn var_os(&self, key: &str) -> Option<OsString>;
@@ -108,25 +109,14 @@ impl EnvLookup for MapEnv {
 ///
 /// Returning [`ColorChoice::Auto`] delegates tiers 5–7 to `anstream::AutoStream` per stream.
 #[must_use]
-pub fn resolve_color(
-    flag: Option<ColorPreference>,
-    config: ColorPreference,
-    env: &dyn EnvLookup,
-) -> ColorChoice {
+pub fn resolve_color(flag: Option<ColorArg>, env: &dyn EnvLookup) -> ColorChoice {
     // Tier 1: per-invocation CLI flag.
     if let Some(pref) = flag {
         match pref {
-            ColorPreference::Always => return ColorChoice::Always,
-            ColorPreference::Never => return ColorChoice::Never,
-            ColorPreference::Auto => {}
+            ColorArg::Always => return ColorChoice::Always,
+            ColorArg::Never => return ColorChoice::Never,
+            ColorArg::Auto => {}
         }
-    }
-
-    // Tier 2: config-file key `[output].color`.
-    match config {
-        ColorPreference::Always => return ColorChoice::Always,
-        ColorPreference::Never => return ColorChoice::Never,
-        ColorPreference::Auto => {}
     }
 
     // Tier 3: NO_COLOR present and non-empty (empty string treated as unset per no-color.org).

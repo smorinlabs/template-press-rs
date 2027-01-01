@@ -102,24 +102,14 @@ Configure crates.io authentication:
 
 See [RELEASE.md](RELEASE.md) for the full release and dry-run sequence.
 
-## 6. Container registry (GHCR) visibility
-
-`.github/workflows/publish-container.yml` publishes multi-arch container images
-to **GHCR** (`ghcr.io/<owner>/<repo>`). After the first published tag:
-
-1. Open the package page under **Packages** on GitHub.
-2. Under **Package settings -> Danger Zone -> Change visibility**, switch the
-   package to **Public** if anonymous `docker pull` is intended (verified by the
-   anonymous-pull smoke check in `publish-container.yml`).
-
-## 7. GitHub Pages (documentation publishing)
+## 6. GitHub Pages (documentation publishing)
 
 If you publish documentation with GitHub Pages:
 
 1. Open **Settings -> Pages**.
 2. Set **Build and deployment -> Source** to **GitHub Actions**.
 
-## 8. Optional AI code review and audit triage credentials
+## 7. Optional AI code review and audit triage credentials
 
 All AI workflows skip cleanly when their credentials are absent:
 
@@ -131,7 +121,7 @@ All AI workflows skip cleanly when their credentials are absent:
 - **Codex review:** set `OPENAI_API_KEY`.
 - **Meta Muse audit triage:** set `META_MUSE_CI_API_KEY`.
 
-## 9. Optional Contributors Please automation
+## 8. Optional Contributors Please automation
 
 Template stamping removes the blueprint's contributor state and workflow so new
 repositories start clean. To opt in for your project:

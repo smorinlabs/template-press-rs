@@ -11,10 +11,8 @@ use std::process::Command;
 
 use serde_json::Value;
 use tempfile::TempDir;
-use template_press::{Paths, git_hardening_args, resolve_target_path, scrubbed_git_env};
-use template_press_cli::{
-    CliRuntime, Exit, MapEnv, RecordingClipboard, ScriptedPrompter, TerminalState, execute_cli,
-};
+use template_press::{git_hardening_args, resolve_target_path, scrubbed_git_env};
+use template_press_cli::{CliRuntime, Exit, MapEnv, execute_cli};
 
 struct RunOut {
     exit: Exit,
@@ -24,31 +22,14 @@ struct RunOut {
 
 fn run_press(cwd: &Path, args: &[&str]) -> RunOut {
     let env = MapEnv::default();
-    let paths = Paths::from_roots(
-        cwd.join(".cfg"),
-        cwd.join(".data"),
-        cwd.join(".state"),
-        cwd.join(".cache"),
-    );
-    let prompter = ScriptedPrompter::default();
-    let clipboard = RecordingClipboard::default();
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut rt = CliRuntime {
         env: &env,
         cwd: cwd.to_path_buf(),
-        paths,
-        terminal: TerminalState::default(),
-        stdin_token: None,
-        credential_store: None,
-        injected_port: None,
-        port_factory: None,
-        prompter: &prompter,
-        clipboard: &clipboard,
+        stderr_is_tty: false,
         stdout: &mut stdout,
         stderr: &mut stderr,
-        on_telemetry: None,
-        allow_spawn_pager: false,
     };
     let mut argv = vec![OsString::from("press")];
     argv.extend(args.iter().map(OsString::from));
@@ -1095,4 +1076,135 @@ command = ["git", "version"]
     assert_eq!(out.exit, Exit::Usage, "{} {}", out.stdout, out.stderr);
     assert!(out.stderr.contains("overlap"), "{}", out.stderr);
     assert!(!repo.join("press/press-receipt.toml").exists());
+}
+
+#[test]
+fn rust_workspace_with_named_program_and_removals_presses() {
+    let (_td, base) = canonical_tempdir();
+    let repo = base.join("repo");
+    init_repo(&repo, "demo-org", "demo-widget");
+    for (path, content) in [
+        (
+            "Cargo.toml",
+            r#"[workspace]
+resolver = "3"
+members = ["crates/core", "crates/cli"]
+
+[workspace.package]
+authors = ["Demo Author <demo@example.com>"]
+repository = "https://github.com/demo-org/demo-widget"
+"#,
+        ),
+        (
+            "crates/core/Cargo.toml",
+            r#"[package]
+name = "demo-widget-core"
+version = "0.1.0"
+authors.workspace = true
+
+[dependencies]
+serde = { version = "1" }
+"#,
+        ),
+        (
+            "crates/core/src/lib.rs",
+            r#"pub fn f() {}
+"#,
+        ),
+        (
+            "crates/cli/Cargo.toml",
+            r#"[package]
+name = "demo-widget"
+version = "0.1.0"
+authors.workspace = true
+
+[[bin]]
+name = "dw"
+path = "src/main.rs"
+
+[dependencies]
+demo-widget-core = { path = "../core" }
+"#,
+        ),
+        (
+            "crates/cli/src/main.rs",
+            r#"fn main() { demo_widget_core::f(); }
+"#,
+        ),
+        (
+            "docs/internal/a.md",
+            r#"demo-widget notes
+"#,
+        ),
+        (
+            "TEMPLATE.md",
+            r#"old
+"#,
+        ),
+        (
+            "press/press-source.toml",
+            r#"[identity]
+package_name = "demo_widget"
+repo_name = "demo-widget"
+app_name = "dw"
+author = "Demo Author"
+email = "demo@example.com"
+owner = "demo-org"
+
+[identity.cargo_names]
+core = "demo-widget-core"
+cli = "demo-widget"
+bin = "dw"
+"#,
+        ),
+        (
+            "press/press-rules.toml",
+            r#"[[remove]]
+file = "TEMPLATE.md"
+reason = "template only"
+
+[[remove]]
+dir = "docs/internal"
+reason = "template only"
+"#,
+        ),
+    ] {
+        write_file(&repo.join(path), content);
+    }
+    commit_all(&repo, "init");
+    write_file(
+        &base.join("answers.toml"),
+        r#"[answers]
+package_name = "acme_tool"
+repo_name = "acme-tool"
+app_name = "at"
+author = "Acme Author"
+email = "acme@example.com"
+owner = "acmelabs"
+
+[answers.cargo_names]
+core = "acme-tool-core"
+cli = "acme-tool"
+bin = "at"
+"#,
+    );
+
+    let args = ["rebrand", "--target", "repo", "--config", "answers.toml"];
+    let run = run_press(&base, &args);
+    assert_eq!(run.exit, Exit::Success, "{}{}", run.stdout, run.stderr);
+
+    let read = |path: &str| fs::read_to_string(repo.join(path)).expect("read pressed file");
+    let cli = read("crates/cli/Cargo.toml");
+    assert!(cli.contains("name = \"acme-tool\""), "{cli}");
+    assert!(cli.contains("name = \"at\""), "{cli}");
+    assert!(cli.contains("acme-tool-core = { path"), "{cli}");
+    let main = read("crates/cli/src/main.rs");
+    assert!(main.contains("acme_tool_core::f()"), "{main}");
+    let workspace = read("Cargo.toml");
+    assert!(
+        workspace.contains("Acme Author <acme@example.com>"),
+        "{workspace}"
+    );
+    assert!(!repo.join("TEMPLATE.md").exists());
+    assert!(!repo.join("docs/internal").exists());
 }

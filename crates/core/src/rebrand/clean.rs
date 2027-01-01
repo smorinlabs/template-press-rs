@@ -220,6 +220,7 @@ pub fn execute_clean(
     } else {
         cmd.stdin(Stdio::null());
     }
+    tracing::debug!(program, ?args, "running git clean");
     let mut child = cmd.spawn()?;
     if let Some(input) = stdin
         && let Some(mut handle) = child.stdin.take()

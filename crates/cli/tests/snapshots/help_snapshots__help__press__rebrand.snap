@@ -10,6 +10,9 @@ Options:
       --target <PATH>
           Path to the target Git repository
 
+      --config <PATH>
+          Answers TOML describing the new identity
+
       --source-config <PATH>
           Explicit source-identity TOML overriding `press/press-source.toml`
 

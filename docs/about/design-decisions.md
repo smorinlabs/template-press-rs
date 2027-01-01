@@ -7,6 +7,12 @@ with `R36` vacated)**, every approved override (`OV-02`–`OV-20` and owner
 review-gate rulings `1a-A`, `1b-A`, `1c-A`), and local edit-loop acceleration
 with `Blaze` and `bacon`.
 
+> [!NOTE]
+> This is a record of decisions as they were made. Version 7.0.0 removed the starter sample app: the
+> `project`, `config`, and `diagnostics` commands, the web service, the HTTP client, credential storage, and
+> the `RSLB` error codes. Decisions about those parts are history. See
+> [Workspace Architecture](architecture.md) for the current design.
+
 ## Governing Parameters
 
 Four repository-wide parameters are fixed at the root (`Cargo.toml`, `LICENSE`,

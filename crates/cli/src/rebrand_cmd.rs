@@ -64,6 +64,8 @@ pub(crate) struct RebrandOptions<'a> {
     pub allow_dirty: bool,
     pub diagnostics_json: bool,
     pub verbose: bool,
+    /// Send warnings to `stderr`, because `stdout` is hidden.
+    pub quiet: bool,
 }
 
 fn resolve_path(cwd: &Path, raw: &Path) -> PathBuf {
@@ -1035,6 +1037,7 @@ fn run_press_apply(
     rendered_rules: &[(ReplaceRule, String, String)],
     active_table: &SubstitutionTable,
     origin: &OriginDecision,
+    quiet: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Exit {
@@ -1284,7 +1287,8 @@ fn run_press_apply(
         mutation_incomplete = false;
 
         let _ = writeln!(stdout, "{}", report.render());
-        write_skipped_review(stdout, &report.skipped);
+        let review: &mut dyn Write = if quiet { &mut *stderr } else { &mut *stdout };
+        write_skipped_review(review, &report.skipped);
         let _ = writeln!(
             stdout,
             "verified: no identity leftovers. receipt: {}",
@@ -1664,7 +1668,12 @@ pub(crate) fn run_rebrand(
             let _ = writeln!(stdout, "{notice}");
         }
         for warning in render_origin_mismatch_warnings(&origin, &source, &dest, &found) {
-            let _ = writeln!(stdout, "{warning}");
+            let out: &mut dyn Write = if opts.quiet {
+                &mut *stderr
+            } else {
+                &mut *stdout
+            };
+            let _ = writeln!(out, "{warning}");
         }
         let _ = writeln!(stdout, "Platform: {}", selected.platform.as_str());
         let _ = writeln!(stdout, "{}", plan.render());
@@ -1692,10 +1701,20 @@ pub(crate) fn run_rebrand(
             let _ = writeln!(stdout, "{}", render_frozen_remove_plan(&removal_plan));
         }
         for warning in &plan.removal_warnings {
-            let _ = writeln!(stdout, "{warning}");
+            let out: &mut dyn Write = if opts.quiet {
+                &mut *stderr
+            } else {
+                &mut *stdout
+            };
+            let _ = writeln!(out, "{warning}");
         }
         for warning in &plan.prefix_warnings {
-            let _ = writeln!(stdout, "{warning}");
+            let out: &mut dyn Write = if opts.quiet {
+                &mut *stderr
+            } else {
+                &mut *stdout
+            };
+            let _ = writeln!(out, "{warning}");
         }
         if plan.stray_press_dirs.iter().any(|d| d == "press") {
             let action = if opts.dry_run { "would" } else { "will" };
@@ -1763,6 +1782,7 @@ pub(crate) fn run_rebrand(
             &plan.rendered_rules,
             active_table,
             &origin,
+            opts.quiet,
             stdout,
             stderr,
         ))
@@ -2019,6 +2039,7 @@ mod tests {
                 allow_dirty: false,
                 diagnostics_json: false,
                 verbose: false,
+                quiet: false,
             },
             &mut run_out,
             &mut run_err,
@@ -2115,6 +2136,7 @@ mod tests {
                 allow_dirty: false,
                 diagnostics_json: false,
                 verbose: false,
+                quiet: false,
             },
             &mut out2,
             &mut err2,

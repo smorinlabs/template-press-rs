@@ -34,9 +34,6 @@ and bare `<tool>` on `PATH` for standalone binaries.
 
 Optional specialized tools (installed on demand when needed):
 
-- `bacon 3.25.0` — live-reload watcher for `just serve` (`R69`)
-- `oasdiff v1.32.1` — OpenAPI breaking-change check for `just api-breaking` (`R71`)
-- `openapi-to-rust 0.17.0` — typed client generator for `just generate-client` (`R84`)
 - `blaze` — opt-in local edit-loop accelerator (`just install-blaze`)
 
 ## Verification Commands

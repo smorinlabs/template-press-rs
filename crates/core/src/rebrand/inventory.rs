@@ -292,6 +292,7 @@ pub(crate) fn run_git(
         cmd.arg("-c").arg(opt);
     }
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    tracing::trace!(?args, "running git");
 
     let output = if let Some(input) = stdin_bytes {
         cmd.stdin(Stdio::piped());
@@ -1648,7 +1649,13 @@ fn capture_candidate(target: &Path) -> Result<SurfaceSnapshot, SafetyError> {
 /// Capture two equal surface snapshots back-to-back or refuse a mutating target.
 pub fn capture_surface_snapshot(target: &Path) -> Result<SurfaceSnapshot, SafetyError> {
     let abs = resolve_path_non_strict(target)?;
-    capture_candidate(&abs)
+    let snapshot = capture_candidate(&abs)?;
+    tracing::debug!(
+        target_dir = %abs.display(),
+        entries = snapshot.entries.len(),
+        "listed the files Git can see"
+    );
+    Ok(snapshot)
 }
 
 /// Every Git-listed relative path, including tracked missing entries.

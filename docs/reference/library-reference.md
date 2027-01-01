@@ -1,114 +1,59 @@
-# Standalone Library Reference (`template-press`)
+# Library Reference (`template-press`)
 
-`template-press` (Rust target `template_press`) is a **standalone, runtime-agnostic
-Rust library crate** (`[lib]`-only) published independently of the `press` CLI (`crates/cli`)
-and the optional `press-serve` web service (`crates/web`).
-
-It carries **zero** CLI frameworks, terminal UI libraries, HTTP servers, async runtimes,
-`anyhow`, OpenTelemetry crates, or global `tracing-subscriber` initialization (`OV-18`).
-
-## Adding the Library
-
-Default features (`http` + `config`):
+`template-press` is the Rust library behind `press`. It has no command-line, async, or HTTP dependencies, and
+it never prints, exits the process, or installs a log subscriber. The `press` program is a separate crate,
+`template-press-cli`.
 
 ```bash
 cargo add template-press
 ```
 
-Minimal domain-only footprint (no HTTP client, no TOML/XDG config crates):
+## Features
+
+| Feature  | Default | What it adds                                             |
+| -------- | ------- | -------------------------------------------------------- |
+| `config` | yes     | The rename engine, and the TOML and JSON files it reads. |
+
+Without `config`, only the identity, name-matching, and filesystem safety code is built:
 
 ```bash
 cargo add template-press --no-default-features
 ```
 
-Select individual features explicitly:
+## Examples
 
-```toml
-[dependencies]
-template-press = { version = "0.1", default-features = false, features = ["http"] }
-```
-
-## Cargo Feature Matrix
-
-Measured unique normal dependency counts (`cargo tree -e normal --prefix none`):
-
-| Crate & Feature Configuration                | Normal Crates | Included Capabilities                                                                                                                                                                                 |
-| -------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `template-press --no-default-features`       | **17**        | Domain models (`Project`, `ProjectQuery`), `ProjectsPort`, `ProjectsService`, `InMemoryProjectsPort`, `RecordingPort`, `ErrorCode`, `DomainError`, `Token`, `InMemoryCredentialStore`, `Diagnostics`. |
-| `template-press` (default: `http`, `config`) | **56**        | Adds synchronous `HttpProjectsPort` (`ureq`, `HeaderInjector`), XDG `Paths`, layered TOML config (`load_config`, `set_config_value`), `FileCredentialStore`.                                          |
-| `template-press --features mock`             | —             | Enables `mockall::automock` (`MockProjectsPort`) for unit tests (opt-in dev/test).                                                                                                                    |
-| `template-press --features keychain`         | —             | Enables `KeychainCredentialStore` backed by the OS native keyring (`keyring-core`).                                                                                                                   |
-| `template-press --all-features`              | **74**        | `http`, `config`, `mock`, and `keychain` (still zero CLI, web, Tokio, or OTel).                                                                                                                       |
-| `template-press-core --no-default-features`  | **16**        | Pure domain models, ports, errors, and secrets directly from the core crate.                                                                                                                          |
-
-## Quick Usage Examples
-
-### Minimal In-Memory Domain Service (`--no-default-features`)
+Replace a name in text. Only whole names are replaced:
 
 ```rust
-use template_press::{
-    CreateProjectInput, ErrorCode, ProjectQuery, in_memory_service,
-};
+use template_press::replace_token;
 
-let service = in_memory_service([]);
-let created = service.create_project(&CreateProjectInput {
-    name: "Core Library".to_owned(),
-    workspace: Some("platform".to_owned()),
-})?;
+let renamed = replace_token("import demo_widget", "package_name", "demo_widget", "acme")?;
+assert_eq!(renamed, "import acme");
 
-let all = service.list_projects(&ProjectQuery::default())?;
-assert_eq!(all.len(), 1);
-assert_eq!(all[0].id, created.id);
-
-let err = service.get_project("missing").unwrap_err();
-assert_eq!(err.error_code(), ErrorCode::NotFound);
+let kept = replace_token("demo_widgets", "package_name", "demo_widget", "acme")?;
+assert_eq!(kept, "demo_widgets");
+# Ok::<(), template_press::ValidationError>(())
 ```
 
-### Synchronous HTTP Client & Custom Header Injection (`http` feature)
-
-`HttpProjectsPort` uses a shared synchronous `ureq::Agent` and maps HTTP `404` on by-id reads
-to `Ok(None)` (`R03`, `R05`). Callers that want distributed trace propagation (such as W3C
-`traceparent`) or tenant headers can attach a [`HeaderInjector`] callback without coupling the
-library to OpenTelemetry:
+Read a template's rules (needs `config`):
 
 ```rust
-use std::sync::Arc;
-use template_press::{HttpProjectsPort, ProjectsService, Token};
+use std::path::Path;
+use template_press::load_rules;
 
-let port = HttpProjectsPort::new("https://api.example.com", Token::new("sk_live_..."))
-    .with_header_injector(Arc::new(|| {
-        vec![("x-request-source".to_owned(), "my-service".to_owned())]
-    }));
-let service = ProjectsService::new(port);
+let rules = load_rules(Path::new("./my-template"))?;
+println!("{} protected names", rules.keep_names.len());
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-### Layered Configuration & Secret Policy (`config` feature)
+The full API is on [docs.rs](https://docs.rs/template-press).
 
-- `Paths::resolve()` computes XDG `config`, `data`, `state`, and `cache` directories without
-  touching the filesystem (`R57`).
-- `load_config(&ConfigDiscoveryInputs { ... })` merges system, user, and ancestor project TOML
-  layers recursively with provenance-aware tolerance (`R54`, `R55`).
-- `set_config_value(path, key, value)` performs comment-preserving atomic `0600` TOML updates
-  while refusing secret keys (`ErrorCode::ProhibitedSecretChannel`, `R52`, `R56`).
-- `FileCredentialStore` and `resolve_token(&TokenResolutionInputs { ... })` isolate credentials
-  in `0600` storage wrapped in `secrecy::SecretString` / `zeroize` (`R56`).
+## What you can rely on
 
-## Stability, SemVer & Public API Guarantees (`R04`, `OV-18`)
-
-- **Curated facade (`src/lib.rs`):** All internal modules are private and explicitly re-exported
-  at the crate root. `unreachable_pub`, `private_interfaces`, `private_bounds`, and
-  `missing_docs` are compile-time errors (`deny`).
-- **Safe-code guarantee (`R06`):** `unsafe_code = "forbid"` is enforced workspace-wide.
-- **No subscriber hijacking (`R58`):** The library emits `tracing` spans/events only and never
-  installs a global subscriber or depends on `tracing-subscriber`.
-- **No process termination (`R67`):** The library returns typed `thiserror` errors
-  (`DomainError`, `PortError`, `ConfigError`, `AuthError`) carrying append-only `ErrorCode`
-  tokens (`RSLB000`–`RSLB903`) and never calls `std::process::exit`.
-- **Automated API & consumer verification:**
-  - `cargo-semver-checks` guards both `template-press-core` and `template-press` on
-    pull requests (`ci.yml`) and release tags (`publish.yml`).
-  - `just lib-check` (and CI `install-smoke`) packs the `.crate` archives, unpacks them outside
-    the repository, and compiles/runs downstream consumers with default features,
-    `default-features = false`, and a negative private-module visibility check.
-  - Both published library crates declare `[package.metadata.docs.rs] all-features = true` so
-    docs.rs renders the complete feature-annotated API reference.
+- **Public API:** every module is private, and the public items are re-exported from the crate root. The
+  build fails on a public item that has no documentation or cannot be reached.
+- **No unsafe code:** `unsafe_code = "forbid"` applies to the whole workspace.
+- **Errors:** functions return typed errors, such as `ValidationError` and `PressConfigError`.
+- **Logs:** the library emits `tracing` events. They go nowhere until your program installs a subscriber.
+- **Checks:** `cargo-semver-checks` guards the public API of both library crates. `just lib-check` packs them
+  and builds small programs against the packed files.
