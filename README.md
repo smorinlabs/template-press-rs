@@ -37,6 +37,8 @@ Template Press starts from the real names instead:
 - **Mistakes stop the run.** `press` scans the result for the old names, including other spellings such
   as `AcmeWidget` and binary files. If it finds any, it exits with an error and does not write its
   success receipt.
+- **Names that cannot work are refused early.** `press` tries your names in a private copy before it
+  changes your files.
 - **You can test the template in CI.** `press verify` gives a private copy a made-up identity and
   reports any old names that survive.
 - **Nothing is hidden.** `--dry-run` lists every planned change without touching your files.

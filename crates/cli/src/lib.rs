@@ -31,6 +31,7 @@ mod old_names;
 mod output;
 mod paths;
 mod rebrand_cmd;
+mod rehearsal;
 mod telemetry;
 mod verify_cmd;
 

@@ -169,6 +169,14 @@ dw = "demo_widget.cli:main"
     repo
 }
 
+/// Remove the display name from the text, for tests that do not declare one.
+fn remove_display_name(repo: &Path) {
+    for file in ["README.md", "src/demo_widget/__init__.py"] {
+        let text = fs::read_to_string(repo.join(file)).expect("read");
+        fs::write(repo.join(file), text.replace("Demo Widget", "A")).expect("write");
+    }
+}
+
 #[test]
 fn check_tools_and_reserved_provision_status_commands() {
     let (_td, base) = canonical_tempdir();
@@ -639,6 +647,7 @@ command = {gen2_cmd}
     // 6. Discovery flow (--accept-discovery) when no source-config exists.
     let disc_repo = make_python_template(&base, "disc_repo");
     fs::remove_file(disc_repo.join("press/press-source.toml")).expect("rm src");
+    remove_display_name(&disc_repo);
     git(&disc_repo, &["add", "-A"]);
     git(&disc_repo, &["commit", "-q", "-m", "drop source-config"]);
     let answers_nodisp = base.join("answers_nodisp.toml");
@@ -975,6 +984,7 @@ fn rebrand_covers_node_cargo_discovery_dirty_failures_leaks_and_stray_press() {
 }"#,
     )
     .expect("pkg");
+    fs::write(node_repo.join("README.md"), "Set demo_cli first.\n").expect("readme");
     git(&node_repo, &["add", "-A"]);
     git(&node_repo, &["commit", "-q", "-m", "init"]);
     let node_ans = base.join("node_ans.toml");
@@ -1177,13 +1187,29 @@ expect = "1.0.0"
         ],
     );
     assert_eq!(l_out.exit, Exit::Runtime);
+    assert!(l_out.stderr.contains("keep_dir/leak.txt"));
+    assert!(l_out.stderr.contains("nothing written"));
+    assert!(!leak_repo.join("press/press-receipt.toml").exists());
+
+    // The same project without the leak can be pressed, and the origin notice is printed.
+    fs::write(leak_repo.join("keep_dir/leak.txt"), "plain\n").expect("fix leak");
+    git(&leak_repo, &["commit", "-q", "-am", "fix leak"]);
+    let fixed = run_in_process(
+        &base,
+        &[
+            "rebrand",
+            "--target",
+            &leak_repo.to_string_lossy(),
+            "--config",
+            &ans.to_string_lossy(),
+        ],
+    );
+    assert_eq!(fixed.exit, Exit::Success, "stderr: {}", fixed.stderr);
     assert!(
-        l_out
+        fixed
             .stdout
             .contains("origin already names the destination")
     );
-    assert!(l_out.stderr.contains("source-identity leftover"));
-    assert!(!leak_repo.join("press/press-receipt.toml").exists());
 
     // 8. Identical source == dest WITHOUT receipt -> interrupted-press restore hint.
     let same_repo = make_python_template(&base, "same_repo");
@@ -1343,6 +1369,7 @@ path = "src/main.rs"
     // 4. Polyglot Python + Node discovery hits distinct_bins + npm_name (1 bin -> dry-run ok; 2 bins -> refusal).
     let poly = make_python_template(&base, "poly_disc");
     fs::remove_file(poly.join("press/press-source.toml")).expect("rm src");
+    remove_display_name(&poly);
     fs::write(
         poly.join("press/press-rules.toml"),
         "[rules]\nlanguages = [\"python\", \"node\"]\n",
@@ -1600,14 +1627,29 @@ display_name = "Acme Tool"
         vg_out.stdout,
         vg_out.stderr
     );
-    assert!(vg_out.stdout.contains("prior receipt invalidated"));
+    assert!(vg_out.stderr.contains("nothing written"));
+    assert!(vgate.join("press/press-receipt.toml").exists());
+
+    let other_ans = base.join("other_ans.toml");
+    write_answers_toml(&other_ans, "display_name = \"Acme Tool\"\n");
+    let forced = run_in_process(
+        &base,
+        &[
+            "rebrand",
+            "--target",
+            &vgate.to_string_lossy(),
+            "--config",
+            &other_ans.to_string_lossy(),
+            "--force",
+        ],
+    );
+    assert_eq!(forced.exit, Exit::Success, "stderr: {}", forced.stderr);
+    assert!(forced.stdout.contains("prior receipt invalidated"));
     assert!(
-        vg_out
+        forced
             .stdout
             .contains("Kept names (keep_names): demo_widget_kept")
     );
-    assert!(vg_out.stderr.contains("press verify would fail"));
-    assert!(!vgate.join("press/press-receipt.toml").exists());
 }
 
 #[test]

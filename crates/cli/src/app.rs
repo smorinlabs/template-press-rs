@@ -6,6 +6,8 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Instant;
 
+use template_press::RuleCheckMode;
+
 use crate::args::{
     ColorArg, Command, GlobalArgs, ParseShortCircuit, ParsedCli, generate_completion, parse_cli,
 };
@@ -209,6 +211,7 @@ fn dispatch(
                 diagnostics_json,
                 verbose: global.verbose > 0,
                 quiet: global.quiet,
+                rule_mode: RuleCheckMode::Press,
             };
             run_command(rt, global.quiet, dry_run, |out, err| {
                 run_rebrand(&cwd, &opts, out, err)

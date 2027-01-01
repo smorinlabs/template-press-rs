@@ -19,5 +19,6 @@ src/old_names.rs
 src/output.rs
 src/paths.rs
 src/rebrand_cmd.rs
+src/rehearsal.rs
 src/telemetry.rs
 src/verify_cmd.rs

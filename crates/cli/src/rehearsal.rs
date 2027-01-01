@@ -1,0 +1,240 @@
+//! Try a press in a private copy before the project is written.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use anyhow::Result;
+use template_press::{
+    ApplyOptions, FsyncPolicy, Identity, OriginDecision, OwnedSandbox, ReceiptData, RemovalPlan,
+    ResetRule, RuleCheckMode, Rules, SurfaceSnapshot, apply_resets, apply_with_options,
+    build_plan_with_snapshot, capture_surface_snapshot, make_sandbox_with_options,
+    removal_receipt_metadata, toml_string, translate_path, translate_removal_plan, write_receipt,
+};
+
+use crate::exit::Exit;
+use crate::old_names::OldNameSearch;
+use crate::rebrand_cmd::{RebrandOptions, prepare_pressed_copy, run_rebrand};
+use crate::verify_cmd::{ABSENT, DISPLAY_NAME_ABSENT, restage_sandbox, run_verify};
+
+/// A planned press.
+pub(crate) struct Rehearsal<'a> {
+    pub(crate) target: &'a Path,
+    pub(crate) snapshot: &'a SurfaceSnapshot,
+    pub(crate) source: &'a Identity,
+    pub(crate) dest: &'a Identity,
+    pub(crate) rules: &'a Rules,
+    pub(crate) effective_rules: &'a Rules,
+    pub(crate) removal_plan: &'a RemovalPlan,
+    pub(crate) previously_removed: &'a BTreeMap<String, String>,
+    pub(crate) resets: &'a [(ResetRule, String)],
+    pub(crate) origin: &'a OriginDecision,
+}
+
+/// Why the last checks would refuse the pressed project.
+pub(crate) struct Problem {
+    pub(crate) message: String,
+    /// The commands in the rules did not run, and one of them may fix this.
+    pub(crate) may_be_fixed: bool,
+}
+
+impl Rehearsal<'_> {
+    /// Press a private copy, and return why the last checks would refuse the result.
+    ///
+    /// The commands of the rules do not run, so a name in a file that they change is not a reason.
+    pub(crate) fn problem(&self) -> Result<Option<Problem>> {
+        // A template can remove most of its files, so first try without them. The missing files can
+        // also cause a problem of their own, so only a full copy can show a real one.
+        let removed: BTreeSet<&str> = self
+            .removal_plan
+            .members()
+            .into_iter()
+            .map(|m| &*m.file)
+            .collect();
+        if !removed.is_empty() {
+            let mut kept = self.snapshot.clone();
+            kept.entries
+                .retain(|entry| !removed.contains(&*entry.rel_posix()));
+            if let Ok(None) = self.problem_in_copy(&kept) {
+                return Ok(None);
+            }
+        }
+        self.problem_in_copy(self.snapshot)
+    }
+
+    fn problem_in_copy(&self, files: &SurfaceSnapshot) -> Result<Option<Problem>> {
+        let owned = OwnedSandbox::new(Some(self.target))?;
+        let fsync = FsyncPolicy::SkipSync;
+        let copy = make_sandbox_with_options(self.target, owned.path(), fsync, Some(files))?.path;
+        let plan = build_plan_with_snapshot(
+            &copy,
+            self.source,
+            self.dest,
+            self.effective_rules,
+            Some(&capture_surface_snapshot(&copy)?),
+        )?;
+        let _ = apply_resets(&copy, self.resets)?;
+        let report = apply_with_options(
+            &copy,
+            self.source,
+            self.dest,
+            self.rules,
+            ApplyOptions {
+                allow_unsafe_rename: false,
+                rename_preflight: None,
+                table: plan.table.as_ref(),
+                fsync,
+            },
+        )?;
+        let renamed: BTreeMap<String, String> = report.renamed.iter().cloned().collect();
+        for member in translate_removal_plan(self.removal_plan, &renamed)?.members() {
+            let path = copy.join(&member.current_file);
+            if std::fs::symlink_metadata(&path).is_ok() {
+                std::fs::remove_file(path)?;
+            }
+        }
+        restage_sandbox(&copy)?;
+        let unfinished = self.files_that_commands_change(&renamed)?;
+
+        let mut found = OldNameSearch::prepare(self.target)?.run(
+            &copy,
+            self.source,
+            self.dest,
+            self.rules,
+            &report.renamed,
+        )?;
+        found
+            .leftovers
+            .retain(|finding| !is_unfinished(&finding.path, &unfinished));
+        let mut message = Vec::new();
+        if !found.leftovers.is_empty() {
+            found.write(self.source, &mut message);
+            return Ok(Some(Problem {
+                message: String::from_utf8_lossy(&message).into_owned(),
+                may_be_fixed: false,
+            }));
+        }
+
+        let removals = translate_removal_plan(self.removal_plan, &renamed)?;
+        let removed = removals
+            .members()
+            .into_iter()
+            .map(|m| m.current_file.clone())
+            .collect();
+        let (removals, remove_dirs) =
+            removal_receipt_metadata(&removals, self.previously_removed, Some(&removed))?;
+        prepare_pressed_copy(&copy, self.dest, &|root| {
+            let data = ReceiptData {
+                regenerations: &[],
+                regenerate_dirs: &[],
+                resets: &[],
+                removals: &removals,
+                exempt: &[],
+                edits: &[],
+                platform: None,
+                origin: Some(self.origin),
+                clean: &[],
+                remove_dirs: &remove_dirs,
+                keep_names: &self.rules.keep_names,
+            };
+            write_receipt(root, self.source, self.dest, &report, &data)
+        })?;
+        let mut json = Vec::new();
+        if run_verify(&copy, &copy, true, false, &mut json, &mut message) == Exit::Success
+            || only_unfinished(&json, &unfinished)
+        {
+            return Ok(None);
+        }
+        // The JSON run leaves out the list of findings.
+        message.clear();
+        let _ = run_verify(&copy, &copy, false, false, &mut json, &mut message);
+        let message = String::from_utf8_lossy(&message).into_owned();
+        Ok(Some(Problem {
+            may_be_fixed: a_command_may_fix(&message, &unfinished),
+            message,
+        }))
+    }
+
+    fn files_that_commands_change(
+        &self,
+        renamed: &BTreeMap<String, String>,
+    ) -> Result<BTreeSet<String>> {
+        let edits = self.rules.edit.iter().map(|r| &r.file);
+        let outputs = self.rules.regenerate.iter().map(|r| &r.file);
+        edits
+            .chain(outputs)
+            .map(|file| Ok(translate_path(file, renamed)?))
+            .collect()
+    }
+}
+
+/// Whether a command writes `path`, or a folder above it.
+fn is_unfinished(path: &str, unfinished: &BTreeSet<String>) -> bool {
+    Path::new(path)
+        .ancestors()
+        .any(|p| p.to_str().is_some_and(|p| unfinished.contains(p)))
+}
+
+/// Whether the check failed on something that a command can still write: a new name that is nowhere
+/// yet, or the names in a manifest.
+fn a_command_may_fix(message: &str, unfinished: &BTreeSet<String>) -> bool {
+    let missing_name = message.contains(ABSENT) || message.contains(DISPLAY_NAME_ABSENT);
+    let manifest = |path: &String| {
+        ["pyproject.toml", "package.json", "Cargo.toml"]
+            .iter()
+            .any(|name| path.rsplit('/').next() == Some(name))
+    };
+    (missing_name && !unfinished.is_empty()) || unfinished.iter().any(manifest)
+}
+
+/// Whether the findings of a failed `press verify --json` are all in `unfinished` files.
+fn only_unfinished(json: &[u8], unfinished: &BTreeSet<String>) -> bool {
+    let Ok(data) = serde_json::from_slice::<serde_json::Value>(json) else {
+        return false;
+    };
+    let list = |key: &str| data[key].as_array().cloned().unwrap_or_default();
+    let findings = [list("surviving"), list("undeclared_names")].concat();
+    !findings.is_empty()
+        && list("unavailable_submodules").is_empty()
+        && data["equal_fields_collision"].is_null()
+        && findings
+            .iter()
+            .all(|f| f["path"].as_str().is_some_and(|p| unfinished.contains(p)))
+}
+
+/// Run `press rebrand --dry-run` with made-up names, and return the error if it refuses them.
+pub(crate) fn dry_run_problem(target: &Path, names: &Identity) -> Result<Option<String>> {
+    let dir = OwnedSandbox::new(Some(target))?;
+    let answers = dir.path().join("answers.toml");
+    let lines: Vec<String> = names
+        .as_prompted_fields()
+        .into_iter()
+        .map(|(key, value)| format!("{key} = {}\n", toml_string(&value)))
+        .collect();
+    std::fs::write(&answers, format!("[answers]\n{}", lines.concat()))?;
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let exit = run_rebrand(
+        target,
+        &RebrandOptions {
+            target,
+            answers_config: Some(&answers),
+            source_config: None,
+            accept_discovery: false,
+            accept_origin_mismatch: true,
+            dry_run: true,
+            force: false,
+            allow_dirty: true,
+            diagnostics_json: false,
+            verbose: false,
+            quiet: true,
+            rule_mode: RuleCheckMode::Verify,
+        },
+        &mut stdout,
+        &mut stderr,
+    );
+    if exit == Exit::Success {
+        return Ok(None);
+    }
+    let text = String::from_utf8_lossy(&stderr);
+    let error = text.find("error: ").map_or("", |start| &text[start..]);
+    Ok(Some(error.trim_end().to_owned()))
+}
