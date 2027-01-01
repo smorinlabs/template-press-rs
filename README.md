@@ -1,148 +1,332 @@
-# `template-press` (`press`)
+# Template Press
 
-Template Press is a Rust port of [`smorinlabs/template-press`](https://github.com/smorinlabs/template-press).
-The original port targeted Python 5.0.0. [The porting ledger](PORTING.md) tracks subsequent changes
-and differences in verification behavior.
+[![PyPI](https://img.shields.io/pypi/v/template-press.svg)](https://pypi.org/project/template-press/)
+[![npm](https://img.shields.io/npm/v/template-press.svg)](https://www.npmjs.com/package/template-press)
+[![crates.io](https://img.shields.io/crates/v/template-press-cli.svg)](https://crates.io/crates/template-press-cli)
+[![CI](https://github.com/smorinlabs/template-press-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/smorinlabs/template-press-rs/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-## Features
+**Turn any working repository into a template. No placeholders required.**
 
-- **`press rebrand`** — Stamps a target Git repository from a committed `press/press-source.toml`
-  (or `--accept-discovery`) toward `[answers]` in `--config ANSWERS.toml`, executing `[[reset]]`,
-  content/path rewrites, `[[remove]]` (files and frozen directories), `[[edit]]`, `[[regenerate]]`,
-  inline leak detection, and a post-apply private-sandbox `verify` gate before writing
-  `press/press-receipt.toml`.
-- **`press verify`** — Hermetic self-press leak check inside an owned, torn-down sandbox with
-  deterministic SHA-256 synthetic destination identities, source-anchored `[[verify.ignore]]`,
-  E8 untracked `.gitignore` near-miss hints, and machine-readable `--json` output.
-- **`press clean`** — Standalone declared cleanup of exact ignored files and Git directories
-  (`--show` preview supported).
-- **`press check-tools`** — Verifies executables declared in `press/press-rules.toml` are
-  present on `PATH`.
-- **Standalone library crate (`template-press`)** — Exposes the full zero-`unsafe` rebranding,
-  verification, safety, and Git surface inventory engine for embedding in Rust tooling across
-  Linux, macOS, and Windows.
+Template Press gives a copy of your repository a new identity. Its `press` command changes the
+package, repository, and command names, along with the author, email, and GitHub owner. It renames
+the matching files and folders, then checks its own work before reporting success.
 
-## Benchmarks
+Your template stays a normal project: you can build it, test it, and ship it like any other.
 
-Full methodology, Track A (`v1-parity`) vs. Track B (`v1-opt`) ablations, `git` subprocess
-attribution, CI comparisons, and Windows support analysis live in
-[docs/benchmarks/python-vs-rust-report.md](docs/benchmarks/python-vs-rust-report.md).
+```bash
+uvx --from "template-press>=6.1.0" press rebrand --target ./my-new-project \
+  --config press-answers.toml --accept-discovery --dry-run
+```
 
-| Workload                                      | Tracked Files | Python `v5.0.0` | Rust `press` |  Speedup |
-| --------------------------------------------- | ------------: | --------------: | -----------: | -------: |
-| `verify rs-launch-blueprint`                  |         9,750 |         120.93s |   **12.60s** | **9.6×** |
-| `verify template-press`                       |           290 |          13.41s |    **2.59s** | **5.2×** |
-| `verify py-launch-blueprint`                  |           354 |           6.15s |    **1.54s** | **4.0×** |
-| `verify ts-launch-blueprint`                  |           377 |           6.17s |    **1.59s** | **3.9×** |
-| `rebrand --dry-run` (`py-launch-blueprint`)   |           354 |           6.23s |    **2.02s** | **3.1×** |
-| `rebrand` (101-file repo, full POSIX `fsync`) |           101 |           4.11s |    **2.51s** | **1.6×** |
+This is the second generation of Template Press. It is rewritten in Rust and
+[6 to 10 times faster](#the-second-generation) than the original
+on the repositories we measured.
+
+## Why Template Press
+
+Most template tools ask you to replace real names with placeholders such as
+`{{ cookiecutter.project_slug }}`. The template then stops being a project you can run directly.
+You have to generate a copy before you can find out whether it still works.
+
+Template Press starts from the real names instead:
+
+- **Your template keeps working.** Your editor, tests, and CI run on the template itself.
+- **An existing repository is enough.** There is no conversion step. `press` reads the current names
+  from `pyproject.toml`, `package.json`, `Cargo.toml`, and the Git remote.
+- **Mistakes stop the run.** `press` scans the result for the old names. If it finds any, it exits
+  with an error and does not write its success receipt.
+- **You can test the template in CI.** `press verify` gives a private copy a made-up identity and
+  reports any old names that survive.
+- **Nothing is hidden.** `--dry-run` lists every planned change without touching your files.
+
+## How it compares
+
+|                                        | Template Press               | [Cookiecutter]                    | [Copier]                          | [GitHub template repository][gh] |
+| -------------------------------------- | ---------------------------- | --------------------------------- | --------------------------------- | -------------------------------- |
+| **What a template is**                 | A normal, working repository | A folder with placeholders        | A folder with placeholders        | A normal, working repository     |
+| **Changes names for you**              | Yes                          | Yes, where you added placeholders | Yes, where you added placeholders | No, it copies files as they are  |
+| **Scans the result for old names**     | Yes                          | No                                | No                                | No                               |
+| **Asks questions interactively**       | No, it reads an answers file | Yes                               | Yes                               | No                               |
+| **Optional features based on answers** | No                           | Yes                               | Yes                               | No                               |
+| **Updates projects made earlier**      | No                           | No, but [Cruft] adds this         | Yes                               | No                               |
+| **Project types**                      | Any; finds names in 3 types  | Any                               | Any                               | Any                              |
+
+**Choose Template Press** when you have a real project and want to start new ones from it. It finds the
+names in Python, Node, and Rust projects itself; for other types, you list them in a file.
+
+**Choose Copier** when generated projects must keep receiving template updates. **Choose Cookiecutter**
+when you want prompts, optional features, or one of its many existing templates.
+
+Template Press also works well with GitHub template repositories: GitHub makes the copy, and `press`
+gives it a new identity.
+
+[Cookiecutter]: https://cookiecutter.readthedocs.io/
+[Copier]: https://copier.readthedocs.io/en/stable/comparisons/
+[Cruft]: https://cruft.github.io/cruft/
+[gh]: https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-repository-from-a-template
+
+## The second generation
+
+The [first generation](https://github.com/smorinlabs/template-press) was written in Python and ended
+at version 5.0.0. Version 6 is a Rust rewrite under the same package name.
+
+| Task                                  | Files | Python 5.0.0 | Rust 6.1.0 |  Speedup |
+| ------------------------------------- | ----: | -----------: | ---------: | -------: |
+| Test a template with `press verify`   | 9,905 |      119.3 s |     12.0 s |  **10×** |
+| Preview a rebrand with `--dry-run`    |   378 |        7.0 s |      1.0 s |   **7×** |
+| Test a template with `press verify`   |   378 |        7.2 s |      1.3 s | **5.7×** |
+| Start the program (`press --version`) |       |        61 ms |       4 ms |  **15×** |
+
+These are median times on an Apple M4 Pro. See
+[how they were measured](https://github.com/smorinlabs/template-press-rs/blob/main/docs/benchmarks/python-vs-rust-report.md#python-500-and-rust-610).
+
+What else changed:
+
+- **No Python needed.** You get one native program from PyPI, npm, Cargo, or GitHub Releases.
+- **Prebuilt programs.** Linux and macOS on x64 and ARM64, and Windows on x64. For Alpine and other musl
+  systems, install from PyPI or npm.
+- **A stricter finish.** The pressed project must pass `press verify` in a private copy before you
+  get a receipt.
+- **No `unsafe` Rust** in this project's own code.
 
 ## Install
 
-Prebuilt `press` binaries support Linux and macOS on x64 and ARM64, and Windows on x64.
-Linux ARM64 support starts with the first release after 6.0.2. For Linux, PyPI provides
-glibc and musl wheels, npm uses static musl binaries, and GitHub Releases provide glibc archives.
+Run it without installing:
 
-- **PyPI (`uvx` / `pip`)** — no Rust toolchain required:
-  ```bash
-  uvx --from template-press press --help
-  # or install globally
-  uv tool install template-press
-  # or pip
-  pip install template-press
-  ```
-- **npm (`npx` / `npm`)** — downloads only your platform's prebuilt binary (zero postinstall scripts):
-  ```bash
-  npx template-press --help
-  # or install globally
-  npm install -g template-press
-  ```
-- **Cargo (`crates.io` / `cargo-binstall`)**:
-  ```bash
-  cargo binstall template-press-cli
-  # or build from source
-  cargo install --locked template-press-cli
-  ```
-- **Shell / PowerShell installers** (GitHub Releases):
-  ```bash
-  # Linux / macOS
-  curl --proto '=https' --tlsv1.2 -LsSf \
-    https://github.com/smorinlabs/template-press-rs/releases/latest/download/template-press-cli-installer.sh | sh
-  ```
-  ```powershell
-  # Windows
-  powershell -ExecutionPolicy Bypass -c "irm https://github.com/smorinlabs/template-press-rs/releases/latest/download/template-press-cli-installer.ps1 | iex"
-  ```
-- **Standalone Rust library**:
-  ```bash
-  cargo add template-press
-  ```
+```bash
+uvx --from "template-press>=6.1.0" press --help
+```
 
-> Looking for the legacy Python implementation? Install `template-press<6` and invoke `tpress` (from [`smorinlabs/template-press`](https://github.com/smorinlabs/template-press)); both coexist side by side on `PATH`.
+```bash
+npx template-press --help
+```
+
+Or install the `press` command:
+
+| Using                  | Command                                     |
+| ---------------------- | ------------------------------------------- |
+| **uv**                 | `uv tool install template-press`            |
+| **pip**                | `pip install template-press`                |
+| **npm**                | `npm install -g template-press`             |
+| **Cargo, prebuilt**    | `cargo binstall template-press-cli`         |
+| **Cargo, from source** | `cargo install --locked template-press-cli` |
+
+<details>
+<summary>Install with a shell script</summary>
+
+Linux and macOS:
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf \
+  https://github.com/smorinlabs/template-press-rs/releases/latest/download/template-press-cli-installer.sh | sh
+```
+
+Windows PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/smorinlabs/template-press-rs/releases/latest/download/template-press-cli-installer.ps1 | iex"
+```
+
+</details>
+
+You also need Git. Windows on ARM64 has no prebuilt program yet.
 
 ## Quick start
 
-```bash
-# Verify a template repository (hermetic sandbox self-press)
-press verify --target /path/to/repo --json
+**1. Copy your template.** Clone it, and leave its `origin` remote unchanged until the last step:
+`press` reads the template's owner and repository name from there. The clone must have no uncommitted
+changes.
 
-# Dry-run a rebrand
-press rebrand --target /path/to/repo --config answers.toml --dry-run
+If the template has a [`press/press-source.toml`](#prepare-a-template) file, you can use GitHub's
+**Use this template** button instead. Without that file, don't use the button: `press` would miss links
+to the original owner.
 
-# Or build directly from a local checkout
-cargo build --release --locked --bin press
-./target/release/press verify --target /path/to/repo --json
+**2. Describe the new project.** Save this as `press-answers.toml`, next to the copy and not inside it:
+
+```toml
+[answers]
+package_name = "orbit_tools"
+repo_name = "orbit-tools"
+app_name = "orbit"
+author = "Jane Dev"
+email = "jane@example.com"
+owner = "janedev"
 ```
 
-## Rebranding generated clients
+Some projects need more names. `press` stops and tells you which one is missing:
 
-If your template tracks `baml_client/inlinedbaml.py` or `baml_client/inlinedbaml.ts`, declare how
-to rebuild or remove it in `press/press-rules.toml`. Review the command before running
-`press rebrand`. A directory rule replaces the whole directory, including ignored files inside it.
-Keep hand-written code outside that directory.
+- **Node:** if `press` asks for `npm_name`, add the full new package name, such as
+  `npm_name = "@janedev/orbit-tools"`. This is usual for names that start with `@`.
+- **Rust:** add a `cargo_names` section. If the template has a `press/press-source.toml`, use the same
+  keys as its `[identity.cargo_names]`. Otherwise, each key is a current crate or program name, written
+  with underscores. For a crate `acme-widget` with a program named `acmectl`:
 
-For a Python client generated inside the package, this rule follows the package through successive
-renames. It also rewrites a display name such as `Acme Widget` inside `AcmeWidgetConfig`.
+  ```toml
+  [answers.cargo_names]
+  acme_widget = "orbit-tools"
+  acmectl = "orbit"
+  ```
+
+  If the program has the same name as the crate, leave out the second line and set `app_name` to
+  `"orbit_tools"`.
+
+- **Templates with a `press/press-source.toml`:** also add any other name listed there, such as
+  `display_name` or `cli_name`.
+
+**3. Preview the changes.** This writes nothing:
+
+```bash
+press rebrand --target ./orbit-tools --config press-answers.toml --accept-discovery --dry-run
+```
+
+`--accept-discovery` lets `press` use the current names it finds. You don't need it if the template
+already has a `press/press-source.toml` file.
+
+**4. Apply them.** Run the same command without `--dry-run`. Here is part of the output for a small
+Python project:
+
+```text
+  [replace] README.md  —  fields=['repo_name']
+  [replace] pyproject.toml  —  fields=['package_name']
+  [rename ] src/acme_widget  —  → src/orbit_tools
+  [rename ] tests/test_acme_widget.py  —  → tests/test_orbit_tools.py
+Applied: 5 replaced, 2 renamed, 0 reset, 0 removed, 0 edited, 0 regenerated, 0 skipped.
+verified: no identity leftovers. receipt: ./orbit-tools/press/press-receipt.toml
+```
+
+**5. Review and commit.** Open the new project with `cd orbit-tools`. Check `git diff`, run your
+tests, then commit, including the new `press/` folder. It holds the project's current names and the receipt.
+
+If you cloned the template, also point `origin` at the new repository, from inside that folder.
+`press verify` checks it:
+
+```bash
+git remote set-url origin https://github.com/janedev/orbit-tools.git
+```
+
+If a run fails partway, `press` writes no receipt and may leave some files changed. Fix the cause, then
+start again from a fresh copy.
+
+## Prepare a template
+
+A template needs one file, and can have a second.
+
+**`press/press-source.toml`** records the template's current names. Commit it so that `press` can refuse
+to run on the wrong repository:
+
+```toml
+[identity]
+package_name = "acme_widget"
+repo_name = "acme-widget"
+app_name = "acmectl"
+author = "Ann Smith"
+email = "ann@acme.test"
+owner = "acme-labs"
+```
+
+A Rust template also lists its crate and program names. You choose the keys, and every answers file must
+use the same ones:
+
+```toml
+[identity.cargo_names]
+acme_widget = "acme-widget"
+acmectl = "acmectl"
+```
+
+**`press/press-rules.toml`** is optional. It handles everything that is more than a rename:
 
 ```toml
 [rules]
-substring_rewrite_fields = ["display_name_pascal"]
+languages = ["python"]
+keep_names = ["acme-widget-action"] # a separate project, so leave its name alone
 
-[[regenerate]]
-dir = "src/{package_name}/baml_client"
-command = ["uv", "run", "--offline", "baml-cli", "generate"]
-verify_exempt = true
-reason = "BAML client rebuilt from baml_src"
+[[reset]] # start the changelog again
+file = "CHANGELOG.md"
+stub = "# Changelog\n"
+
+[[remove]] # delete files that only the template needs
+dir = "docs/maintainers"
+reason = "Notes for template maintainers"
+
+[[regenerate]] # rebuild the lockfile under the new name
+file = "uv.lock"
+command = ["uv", "lock"]
 ```
 
-`press verify` lists the exemption and never runs the generator. A real rebrand checks for dirty
-or untracked work before removing stale output. It scans every regenerated file for the old
-identity and records the source and destination directories in the receipt. The command must
-create the declared directory. A failed command or scan leaves no success receipt.
+There are also rules for custom name patterns (`[[replace]]`), small edits (`[[edit]]`), and ignored
+files (`[[clean]]`). The [rules reference][rules] explains them.
+It was written for the first generation, and the same rules files work here.
 
-For Cargo projects, `press` consults offline Cargo metadata when available and falls back to
-manifest rules. It refuses renames that break implicit entry points or create two source paths
-for the same target. Declare an explicit target path in `Cargo.toml` to resolve an ambiguity.
+> [!IMPORTANT]
+> `[[regenerate]]` and `[[edit]]` rules can run commands. Read a template's rules before you press it.
 
-## Workspace layout
+[rules]: https://github.com/smorinlabs/template-press/blob/main/docs/source/reference/cli.md
 
-- `Cargo.toml` / `src/` — standalone `[lib]`-only Rust library crate (`template-press`)
-- `crates/core/` — zero-`unsafe` rebrand, verification, safety (`rustix` on Unix, `winapi-util` + `winsafe` on Windows), and Git inventory engine
-- `crates/cli/` — `press` CLI binary and integration/acceptance suites
-- `PORTING.md` — Python-to-Rust API/test traceability ledger and verification log
-- `docs/benchmarks/` — baseline metrics and Python-vs-Rust benchmark report
+### Keep it working in CI
 
-## Common development commands
+Run `press verify` on every pull request, so a new file can't quietly break the template:
 
-```bash
-just --list           # list all available task recipes
-just format           # format Rust and non-Rust files
-just check            # run all read-only quality, lint, security, and test gates
-just coverage         # run llvm-cov and enforce 90/95/95 workspace floors
-just lib-check        # verify packed standalone library consumption (default + minimal features)
-just check-packaging  # verify packed `.crate` contents and metadata
+```yaml
+name: Press verify
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.0.0
+      - run: uvx --from template-press==6.1.0 press verify
 ```
+
+`press verify` never runs your `[[regenerate]]` commands. It lists the files it could not check.
+
+## Commands
+
+| Command             | What it does                                                      |
+| ------------------- | ----------------------------------------------------------------- |
+| `press rebrand`     | Gives a repository its new identity                               |
+| `press verify`      | Tests a template in a private copy. Add `--json` for scripts.     |
+| `press check-tools` | Checks that the programs your rules need are installed            |
+| `press clean`       | Deletes the ignored files your rules list. Preview with `--show`. |
+
+Run `press <command> --help` for every option.
+
+`press rebrand` and `press verify` use these exit codes:
+
+| Code | Meaning                                                                                     |
+| ---- | ------------------------------------------------------------------------------------------- |
+| `0`  | Success                                                                                     |
+| `1`  | The check or a step failed, such as old names being found or a rule's command failing       |
+| `2`  | Something must be fixed first, such as a missing file, bad settings, or uncommitted changes |
+
+## Limits
+
+- **Automatic name discovery covers Python, Node, and Rust.** It reads `pyproject.toml`, `package.json`,
+  or `Cargo.toml`. Other projects need a `press/press-source.toml` that lists their names.
+- **Names inside longer words need a look.** `press` treats `acme-widgets` as a different name from
+  `acme-widget`, and does not always report it. Search for such names yourself.
+- **Keeping the package name while changing only the repository name** can fail when the two match
+  ([#40](https://github.com/smorinlabs/template-press-rs/issues/40)).
+- **It is a one-time change.** Later template updates don't reach projects you have already made.
+
+## Help and contributing
+
+- **Bugs and ideas:** [open an issue](https://github.com/smorinlabs/template-press-rs/issues).
+- **Security problems:** follow the
+  [security policy](https://github.com/smorinlabs/template-press-rs/blob/main/.github/SECURITY.md).
+- **Code:** read the
+  [contributing guide](https://github.com/smorinlabs/template-press-rs/blob/main/.github/CONTRIBUTING.md),
+  then run `make bootstrap`, `just setup`, and `just check`.
+- **Differences from the Python version:** see the
+  [porting notes](https://github.com/smorinlabs/template-press-rs/blob/main/PORTING.md).
+
+Still need the Python version? Run `uvx --from "template-press==5.0.0" tpress --help`. Installing it
+alongside this version isn't recommended, because both provide a `press` command.
 
 ## License
 
-Dual-licensed under MIT or Apache-2.0. See [LICENSE](LICENSE) and [LICENSE-MIT](LICENSE-MIT).
+Licensed under either [MIT](https://github.com/smorinlabs/template-press-rs/blob/main/LICENSE-MIT) or
+[Apache-2.0](https://github.com/smorinlabs/template-press-rs/blob/main/LICENSE), at your option.
