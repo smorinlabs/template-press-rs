@@ -1,5 +1,14 @@
 # Changelog
 
+## [7.0.1](https://github.com/smorinlabs/template-press-rs/compare/v7.0.0...v7.0.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* drop the redundant homepage field from the crates ([58fa301](https://github.com/smorinlabs/template-press-rs/commit/58fa301396261bbcbd21f08a4667b54f371c3d4e))
+* point the homepage link at the repository ([c9530d3](https://github.com/smorinlabs/template-press-rs/commit/c9530d31a235d616ccd15001b8d0af85da386140))
+* point the homepage link at the repository ([1ff834d](https://github.com/smorinlabs/template-press-rs/commit/1ff834d5a22a84a862e4816335af9c1daae99104))
+
 ## [7.0.0](https://github.com/smorinlabs/template-press-rs/compare/v6.1.0...v7.0.0) (2027-01-01)
 
 
