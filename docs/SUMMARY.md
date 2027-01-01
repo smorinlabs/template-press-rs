@@ -60,3 +60,4 @@
   - [0003 — Runner Labels from Repository Variables](adr/0003-runner-labels-from-repository-variables.md)
 - [Design Specifications](design/README.md)
 - [Research Notes](research/README.md)
+  - [0001 — Does `press verify` do what it should?](research/0001-press-verify-audit.md)

@@ -13,6 +13,6 @@ leads to a binding choice, record the outcome in `docs/design/` or `docs/adr/`.
 
 ## Index
 
-| Note                                                              | Title | Date |
-| ----------------------------------------------------------------- | ----- | ---- |
-| _(none yet — stamped projects start their own research log here)_ |       |      |
+| Note                               | Title                                  | Date       |
+| ---------------------------------- | -------------------------------------- | ---------- |
+| [0001](0001-press-verify-audit.md) | Does `press verify` do what it should? | 2027-01-01 |
