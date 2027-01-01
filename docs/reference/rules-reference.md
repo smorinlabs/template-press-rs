@@ -245,3 +245,5 @@ Each `[[verify.ignore]]` entry needs a `file` and at least one of `field` or `va
 | `ordinal` | Which match on that line, starting at 0.                                                  |
 | `force`   | Keep the entry without an error when it matches nothing. Otherwise an unused entry fails. |
 | `reason`  | Why the name may stay.                                                                    |
+
+In a new project that `press` made, an unused entry only prints a note, because the old name it accepted is gone.

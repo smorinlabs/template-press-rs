@@ -27,6 +27,7 @@ mod clean_cmd;
 mod color;
 mod crash_sink;
 mod exit;
+mod old_names;
 mod output;
 mod paths;
 mod rebrand_cmd;

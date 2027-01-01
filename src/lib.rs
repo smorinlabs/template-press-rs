@@ -129,8 +129,8 @@ pub use template_press_core::{
     preflight_remove_targets_with_snapshot, preflight_rename_noreplace,
     preflight_rename_noreplace_map, preflight_reset_targets, preflight_reset_targets_with_snapshot,
     read_receipt, removal_receipt_text, revalidate_substitution_table,
-    revalidate_visibility_inputs, rewrite_paths, scan, scan_paths, snapshot_visibility_state,
-    stray_press_dirs, tracked_paths, validate_visibility_state,
+    revalidate_visibility_inputs, rewrite_paths, scan, scan_paths, scan_pressed,
+    snapshot_visibility_state, stray_press_dirs, tracked_paths, validate_visibility_state,
     validate_visibility_state_with_snapshot,
 };
 #[cfg(any(

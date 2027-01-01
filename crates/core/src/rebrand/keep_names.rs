@@ -605,6 +605,10 @@ fn row_rewrites(matchers: &[RowTokenMatcher], text: &str, span: Span) -> bool {
     matchers.iter().any(|m| m.matches_exact_span(text, span))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal per-text helper threading precomputed spans"
+)]
 fn sibling_tokens(
     text: &str,
     value: &str,
@@ -612,6 +616,7 @@ fn sibling_tokens(
     forms: &BTreeSet<String>,
     rewritten: &RewrittenForms,
     kept: &[Span],
+    covered: &[Span],
     exempt_other_case: bool,
 ) -> Vec<String> {
     let bytes = text.as_bytes();
@@ -644,7 +649,9 @@ fn sibling_tokens(
             while end < bytes.len() && is_name_byte(bytes[end]) {
                 end += 1;
             }
-            if (start, end) == (m_start, m_end) {
+            if (start, end) == (m_start, m_end)
+                || outside_kept(&[(m_start, m_end)], covered).is_empty()
+            {
                 continue;
             }
             let left = &text[start..m_start];
@@ -704,12 +711,37 @@ pub fn check_keep_surfaces<'a, F>(
     surfaces: &[(String, String, String)],
     source: &Identity,
     names: &[String],
-    mut rewritten: Option<F>,
+    rewritten: Option<F>,
     dependency_names: &[String],
     cargo_dependency_names: &[String],
 ) -> KeepCheck
 where
     F: FnMut(&str, &str, &str) -> RewrittenForms + 'a,
+{
+    check_keep_surfaces_covered(
+        surfaces,
+        source,
+        names,
+        rewritten,
+        |_, _, _, _| Vec::new(),
+        dependency_names,
+        cargo_dependency_names,
+    )
+}
+
+/// [`check_keep_surfaces`], where `covered(path, where, text, field)` gives the spans in which a
+/// rewrite row already replaces `field`'s value as intended. Names there are not undeclared.
+pub(crate) fn check_keep_surfaces_covered<F>(
+    surfaces: &[(String, String, String)],
+    source: &Identity,
+    names: &[String],
+    mut rewritten: Option<F>,
+    covered: impl Fn(&str, &str, &str, &str) -> Vec<Span>,
+    dependency_names: &[String],
+    cargo_dependency_names: &[String],
+) -> KeepCheck
+where
+    F: FnMut(&str, &str, &str) -> RewrittenForms,
 {
     let mut values: Vec<(String, String)> = Vec::new();
     if let Some(ref v) = source.npm_name {
@@ -762,7 +794,10 @@ where
             .as_mut()
             .map_or_else(RewrittenForms::default, |f| f(path, where_found, text));
         for &&(field, value, is_cargo, ref re) in &active_values {
-            for token in sibling_tokens(text, value, re, &forms, &subject, &kept, is_cargo) {
+            let covered = covered(path, where_found, text, field);
+            for token in
+                sibling_tokens(text, value, re, &forms, &subject, &kept, &covered, is_cargo)
+            {
                 if bin_env_tokens.contains(&token) {
                     continue;
                 }
