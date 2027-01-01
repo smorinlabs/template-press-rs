@@ -20,9 +20,7 @@ use super::inventory::{
     core_excludes_from_snapshot, run_git, select_rename_entries, select_verifier_entries,
     worktree_kind,
 };
-use super::keep_names::{
-    component_kept_spans, find_outside_kept_compiled, kept_spans, matches_outside_kept,
-};
+use super::keep_names::{find_outside_kept_compiled, kept_spans, matches_outside_kept};
 use super::matcher::{MatchMode, build_matcher_regex, identity_pattern_key};
 use super::pathing::{
     ROOT_CONTROL, exempt_regenerated_paths, is_root_press, reverse_renamed_path, rule_scope_hits,
@@ -462,9 +460,14 @@ impl Accepted<'_> {
     }
 
     fn component_spans(&self, parts: &[&str], index: usize) -> Vec<(usize, usize)> {
-        let mut spans = component_kept_spans(parts, index, self.keep_names);
-        self.add_new_names(parts[index], &mut spans);
-        spans
+        let offset: usize = parts[..index].iter().map(|p| p.len() + 1).sum();
+        let end = offset + parts[index].len();
+        // A scoped name such as `@orbit/tools` spans two components, so search the whole path.
+        self.spans(&parts.join("/"))
+            .into_iter()
+            .filter(|&(low, high)| low < end && high > offset)
+            .map(|(low, high)| (low.max(offset) - offset, high.min(end) - offset))
+            .collect()
     }
 
     fn add_new_names(&self, text: &str, spans: &mut Vec<(usize, usize)>) {
@@ -1558,6 +1561,18 @@ mod tests {
         )
         .expect("scan_symlink missing");
         assert_eq!(bad_sl[0].where_kind, "unscannable");
+    }
+
+    #[test]
+    fn a_scoped_new_name_is_accepted_across_path_components() {
+        let accepted = super::Accepted {
+            keep_names: &[],
+            new_names: BTreeSet::from(["@orbit/acmewidget".to_owned()]),
+        };
+        let parts = ["docs", "@orbit", "acmewidget"];
+        assert_eq!(accepted.component_spans(&parts, 0), []);
+        assert_eq!(accepted.component_spans(&parts, 1), [(0, 6)]);
+        assert_eq!(accepted.component_spans(&parts, 2), [(0, 10)]);
     }
 
     #[test]

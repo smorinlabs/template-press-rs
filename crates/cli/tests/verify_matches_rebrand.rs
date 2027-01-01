@@ -375,3 +375,29 @@ fn a_link_to_a_file_with_a_related_name_can_be_pressed() {
     let after = template.verify_as_new_project("janedev", "zephyr");
     assert_eq!(after.exit, Exit::Success, "{}", after.all());
 }
+
+#[test]
+fn scoped_npm_names_can_be_pressed() {
+    let mut word = answers("zephyr", "zephyr", "zephyr");
+    word.push(("cli_name", "zephyr"));
+    let mut scoped = answers("orbit_tools", "orbit-tools", "orbit");
+    scoped.extend([("cli_name", "orbit"), ("npm_name", "@orbit/acmewidget")]);
+    for (names, repo, npm) in [(word, "zephyr", false), (scoped, "orbit-tools", true)] {
+        let template = Template::node(&[("src/use.js", b"import '@acme-labs/acme-widget';\n")]);
+        if npm {
+            let source = template.read("press/press-source.toml");
+            let source = format!("{source}npm_name = \"@acme-labs/acme-js\"\n");
+            template.write("press/press-source.toml", source);
+            let manifest = template.read("package.json");
+            let manifest = manifest.replace("\"acme-widget\"", "\"@acme-labs/acme-js\"");
+            template.write("package.json", manifest);
+        }
+        template.commit();
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+        let out = template.rebrand(&names, &[]);
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        let after = template.verify_as_new_project("janedev", repo);
+        assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    }
+}

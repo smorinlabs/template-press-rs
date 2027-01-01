@@ -632,6 +632,9 @@ fn sibling_tokens(
         let m_start = m.start();
         let m_end = m.end();
         pos = next_char_boundary(text, m_start);
+        if outside_kept(&[(m_start, m_end)], covered).is_empty() {
+            continue;
+        }
 
         let mut start = m_start;
         let mut end = m_end;
@@ -649,9 +652,7 @@ fn sibling_tokens(
             while end < bytes.len() && is_name_byte(bytes[end]) {
                 end += 1;
             }
-            if (start, end) == (m_start, m_end)
-                || outside_kept(&[(m_start, m_end)], covered).is_empty()
-            {
+            if (start, end) == (m_start, m_end) {
                 continue;
             }
             let left = &text[start..m_start];
