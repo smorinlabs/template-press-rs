@@ -1,5 +1,14 @@
 # Changelog
 
+## [7.0.2](https://github.com/smorinlabs/template-press-rs/compare/v7.0.1...v7.0.2) (2027-01-01)
+
+
+### Documentation
+
+* **release:** describe the npm check before uploads ([e671fd7](https://github.com/smorinlabs/template-press-rs/commit/e671fd7c50a9fdb4681aa0e5a9dacb3204fbc612))
+* **release:** describe the npm check before uploads ([3314774](https://github.com/smorinlabs/template-press-rs/commit/3314774f103feaa81e101b5efe54682a2b2a6412))
+* **release:** say the check protects npm only ([8d3803a](https://github.com/smorinlabs/template-press-rs/commit/8d3803ab3ed75e2fad09d66fe3803cd2704b1972))
+
 ## [7.0.1](https://github.com/smorinlabs/template-press-rs/compare/v7.0.0...v7.0.1) (2027-01-01)
 
 
