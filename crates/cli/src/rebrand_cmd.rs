@@ -16,34 +16,31 @@ use template_press::{
     ApplyOptions, DestOrigin, DirectoryRemoval, Discovered, EditPlan, FindLeaksOptions,
     FsyncPolicy, Identity, Language, LanguageDecision, NodeManifest, OriginDecision, OwnedSandbox,
     PressHistoryState, RECEIPT_REL, ReceiptData, RegenerationPlan, RemovalPlan, RemoveMode,
-    RenamePreflight, ReplaceRule, ResetRule, Rules, SOURCE_CONFIG_REL, SafeRelPath, SafetyError,
-    ScanContext, SelectedRules, SubstitutionError, SubstitutionTable, SurfaceSnapshot,
+    RenamePreflight, ReplaceRule, ResetRule, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath,
+    SafetyError, ScanContext, SelectedRules, SubstitutionError, SubstitutionTable, SurfaceSnapshot,
     apply_removal_plan, apply_resets, apply_with_options, build_plan_with_snapshot,
     capture_surface_snapshot, cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot,
     cargo_proposal, cargo_role_table, cargo_split_problems, cargo_split_roles,
-    cargo_split_target_problems_with_snapshot, cargo_warnings,
+    cargo_split_target_problems_with_snapshot, cargo_warnings, check_rules,
     check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv, discover,
     execute_edits, execute_regenerations, final_validation_pass, find_leaks_with_snapshot,
     frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt, load_answers,
     load_selected_rules, load_source_config, make_sandbox_with_sync, manifest_warnings, mismatches,
-    node_proposal, plan_edits, plan_regenerate_commands, plan_removals_with_snapshot,
-    preflight_edit_targets_with_snapshot, preflight_excluded_files_with_snapshot,
-    preflight_receipt, preflight_regenerate_outputs_with_snapshot,
-    preflight_remove_targets_with_snapshot, preflight_rename_noreplace,
-    preflight_reset_targets_with_snapshot, py_repr, receipt_present, removal_receipt_metadata,
-    removal_receipt_text, removal_rules_view, removed_files_from_receipt, render_edit_plan,
-    render_frozen_remove_plan, render_ignored_languages, render_leak_report,
-    render_regenerate_plan, render_reset_plan, render_source_config, render_stale,
-    render_undeclared, resolve_target_path, restore_control_files, revalidate_substitution_table,
-    scrubbed_git_env, shell_join, snapshot_control_files, snapshot_visibility_state,
-    translate_removal_plan, validate_control_files, validate_keep_names,
-    validate_removal_conflicts, validate_removal_plan, validate_reset_visibility,
-    validate_visibility_state_with_snapshot, write_control, write_receipt,
+    node_proposal, plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace,
+    py_repr, receipt_present, removal_receipt_metadata, removal_receipt_text, removal_rules_view,
+    removed_files_from_receipt, render_edit_plan, render_frozen_remove_plan,
+    render_ignored_languages, render_leak_report, render_regenerate_plan, render_reset_plan,
+    render_source_config, render_stale, render_undeclared, resolve_target_path,
+    restore_control_files, revalidate_substitution_table, scrubbed_git_env, shell_join,
+    snapshot_control_files, snapshot_visibility_state, translate_removal_plan,
+    validate_control_files, validate_keep_names, validate_removal_conflicts, validate_removal_plan,
+    validate_reset_visibility, validate_visibility_state_with_snapshot, write_control,
+    write_receipt,
 };
 
 use crate::exit::Exit;
 use crate::old_names::OldNameSearch;
-use crate::verify_cmd::run_verify;
+use crate::verify_cmd::{ignored_paths, run_verify, write_ignored_paths};
 
 const EXISTING_RECEIPT_PROBLEM: &str =
     "target already has a press receipt (press/press-receipt.toml); re-press with --force";
@@ -900,7 +897,7 @@ fn build_receipt_phases(
     clippy::too_many_arguments,
     reason = "mirrors Python cli._preflight_directory_receipt parameters directly"
 )]
-fn preflight_directory_receipt(
+pub(crate) fn preflight_directory_receipt(
     source: &Identity,
     dest: &Identity,
     rules: &Rules,
@@ -1298,6 +1295,8 @@ fn run_press_apply(
             return Ok(Exit::Runtime);
         }
 
+        let not_searched = ignored_paths(rules, &capture_surface_snapshot(target)?);
+
         let src_rel = SafeRelPath::new(SOURCE_CONFIG_REL)?;
         let _ = write_control(target, &src_rel, &render_source_config(dest))?;
         let receipt_path = write_press_receipt(target)?;
@@ -1306,6 +1305,7 @@ fn run_press_apply(
         let _ = writeln!(stdout, "{}", report.render());
         let review: &mut dyn Write = if quiet { &mut *stderr } else { &mut *stdout };
         write_skipped_review(review, &report.skipped);
+        write_ignored_paths(&not_searched, stdout);
         let _ = writeln!(
             stdout,
             "verified: no identity leftovers. receipt: {}",
@@ -1589,32 +1589,7 @@ pub(crate) fn run_rebrand(
             }
         }
 
-        let renamed_keys: BTreeSet<String> = plan.renames.keys().cloned().collect();
-        let mut gate_problems = preflight_excluded_files_with_snapshot(
-            &target,
-            &effective_rules,
-            Some(&plan_snapshot),
-        )?;
-        gate_problems.extend(preflight_edit_targets_with_snapshot(
-            &target,
-            &rules,
-            Some(&plan_snapshot),
-        )?);
-        let (edit_plans, edit_problems) = plan_edits(&target, &rules.edit, &renamed_keys, None);
-        gate_problems.extend(edit_problems);
-        gate_problems.extend(preflight_regenerate_outputs_with_snapshot(
-            &target,
-            &rules,
-            Some(&plan_snapshot),
-        )?);
-        for rule in &rules.regenerate {
-            rule.check_destination(&target, &plan.renames, &dest)?;
-        }
-        let (regen_plans, plan_problems) =
-            plan_regenerate_commands(&target, &rules.regenerate, &renamed_keys, None);
-        gate_problems.extend(plan_problems);
-
-        let reset_ctx = ScanContext {
+        let scan_ctx = ScanContext {
             source: &source,
             dest: &dest,
             rules: &rules,
@@ -1622,30 +1597,18 @@ pub(crate) fn run_rebrand(
             rendered_rules: Some(&plan.rendered_rules),
             table: plan.table.as_ref(),
         };
-        let (reset_previews, reset_problems) =
-            preflight_reset_targets_with_snapshot(&target, &reset_ctx, Some(&plan_snapshot))?;
-        gate_problems.extend(reset_problems);
-        let prior_removed_keys: BTreeSet<String> = prior_removed.keys().cloned().collect();
-        gate_problems.extend(preflight_remove_targets_with_snapshot(
+        let checks = check_rules(
             &target,
-            &rules,
-            &prior_removed_keys,
-            Some(&plan_snapshot),
-        )?);
-        gate_problems.extend(frozen_remove_command_conflicts(
-            &rules,
+            &scan_ctx,
+            &effective_rules,
             &removal_plan,
-            &plan.renames,
-        )?);
-        if let Some(ref tbl) = plan.table {
-            let pairs: Vec<(String, String)> = reset_previews
-                .iter()
-                .map(|p| (p.rule.file.clone(), p.stub_text.clone()))
-                .collect();
-            if let Err(err) = validate_reset_visibility(&target, &tbl.rename_plan, &pairs) {
-                gate_problems.push(err.to_string());
-            }
-        }
+            &prior_removed.keys().cloned().collect(),
+            &plan_snapshot,
+            RuleCheckMode::Press,
+        )?;
+        let (edit_plans, regen_plans, reset_previews) =
+            (checks.edits, checks.regenerations, checks.resets);
+        let gate_problems = checks.problems;
         if !gate_problems.is_empty() {
             let _ = writeln!(
                 stderr,

@@ -1147,6 +1147,16 @@ pub fn preflight_remove_targets_with_snapshot(
     previously_removed: &BTreeSet<String>,
     snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<Vec<String>, SafetyError> {
+    check_remove_targets(target, rules, previously_removed, snapshot, true)
+}
+
+pub(super) fn check_remove_targets(
+    target: &Path,
+    rules: &Rules,
+    previously_removed: &BTreeSet<String>,
+    snapshot: Option<&SurfaceSnapshot>,
+    committed: bool,
+) -> Result<Vec<String>, SafetyError> {
     if rules.remove.is_empty() {
         return Ok(Vec::new());
     }
@@ -1184,7 +1194,7 @@ pub fn preflight_remove_targets_with_snapshot(
             problems.push(format!("{prefix}not a regular file (no-follow check)"));
             continue;
         }
-        if !is_clean_tracked_file(target, &rule.file)? {
+        if committed && !is_clean_tracked_file(target, &rule.file)? {
             problems.push(format!(
                 "{prefix}has uncommitted changes \u{2014} refused even under --allow-dirty \
                  (git restores only committed content)"

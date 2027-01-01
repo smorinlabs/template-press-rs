@@ -801,6 +801,7 @@ fn check_directory(
     target: &Path,
     rule: &RegenerateRule,
     snapshot: &SurfaceSnapshot,
+    committed: bool,
 ) -> Result<(), String> {
     let rel = &rule.file;
     let path = target.join(rel);
@@ -811,6 +812,7 @@ fn check_directory(
         if name == *rel
             || (name.starts_with(&prefix)
                 && entry.tracked
+                && (committed || entry.worktree_kind != super::inventory::WorktreeKind::Missing)
                 && (entry.index_kind != Some(IndexKind::File)
                     || !tree.contains_key(&name[prefix.len()..])))
         {
@@ -832,7 +834,7 @@ fn check_directory(
             return Err("contains an active Git visibility input".to_owned());
         }
     }
-    if has_uncommitted_changes(target, rel).map_err(|e| e.to_string())? {
+    if committed && has_uncommitted_changes(target, rel).map_err(|e| e.to_string())? {
         return Err(
             "has uncommitted or untracked changes, refused even under --allow-dirty".to_owned(),
         );
@@ -956,6 +958,15 @@ pub fn preflight_regenerate_outputs_with_snapshot(
     rules: &Rules,
     snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<Vec<String>, SafetyError> {
+    check_regenerate_outputs(target, rules, snapshot, true)
+}
+
+pub(super) fn check_regenerate_outputs(
+    target: &Path,
+    rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
+    committed: bool,
+) -> Result<Vec<String>, SafetyError> {
     if rules.regenerate.is_empty() {
         return Ok(Vec::new());
     }
@@ -973,7 +984,7 @@ pub fn preflight_regenerate_outputs_with_snapshot(
                 owned = capture_surface_snapshot(target)?;
                 &owned
             };
-            if let Err(problem) = check_directory(target, rule, snapshot) {
+            if let Err(problem) = check_directory(target, rule, snapshot, committed) {
                 problems.push(format!("regenerate dir {}: {problem}", rule.file));
             }
             continue;
@@ -1003,7 +1014,7 @@ pub fn preflight_regenerate_outputs_with_snapshot(
             ));
             continue;
         }
-        if !is_clean_tracked_file(target, &rule.file)? {
+        if committed && !is_clean_tracked_file(target, &rule.file)? {
             problems.push(format!(
                 "{prefix}has uncommitted changes \u{2014} refused even under --allow-dirty \
                  (git restores only committed content)"
@@ -1032,6 +1043,15 @@ pub fn preflight_edit_targets_with_snapshot(
     target: &Path,
     rules: &Rules,
     snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<String>, SafetyError> {
+    check_edit_targets(target, rules, snapshot, true)
+}
+
+pub(super) fn check_edit_targets(
+    target: &Path,
+    rules: &Rules,
+    snapshot: Option<&SurfaceSnapshot>,
+    committed: bool,
 ) -> Result<Vec<String>, SafetyError> {
     if rules.edit.is_empty() {
         return Ok(Vec::new());
@@ -1108,7 +1128,7 @@ pub fn preflight_edit_targets_with_snapshot(
             ));
             continue;
         }
-        if !is_clean_tracked_file(target, &rule.file)? {
+        if committed && !is_clean_tracked_file(target, &rule.file)? {
             problems.push(format!(
                 "{prefix}has uncommitted changes \u{2014} refused even under --allow-dirty \
                  (git restores only committed content)"

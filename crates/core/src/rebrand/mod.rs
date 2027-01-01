@@ -39,6 +39,8 @@ pub(crate) mod remove;
 #[cfg(feature = "config")]
 pub(crate) mod reset;
 #[cfg(feature = "config")]
+pub(crate) mod rule_checks;
+#[cfg(feature = "config")]
 pub(crate) mod rules;
 pub(crate) mod rust_text;
 pub(crate) mod safety;

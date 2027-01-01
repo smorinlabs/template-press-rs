@@ -262,6 +262,15 @@ pub fn preflight_reset_targets_with_snapshot(
     ctx: &ScanContext<'_>,
     snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<(Vec<ResetPreview>, Vec<String>), SubstitutionError> {
+    check_reset_targets(target, ctx, snapshot, true)
+}
+
+pub(super) fn check_reset_targets(
+    target: &Path,
+    ctx: &ScanContext<'_>,
+    snapshot: Option<&SurfaceSnapshot>,
+    committed: bool,
+) -> Result<(Vec<ResetPreview>, Vec<String>), SubstitutionError> {
     if ctx.rules.reset.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -291,7 +300,7 @@ pub fn preflight_reset_targets_with_snapshot(
             problems.push(format!("{prefix}not a regular file (no-follow check)"));
             continue;
         }
-        if !is_clean_tracked_file(target, &rule.file)? {
+        if committed && !is_clean_tracked_file(target, &rule.file)? {
             problems.push(format!(
                 "{prefix}has uncommitted changes \u{2014} refused even under --allow-dirty \
                  (a tracked file carrying unstaged work has no recoverable copy of that work)"

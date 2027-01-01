@@ -21,9 +21,9 @@ old names remain, and never refuses a correct project after it has written files
 - [x] [P04-T02] Accept longer names that a rewrite already covers (F4, part 1)
 - [x] [P04-T03] Say that files changed when the last check fails (F4, part 2)
 - [x] [P04-T09] Accept unused `[[verify.ignore]]` entries in a pressed project
-- [ ] [P04-TS03] `press verify` refuses each rule mistake that `press rebrand` refuses
-- [ ] [P04-T04] Run the same rule checks in both commands (F2)
-- [ ] [P04-T05] Name everything that was skipped, in text and JSON (F3, F5)
+- [x] [P04-TS03] `press verify` refuses each rule mistake that `press rebrand` refuses
+- [x] [P04-T04] Run the same rule checks in both commands (F2)
+- [x] [P04-T05] Name everything that was skipped, in text and JSON (F3, F5)
 - [ ] [P04-TS04] A name combination that cannot work is refused before the first write
 - [ ] [P04-T06] Check the real answers in a private copy before writing (F4)
 - [ ] [P04-T07] Try several shapes of made-up names in `press verify` (F4, part 3)
