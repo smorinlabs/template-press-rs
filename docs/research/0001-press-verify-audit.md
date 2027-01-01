@@ -10,19 +10,20 @@ What does `press verify` promise, what does it check, what does it miss, and whe
 
 **Mostly, with these gaps.** `press verify` is good at its narrow job: finding old names that a press would
 leave behind. It caught them in text, file names, folder names, hidden files, binary files, and link targets. It
-never changed the repository it checked, and it gave no false alarm on the three real templates.
+never changed the repository it checked, and it did not wrongly fail any of the three real templates.
 
 Two things are weaker than the documentation suggests:
 
 1. **A pass does not mean that the template can be pressed, or that the new project works.** `press verify` skips
    checks that `press rebrand` makes before it writes. It never runs `[[edit]]` rules and does not say so. It
    tries only one made-up identity, which has the same shape as the template's own. On the real TypeScript
-   template, one valid set of answers passed every check and produced a project with 10 failing tests.
+   template, a one-word project name with the template's own default answers fails after 195 paths have changed. Another
+   valid set of answers passed every check and produced a project with 10 failing tests.
 2. **The last check in `press rebrand` is weaker than `press verify`.** It can print
    `verified: no identity leftovers` and write a receipt while old names remain. `press verify` catches the same
    names in the template. This matters most for the planned self-removal, which trusts that last check.
 
-Fix first: F1, then F2 and F3 together, then F4. See [Findings](#findings).
+Fix first: F1 together with the first half of F4, then F2 and F3. See [Findings](#findings).
 
 ## How it works
 
@@ -105,10 +106,11 @@ With the old `origin` it exits with `2`, as documented. A missing, SSH, or GitLa
 | `[[regenerate]]` command that fails                                            | `0`, and the file is listed | `1`                 | Documented        |
 | Author name in an excluded folder                                              | `0`                         | `1`                 | F8                |
 | `[[remove]]` of a source file that the program needs                           | `0`                         | `0`, project broken | Outside its scope |
-| Code that builds the package name from the repository name                     | `0`                         | `0`, project broken | F4                |
+| Code that builds the package name from the repository name (case `coupled`)    | `0`                         | `0`, project broken | F4                |
 | UTF-16 file with an old name                                                   | `0`                         | `0`, old name kept  | F9                |
 | `acme-widgets`, `myacme_widget`, `acme%2Dwidget`, a name split by a line break | `0`                         | `0`, old name kept  | F9                |
-| Git-ignored file with an old name                                              | `0`                         | Kept                | By design         |
+| Git-ignored file inside a folder that gets renamed, such as `__pycache__`      | `0`                         | `2`                 | F2, local only    |
+| Git-ignored file with an old name, elsewhere                                   | `0`                         | `0`, file kept      | By design         |
 
 ## Real templates
 
@@ -120,29 +122,37 @@ Fresh clones of each template's `main`, and of the commits that this repository'
 | `ts-launch-blueprint` | `2c02edf` | `0`   | `0`   | `pnpm-lock.yaml`                       | 3                              |
 | `rs-launch-blueprint` | `dee7d10` | `0`   | `0`   | `Cargo.lock`                           | 4                              |
 
-All 12 runs passed with no false alarm, and no clone changed. An independent search of the pressed projects found no
+All 12 runs passed, and no clone changed. Two printed warnings about correct templates: the TypeScript one about the name in
+`package.json`, and the Rust one, at the pinned commit, about an unused `keep_names` entry. An independent search of the pressed projects found no
 unexpected old name. The names it did find were deliberate references to other `smorinlabs` projects.
 
 ### `press verify` compared with real presses
 
 Each answer set was pressed into a copy, then built and tested.
 
-| Template   | Answers                                                   | `verify` | `rebrand`              | Build  | Tests         |
-| ---------- | --------------------------------------------------------- | -------- | ---------------------- | ------ | ------------- |
-| Python     | Not pressed                                               | `0`      | —                      | —      | 549 passed    |
-| Python     | A: same shape as the template                             | `0`      | `0`                    | Passed | 539 passed    |
-| Python     | B: `zephyr`, repository `zephyr-service-monorepo`         | `0`      | `0`                    | Passed | 539 passed    |
-| TypeScript | Not pressed                                               | `0`      | —                      | Passed | 1,080 passed  |
-| TypeScript | A: same shape                                             | `0`      | `0`                    | Passed | 1,053 passed  |
-| TypeScript | B: app `zephyrapp`, command `zephyrctl`                   | `0`      | `0`                    | Passed | **10 failed** |
-| TypeScript | E: app and command both `zephyrapp`                       | `0`      | **`1`, after writing** | —      | —             |
-| TypeScript | F: app `zephyr_ctl`, command `zephyr-ctl`                 | `0`      | `0`                    | Passed | 1,053 passed  |
-| Rust       | A: same shape                                             | `0`      | `0`                    | Passed | 230 passed    |
-| Rust       | B: package `zephyr`, repository `zephyr-service-monorepo` | `0`      | `2`, nothing written   | —      | —             |
-| Rust       | C: `zephyr_svc`, repository `zephyr-svc`                  | `0`      | `0`                    | Passed | 230 passed    |
+| Template   | Answers                                                   | `verify` | `rebrand`              | Build   | Tests         |
+| ---------- | --------------------------------------------------------- | -------- | ---------------------- | ------- | ------------- |
+| Python     | Not pressed                                               | `0`      | —                      | —       | 549 passed    |
+| Python     | A: same shape as the template                             | `0`      | `0`                    | Passed  | 539 passed    |
+| Python     | B: `zephyr`, repository `zephyr-service-monorepo`         | `0`      | `0`                    | Passed  | 539 passed    |
+| TypeScript | Not pressed                                               | `0`      | —                      | Passed  | 1,080 passed  |
+| TypeScript | A: same shape                                             | `0`      | `0`                    | Passed  | 1,053 passed  |
+| TypeScript | B: app `zephyrapp`, command `zephyrctl`                   | `0`      | `0`                    | Passed  | **10 failed** |
+| TypeScript | E: app and command both `zephyrapp`                       | `0`      | **`1`, after writing** | —       | —             |
+| TypeScript | F: app `zephyr_ctl`, command `zephyr-ctl`                 | `0`      | `0`                    | Passed  | 1,053 passed  |
+| TypeScript | G: every name `zephyr`                                    | `0`      | **`1`, after writing** | —       | —             |
+| Python     | G: every name `zephyr`                                    | `0`      | `0`                    | Not run | Not run       |
+| Rust       | A: same shape, Cargo's download cache incomplete          | `0`      | **`1`, after writing** | —       | —             |
+| Rust       | A: same shape, after `cargo fetch --locked`               | `0`      | `0`                    | Passed  | 230 passed    |
+| Rust       | B: package `zephyr`, repository `zephyr-service-monorepo` | `0`      | `2`, nothing written   | —       | —             |
+| Rust       | C: `zephyr_svc`, repository `zephyr-svc`                  | `0`      | `0`                    | Passed  | 230 passed    |
 
 TypeScript B, E, and F differ only in `app_name` and `cli_name`, so those two names cause the difference. The pressed
 projects have fewer tests than the template because the templates remove some tests. Rust was not tested unpressed.
+
+The first Rust A press failed because the template rebuilds `Cargo.lock` with `cargo update --workspace --offline`, and one
+package was missing from the local cache. The unpressed template failed the same way, so this is a limit of the template's rule,
+not of `press`. It still means that a pass from `press verify` can be followed by a press that fails after writing.
 
 ## Findings
 
@@ -160,7 +170,7 @@ Every finding in this section was reproduced. The names in parentheses are cases
 | F7  | Medium   | `[[verify.ignore]]` accepts bad entries and can hide new leftovers | No                   |
 | F8  | Medium   | Author and email leftovers pass `verify` but fail `rebrand`        | No                   |
 | F9  | Low      | Some spellings and encodings are missed                            | Yes, slightly        |
-| F10 | Low      | `--json` prints nothing when the exit code is `2`                  | No                   |
+| F10 | Low      | `--json` prints nothing when the exit code is `2`                  | Yes, slightly        |
 | F11 | Low      | Documentation is incomplete or out of date                         | No                   |
 
 ### F1. `press rebrand` reports "verified" while old names remain (high)
@@ -202,7 +212,10 @@ of those checks. `press rebrand --dry-run` does, and catches all three.
 to `extra_exclude_files` does exactly that.
 
 **Fix:** run the same checks in `press verify`. Keep the uncommitted-changes check out of it, because people run `press verify`
-while editing. **Workaround until then:** also run `press rebrand --dry-run` with sample answers in CI.
+while editing. Case `ignored-file` is different: an ignored
+`__pycache__` stops the rename, but only in a folder where the program has run, so a CI checkout is not affected.
+
+**Workaround until then:** also run `press rebrand --dry-run` with sample answers in CI.
 
 ### F3. `[[edit]]` rules are never run, and nothing says so (high)
 
@@ -218,8 +231,8 @@ documentation should say that.
 
 ### F4. One made-up identity hides answers that break (high)
 
-**Reproduce:** press a copy of `ts-launch-blueprint` at `2c02edf` with answer set B, then run `pnpm install`, `pnpm -r build`, and
-`npx vitest run`. Everything passes until the tests, where 10 fail.
+**The template's own defaults fail.** The setup guide of `ts-launch-blueprint` (`.claude/skills/new-ts-project/SKILL.md`) builds the
+other names from the repository name. For a one-word name such as `zephyr`, all four names are then equal. That is answer set G:
 
 ```toml
 [answers]
@@ -227,33 +240,51 @@ author = "Jane Dev"
 email = "jane@example.com"
 owner = "janedev"
 package_name = "zephyr"
+repo_name = "zephyr"
+app_name = "zephyr"
+cli_name = "zephyr"
+display_name = "Zephyr"
+```
+
+**Reproduce:** press a copy of the template at `2c02edf` with these answers. `press verify` and `press rebrand --dry-run` pass. The real
+run then exits with `1`, and 195 paths have changed. The message is wrong as well:
+
+```text
+error: 167 undeclared name(s) contain a declared npm_name or cli_name; nothing written, no receipt.
+```
+
+**Cause of G and E:** the final gate treats the new names as the names to look for. It therefore objects to correct new names such as
+`zephyr-core`, because they contain `zephyr`. This is the same design choice that causes F1. The "nothing written" text is true for the
+private copy, but not for the project.
+
+**A second case passes everything and is broken.** Answer set B changes three lines of G:
+
+```toml
 repo_name = "zephyr-service-monorepo"
 app_name = "zephyrapp"
-display_name = "Zephyr"
 cli_name = "zephyrctl"
 ```
 
-**Cause:** the template's names are `ts_projects` and `ts-projects`, which differ only in the separator. Its code builds the
+`press verify`, `press rebrand`, and the build all pass. Then `npx vitest run` reports 10 failed tests. The setup guide lists
+`app_name` and `cli_name` as separate names with separate formats, so these answers are allowed.
+
+**Cause of B:** the template's names are `ts_projects` and `ts-projects`, which differ only in the separator. Its code builds the
 prefix of its environment variables from `cli_name`, but the written-out variable names follow `app_name`. In the new project
-the documentation says `ZEPHYRAPP_LOG_LEVEL`, and the program reads `ZEPHYRCTL_LOG_LEVEL`. The made-up identity keeps the
-template's shape (`crates/core/src/rebrand/synthesize.rs:303`, `:1008`), so `press verify` never tries names that differ.
+the documentation says `ZEPHYRAPP_LOG_LEVEL`, and the program reads `ZEPHYRCTL_LOG_LEVEL`. This is a bug in the template. `press verify`
+cannot show it, because the made-up identity keeps the template's shape (`crates/core/src/rebrand/synthesize.rs:303`, `:1008`).
 
-The same cause gives two other results:
+**Rust B** is refused before writing, because the template has no `[identity.cargo_names]` and its names have different shapes.
 
-| Answers                                                  | Result                                                                                                                                                             |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| TypeScript E: `app_name` and `cli_name` both `zephyrapp` | `--dry-run` passes. The real run rewrites the files, then the final gate refuses with "90 undeclared name(s)". The copy is left partly rewritten, with no receipt. |
-| Rust B: package and repository names of different shapes | Refused before writing, because the template has no `[identity.cargo_names]`.                                                                                      |
+**Fix, in four parts:**
 
-**Fix, in three parts:**
-
-1. Press more made-up identities with other shapes: one in which names that only look related become unrelated, and one in
-   which they become equal. Report a failure as a limit on the answers the template supports. The first should expose Rust B, and
-   the second TypeScript E. Neither can expose TypeScript B, because no old name survives there.
-2. Run the undeclared-name check on the planned new names before writing, so that E fails without changing files.
-3. Say in the README that a pass does not prove that the project builds. The template's own CI should press a copy with
-   differently shaped answers, then build and test it. Only that finds B for TypeScript. The template itself also needs a fix,
-   either one shared source for the prefix or a rule that ties the two names.
+1. Stop the final gate from objecting to correct new names, or run that check on the planned names before writing. Looking for the
+   original names instead, as F1 proposes, may solve both.
+2. Correct the "nothing written" text when the final gate prints it.
+3. Press more made-up identities with other shapes: one in which names that only look related become unrelated, and one in which they
+   become equal. The first should expose Rust B, and the second E and G. Neither can expose TypeScript B, because no old name
+   survives there.
+4. Say in the README that a pass does not prove that the project builds. Each template's CI should press a copy with differently
+   shaped answers, then build and test it. Only that finds TypeScript B, which the template itself has to fix.
 
 ### F5. A pass does not show everything that was skipped (medium)
 
@@ -264,7 +295,7 @@ The same cause gives two other results:
 | Everything that matches `verify_ignore`           | No                                                     | No            |
 | The final gate's own list, during `press rebrand` | No, it is discarded on success (`rebrand_cmd.rs:1001`) | —             |
 
-**Reproduce:** case `vignore`. Setting `verify_ignore = ["src"]` also gives a plain pass, although no source file is searched.
+**Reproduce:** case `vignore`. Case `vignore-src`, with `verify_ignore = ["src"]`, also gives a plain pass, although no source file is searched.
 
 **Fix:** print one line for each group with a count, and include the same groups in the JSON. Print the final gate's list after
 `press rebrand`.
@@ -281,12 +312,12 @@ counts as a failure (`crates/cli/src/verify_cmd.rs:760`).
 
 ### F7. `[[verify.ignore]]` accepts bad entries and can hide new leftovers (medium)
 
-| Problem                                                                                                                                | Evidence                                        |
-| -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| An entry without `anchor` hides a different leftover in the same file, as long as there is only one.                                   | Cases `ignore` and `ignore-new-text` both pass. |
-| `force = true` with no `file`, an unknown `field`, or a wrong path is accepted. The reference says `file` is required.                 | Case `force`.                                   |
-| Two matches for one entry give exit code `2` and no list of leftovers, although old names were found.                                  | `crates/core/src/rebrand/ignores.rs:223`        |
-| The example in the rules reference cannot be pressed. It excludes `vendor/legacy.py` and ignores it, and `press rebrand` then refuses. | Case `ignore`, which has the same form.         |
+| Problem                                                                                                                                | Evidence                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| An entry without `anchor` hides a different leftover in the same file, as long as there is only one.                                   | Cases `ignore` and `ignore-new-text` both pass.            |
+| `force = true` with no `file`, an unknown `field`, or a wrong path is accepted. The reference says `file` is required.                 | Case `force`.                                              |
+| Two matches for one entry give exit code `2` and no list of leftovers, although old names were found.                                  | Case `ambiguous`, `crates/core/src/rebrand/ignores.rs:223` |
+| The example in the rules reference cannot be pressed. It excludes `vendor/legacy.py` and ignores it, and `press rebrand` then refuses. | Case `ignore`, which has the same form.                    |
 
 **Fix:** reject a missing `file`, an unknown `field`, and `line = 0` in `parse_ignore`
 (`crates/core/src/rebrand/verify_config.rs:105`). Recommend `anchor` in the reference, and correct the example. Return `1` for
@@ -331,11 +362,11 @@ files, `acme%2Dwidget`, and names split across lines are also missed.
 
 ## Known issues
 
-| Issue                                                  | Relation to this report                                                                                       |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| #40, same package name but a new repository name       | Reproduced. `press verify` passes and `press rebrand` exits with `1` after writing. It is another case of F4. |
-| #41, #42, Windows link types in the private copy       | Not tested.                                                                                                   |
-| #43, a link changed by another process during the copy | Not tested.                                                                                                   |
+| Issue                                                  | Relation to this report                                                                                                       |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| #40, same package name but a new repository name       | Reproduced, case `issue40`. `press verify` passes and `press rebrand` exits with `1` after writing. It is another case of F4. |
+| #41, #42, Windows link types in the private copy       | Not tested.                                                                                                                   |
+| #43, a link changed by another process during the copy | Not tested.                                                                                                                   |
 
 ## What this means for self-removal
 
@@ -346,8 +377,9 @@ gone, the new project has no tool to find what they missed.
 2. **Fix F3 and F5 in the same release.** After removal, the output and the receipt are the only record of what was not checked.
 3. **Do not describe the final gate as proof that the project works.** TypeScript B passes it with 10 failing tests. The design
    already says that `press verify` does not prove that the project builds.
-4. **Move the undeclared-name check before any write (F4, part 2).** Otherwise a run can fail after the removal step has deleted
-   files. The refusal leaves no receipt, so the restore instructions still apply.
+4. **Fix F4, parts 1 and 2.** Otherwise a correct new project can be refused after the removal step has deleted files, with a message that
+   says nothing was written.
+5. **Fix F10 with it.** The design makes `press verify` exit with `2` in a project that removed `press`. Under `--json` that prints nothing.
 
 ## Missing tests
 
@@ -361,6 +393,9 @@ No test covers these:
 - a template pressed with differently shaped answers
 
 ## Reproduce
+
+The script covers the findings on small templates. The full set of 131 fixtures was a temporary harness and is not kept.
+F4 needs a clone of the real template, as described there.
 
 Save the script as `repro.sh`, then run it with the path of a `press` program and an existing, empty folder:
 
@@ -414,6 +449,14 @@ mk dist;         mkdir "$d/dist"; echo acme-widget > "$d/dist/f.txt"; try dist
 mk submodule;    git init -q "$W/dep"; echo x > "$W/dep/a"; g "$W/dep" add -A; g "$W/dep" commit -qm x
 git -C "$d" -c protocol.file.allow=always submodule add -q "$W/dep" vendor/dep; try submodule
 mk json;         printf '[rules]\ntypo = 1\n' > "$d/$R"; "$PRESS" verify --target "$d" --json 2> /dev/null | wc -c
+mk ignored-file; echo '__pycache__/' > "$d/.gitignore"; mkdir "$d/src/acme_widget/__pycache__"; echo x > "$d/src/acme_widget/__pycache__/x.pyc"; try ignored-file
+mk vignore-src;  printf '[rules]\nverify_ignore = ["src"]\n' > "$d/$R"; printf '\377acme-widget' > "$d/src/x.bin"; try vignore-src
+mk ambiguous;    printf 'acme-widget\nacme-widget\n' > "$d/k.txt"
+printf '[rules]\nextra_exclude_files = ["k.txt"]\n[[verify.ignore]]\nfield = "repo_name"\nfile = "k.txt"\n' > "$d/$R"; try ambiguous
+mk coupled;      printf 'import importlib\nfrom acme_widget import NAME\n\ndef main():\n    importlib.import_module(NAME.replace("-", "_"))\n' > "$d/src/acme_widget/cli.py"
+sed 's/"orbit-tools"/"orbit-suite"/' "$W/a.toml" > "$W/b.toml"; try coupled b.toml
+PYTHONPATH="$d/src" python3 -c 'import orbit_tools.cli as c; c.main()' 2>&1 | tail -1
+mk issue40;      sed 's/"orbit_tools"/"acme_widget"/' "$W/a.toml" > "$W/c.toml"; try issue40 c.toml
 ```
 
 Expected output:
@@ -438,15 +481,22 @@ ignore-new-text: verify=0 dry-run=2 rebrand=2 0 verified-line(s)
 dist: verify=1 dry-run=0 rebrand=0 1 verified-line(s)
 submodule: verify=1 dry-run=0 rebrand=0 1 verified-line(s)
 0
+ignored-file: verify=0 dry-run=2 rebrand=2 0 verified-line(s)
+vignore-src: verify=0 dry-run=0 rebrand=0 1 verified-line(s)
+ambiguous: verify=2 dry-run=2 rebrand=2 0 verified-line(s)
+coupled: verify=0 dry-run=0 rebrand=0 1 verified-line(s)
+ModuleNotFoundError: No module named 'orbit_suite'
+issue40: verify=0 dry-run=0 rebrand=1 0 verified-line(s)
 ```
 
 ## Recommendation
 
 Fix in this order:
 
-1. **F1.** It is the only case where `press` reports success and is wrong about its main promise. Self-removal depends on it.
+1. **F1, with F4 parts 1 and 2.** They are the same step, the final gate. Today it can approve a project that still has old names, and
+   refuse a correct one. Self-removal depends on it.
 2. **F2 and F3.** They make the README's CI promise true, and they change the same part of `press verify`.
-3. **F4, part 2,** so that a refusal comes before any write. Then parts 1 and 3.
+3. **F4, parts 3 and 4.**
 4. **F5, F6, F7, and F8,** then the low-severity findings.
 
 Until F2 and F4 are fixed, each template's CI should also press a copy with differently shaped answers, build it, and run its tests.
