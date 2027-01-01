@@ -1,6 +1,7 @@
 # Self-removal: `press rebrand` removes `press` from the new project
 
-Status: approved by the owner on 2027-01-01 after two adversarial reviews. Based on `press` 7.0.0 (`8dc2dfb`).
+Status: approved by the owner on 2027-01-01 after two adversarial reviews. Changed the same day after three reviews of
+the plan; see [Changes after approval](#changes-after-approval), which await the owner's approval. Based on `press` 7.0.0 (`8dc2dfb`).
 
 ## Intent
 
@@ -71,19 +72,25 @@ it is deleted only if listed. Other files under `press/`, such as a pinned requi
 ### Leftover calls
 
 Before any write, `press` searches the planned result for calls to what it is about to remove: `press verify`,
-`press-verify`, `press-rules.toml`, `press/stubs`, each deleted path, and a `template-press` dependency. The result
-includes text that `[[reset]]` rules will write. The source config and receipt are not searched.
+`press clean`, `press check-tools`, `press-verify`, `press-rules.toml`, `press/stubs`, each deleted path, and a
+`template-press` dependency. `press` must be a whole word, so `compress verify` does not match. The result includes
+text that `[[reset]]` rules will write. The source config and receipt are not searched.
 
 | Where the match is | Effect |
 | --- | --- |
 | Any file except Markdown | Refuse, and list every file and line. |
-| Markdown | Warn, and list every file and line. An outdated sentence does not break a project. |
+| Markdown | Warn, with a count for each file. An outdated sentence does not break a project. |
+| `press rebrand`, in any file | Warn. It is a setup instruction, not something a finished project runs. |
+
+After removing itself, `press` warns against making `press-verify` a required check if a remaining Markdown file
+mentions it. GitHub would wait forever for a check that no longer exists.
 
 This is the rule for a missing table and for an incomplete list. The author completes the list or sets
 `enabled = false`. The person running `press` can use `--keep-press`.
 
-Targets of `[[edit]]` and `[[regenerate]]` are searched after those steps instead, because their final text does not
-exist earlier. A match there fails the run without a receipt. The search finds text, not behavior: a comment can
+The final text of `[[edit]]` and `[[regenerate]]` targets does not exist yet, so they are searched after those steps.
+A match there fails the run without a receipt. Matches already present in an `[[edit]]` target are also listed
+before the run as possible leftovers. The search finds text, not behavior: a comment can
 cause a refusal, and a call built from variables is missed.
 
 ### Markers
@@ -161,9 +168,9 @@ path can be out of date because the file was renamed. A second press refuses bef
   what `--keep-press` produces. Then apply the removal in the private copy, as `[[remove]]` already is, and check
   again, including the search for leftover calls. `press verify` runs no commands, so it reports regenerated files as
   not checked.
-- **Leftover calls** fail `press verify` when the template has the table. Without the table they only warn, and the
-  exit code stays `0`. Otherwise this repository's own CI, which runs the new `press` on the blueprints, would
-  fail before they can adopt the table.
+- **Leftover calls** fail `press verify`, with or without the table, because `press rebrand` would refuse the
+  template. This repository's own CI runs the new `press` on blueprints that have no table yet, so it adds
+  `enabled = false` to its copies until they adopt the table.
 - **With `enabled = false`:** check the uncut files only.
 - **In a pressed project (receipt present), including the final check of a rebrand:** do not check the listed
   paths or markers. The rules file keeps the template's old paths, which a rename can make wrong.
@@ -212,6 +219,18 @@ Made by the author and approved by the owner:
 Suggested by a reviewer and not adopted: replacing `files` with a flag on `[[remove]]`, and dropping `--remove-press`.
 The owner had already accepted the table and the flags.
 
+## Changes after approval
+
+Three reviews of the implementation plan led to these changes:
+
+1. `press verify` fails on leftover calls even without the table. The owner requires that it never passes when
+   `press rebrand` would refuse.
+2. The search also finds `press clean` and `press check-tools`, and matches `press` only as a whole word.
+   `press rebrand` only warns.
+3. `press` refuses if a new name would create a marker from an ordinary comment, not only if it would change one.
+4. `press` names the files it leaves in `press/` and warns about a required `press-verify` check.
+5. This work starts after 7.1.0, which fixes the final check that self-removal relies on.
+
 ## Compatibility and rollout
 
 This is a major release, 8.0.0. The same command now deletes files that it used to keep, and public library types
@@ -222,7 +241,9 @@ documentation edits in one pull request. That pull request must also change:
 
 - acceptance tests that run `press verify` after pressing;
 - setup skills that tell the user to run it;
-- stub text that mentions it, such as the Rust blueprint's `post-init.md`.
+- stub text that mentions it, such as the Rust blueprint's `post-init.md`;
+- setup pages that make `press-verify` a required check, such as `docs/PROJECT_SETUP.md` in the Python and
+  TypeScript blueprints.
 
 ## Tests
 
@@ -232,7 +253,9 @@ Written first, against small fixture templates:
   `--remove-press`.
 - A leftover call in a hook, recipe, workflow, test, dependency, and reset output stops the run before any write.
   In Markdown it warns. In a regenerated or edited file it fails without a receipt.
-- `press verify` fails on a leftover call with the table, and warns without it.
+- `press verify` fails on a leftover call, with or without the table. It passes exactly when `press rebrand` would
+  accept the template.
+- A name that would create a marker from an ordinary comment stops the run.
 - A stub outside `press/stubs/` is kept. An uncommitted change to the rules file or a stub stops the run.
 - A name that would rewrite a marker stops the run.
 - An interruption at each point in step 5, followed by another `press rebrand`.
