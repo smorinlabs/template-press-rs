@@ -447,12 +447,29 @@ fn cargo_literals(source: &Identity, dest: &Identity) -> Vec<(String, String, Ve
 
 /// Text that [`scan`] and [`scan_pressed`] never report: names of other projects, and new names that
 /// happen to contain an old one.
+#[derive(Clone, Default)]
 struct Accepted<'a> {
     keep_names: &'a [String],
     new_names: BTreeSet<String>,
+    /// What each `[[replace]]` rule writes. Accepted only where that rule applies.
+    replaced: Vec<(&'a ReplaceRule, String)>,
 }
 
 impl Accepted<'_> {
+    /// Also accept what the rules that pass `applies` write.
+    fn with_rules(
+        &self,
+        mut applies: impl FnMut(&ReplaceRule) -> Result<bool, ValidationError>,
+    ) -> Result<Self, ValidationError> {
+        let mut accepted = self.clone();
+        for (rule, text) in &self.replaced {
+            if applies(rule)? {
+                accepted.new_names.insert(text.clone());
+            }
+        }
+        Ok(accepted)
+    }
+
     fn spans(&self, text: &str) -> Vec<(usize, usize)> {
         let mut spans = kept_spans(text, self.keep_names);
         self.add_new_names(text, &mut spans);
@@ -477,8 +494,8 @@ impl Accepted<'_> {
     }
 }
 
-/// Every spelling that a press to `dest` writes on purpose.
-fn new_names(dest: &Identity, rules: &Rules) -> Result<BTreeSet<String>, ValidationError> {
+/// Every spelling of the names in `dest` that a press writes on purpose.
+fn new_names(dest: &Identity) -> BTreeSet<String> {
     let mut names: BTreeSet<String> = dest
         .as_ordered_fields()
         .into_iter()
@@ -492,11 +509,8 @@ fn new_names(dest: &Identity, rules: &Rules) -> Result<BTreeSet<String>, Validat
     for name in dest.cargo_names.values() {
         names.extend([name.clone(), cargo_ident(name)]);
     }
-    for rule in &rules.replace {
-        names.insert(render_replace_pattern(&rule.pattern, dest)?);
-    }
     names.remove("");
-    Ok(names)
+    names
 }
 
 fn literal_spans(text: &str, needle: &str, kept: &[(usize, usize)]) -> Vec<(usize, usize)> {
@@ -583,6 +597,8 @@ fn scan_path_components(
         return Ok(Vec::new());
     }
 
+    let accepted =
+        accepted.with_rules(|rule| Ok(rule.paths && rule_scope_hits(rule, posix, renamed)?))?;
     let mut findings = Vec::new();
     let parts: Vec<&str> = posix.split('/').filter(|p| !p.is_empty()).collect();
     let last_index = parts.len().saturating_sub(1);
@@ -674,7 +690,7 @@ fn scan_symlink(
         return Ok(vec![unscannable_finding(posix)]);
     };
     let mut findings = Vec::new();
-    let kept = accepted.spans(&link);
+    let kept = accepted.with_rules(|rule| Ok(rule.paths))?.spans(&link);
     for cf in changed {
         let Some(ref re) = cf.regex else {
             continue;
@@ -840,6 +856,7 @@ fn scan_binary(
             .iter()
             .map(|name| bytes_to_latin1(name.as_bytes()))
             .collect(),
+        ..Accepted::default()
     };
     let kept = latin1_accepted.spans(&latin1);
 
@@ -937,7 +954,11 @@ fn scan_file(
         return Ok(vec![unscannable_finding(posix)]);
     };
     match String::from_utf8(data) {
-        Ok(text) => scan_content(&text, posix, changed, specs, renamed, accepted),
+        Ok(text) => {
+            let accepted = accepted
+                .with_rules(|rule| Ok(rule.content && rule_scope_hits(rule, posix, renamed)?))?;
+            scan_content(&text, posix, changed, specs, renamed, &accepted)
+        }
         Err(err) => {
             let bytes = err.into_bytes();
             Ok(scan_binary(
@@ -1048,7 +1069,7 @@ pub fn scan(
     dest: &Identity,
     opts: &ScanOptions<'_>,
 ) -> Result<Vec<Finding>, SubstitutionError> {
-    scan_accepting(target, source, dest, opts, None)
+    scan_accepting(target, source, dest, opts, false)
 }
 
 /// [`scan`] for a project pressed to names that a person chose.
@@ -1062,13 +1083,7 @@ pub fn scan_pressed(
     dest: &Identity,
     opts: &ScanOptions<'_>,
 ) -> Result<Vec<Finding>, SubstitutionError> {
-    scan_accepting(
-        target,
-        source,
-        dest,
-        opts,
-        Some(new_names(dest, opts.rules)?),
-    )
+    scan_accepting(target, source, dest, opts, true)
 }
 
 /// Replace the old path of each renamed file with its new one, and drop removed files.
@@ -1105,12 +1120,20 @@ fn scan_accepting(
     source: &Identity,
     dest: &Identity,
     opts: &ScanOptions<'_>,
-    pressed_to: Option<BTreeSet<String>>,
+    is_pressed: bool,
 ) -> Result<Vec<Finding>, SubstitutionError> {
-    let is_pressed = pressed_to.is_some();
+    let mut new = BTreeSet::new();
+    let mut replaced = Vec::new();
+    if is_pressed {
+        new = new_names(dest);
+        for rule in &opts.rules.replace {
+            replaced.push((rule, render_replace_pattern(&rule.pattern, dest)?));
+        }
+    }
     let accepted = Accepted {
         keep_names: &opts.rules.keep_names,
-        new_names: pressed_to.unwrap_or_default(),
+        new_names: new,
+        replaced,
     };
     let changed = compile_changed_fields(
         changed_fields(source, dest, opts.fields, opts.substring_fields),
@@ -1534,10 +1557,7 @@ mod tests {
         assert!(super::literal_spans("abc", "", &[]).is_empty());
         assert!(super::literal_spans("keep_dw", "dw", &[(0, 7)]).is_empty());
         let cache = super::DirFdCache::open(&repo).expect("cache");
-        let nothing_accepted = super::Accepted {
-            keep_names: &[],
-            new_names: BTreeSet::new(),
-        };
+        let nothing_accepted = super::Accepted::default();
         let bad_sf = super::scan_file(
             &cache,
             Path::new("new_dir"),
@@ -1566,8 +1586,8 @@ mod tests {
     #[test]
     fn a_scoped_new_name_is_accepted_across_path_components() {
         let accepted = super::Accepted {
-            keep_names: &[],
             new_names: BTreeSet::from(["@orbit/acmewidget".to_owned()]),
+            ..super::Accepted::default()
         };
         let parts = ["docs", "@orbit", "acmewidget"];
         assert_eq!(accepted.component_spans(&parts, 0), []);

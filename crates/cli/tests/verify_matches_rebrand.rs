@@ -361,6 +361,40 @@ fn rebrand_accepts_an_exact_old_name_that_verify_ignore_lists() {
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
 }
 
+#[test]
+fn accepting_one_replaced_text_does_not_accept_another() {
+    let vendor = b"allowedacme_ctltail\nblock\nacme_ctltail\n";
+    let template = Template::node(&[("vendor/v.txt", vendor)]).rules(
+        "[rules]\nextra_exclude_dirs = [\"vendor\"]\n\n\
+         [[replace]]\npattern = \"allowed{app_name}tail\"\nreason = \"test\"\ncontent = true\n\n\
+         [[replace]]\npattern = \"block\\n{app_name}tail\"\nreason = \"test\"\ncontent = true\n\n\
+         [[verify.ignore]]\nfield = \"replace_rule\"\nfile = \"vendor/v.txt\"\nanchor = \"allowed\"\n",
+    );
+    template.commit();
+    let mut names = orbit();
+    names.push(("cli_name", "orbit"));
+    let out = template.rebrand(&names, &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("vendor/v.txt"), "{}", out.all());
+    assert!(!template.has_receipt());
+}
+
+#[test]
+fn a_replaced_text_is_accepted_only_where_its_rule_writes() {
+    let template = Template::python(&[
+        ("docs/a.md", b"AcmeWidget Ann Smith\n"),
+        ("logo.bin", b"\xff\xfeAcmeWidget Jane Dev"),
+    ])
+    .rules(
+        "[[replace]]\npattern = \"AcmeWidget {author}\"\nreason = \"test\"\nfiles = [\"docs/*.md\"]\ncontent = true\n",
+    );
+    template.commit();
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("logo.bin"), "{}", out.all());
+    assert!(!out.stderr.contains("docs/a.md"), "{}", out.all());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_to_a_file_with_a_related_name_can_be_pressed() {

@@ -75,8 +75,8 @@ impl OldNameSearch {
                     .cloned()
             },
         )?;
-        let place = |f: &Finding| (f.path.clone(), f.field.clone());
-        let mut accepted: BTreeSet<(String, String)> = findings.iter().map(place).collect();
+        let place = |f: &Finding| Place::new(&f.path, &f.field, &f.value);
+        let mut accepted: BTreeSet<Place> = findings.iter().map(place).collect();
         for finding in &leftovers {
             accepted.remove(&place(finding));
         }
@@ -87,17 +87,36 @@ impl OldNameSearch {
     }
 }
 
+/// A file and the kind of old name in it.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    path: String,
+    field: String,
+    /// The text of a `[[replace]]` rule, because all those rules share one field name.
+    replaced: Option<String>,
+}
+
+impl Place {
+    fn new(path: &str, field: &str, value: &str) -> Self {
+        Self {
+            path: path.to_owned(),
+            field: field.to_owned(),
+            replaced: (field == "replace_rule").then(|| value.to_owned()),
+        }
+    }
+}
+
 /// Old names found in a pressed project.
 pub(crate) struct OldNames {
     pub(crate) leftovers: Vec<Finding>,
-    /// Path and field of the names that `[[verify.ignore]]` accepts completely.
-    accepted: BTreeSet<(String, String)>,
+    /// The places where `[[verify.ignore]]` accepts every old name.
+    accepted: BTreeSet<Place>,
 }
 
 impl OldNames {
     pub(crate) fn accepts(&self, leak: &Leak) -> bool {
         self.accepted
-            .contains(&(leak.path.clone(), leak.field.clone()))
+            .contains(&Place::new(&leak.path, &leak.field, &leak.value))
     }
 
     pub(crate) fn write(&self, source: &Identity, stderr: &mut dyn Write) {
