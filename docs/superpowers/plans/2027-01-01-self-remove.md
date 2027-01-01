@@ -186,7 +186,7 @@ A line matches when it contains one of these:
 /// Problems with blocks, the rules file, and stubs. Listed files are covered by
 /// `preflight_remove_targets_with_snapshot`.
 pub fn preflight_self_removal(target: &Path, rules: &Rules, table: &SubstitutionTable,
-    already_removed: bool) -> Result<Vec<String>, SubstitutionError>;
+    already_removed: bool, require_clean: bool) -> Result<Vec<String>, SubstitutionError>;
 /// Cut every block at its current path. Returns the paths that changed.
 pub fn apply_block_cuts(target: &Path, rules: &Rules, renamed: &BTreeMap<String, String>,
     fsync: FsyncPolicy) -> Result<Vec<String>, SubstitutionError>;
@@ -196,10 +196,12 @@ pub fn delete_press_files(target: &Path, rules: &Rules,
     renamed: &BTreeMap<String, String>) -> Result<ControlRemoval, SubstitutionError>;
 ```
 
-`preflight_self_removal` reports each block, the rules file, or stub that is missing, untracked, modified, or not a regular file. It reports marker errors. It reports a block file without markers unless `already_removed`. It also runs each marker text through the table's content rows for that file, as the engine selects them, and reports a file whose marker would change.
+`preflight_self_removal` reports each block, the rules file, or stub that is missing, untracked, modified, or not a regular file. It reports marker errors. It reports a block file without markers unless `already_removed`.
+With `require_clean = false`, it skips the untracked and modified checks. It also runs each marker text through the table's content rows for that file, as the engine selects them, and reports a file whose marker would change.
 
 - [ ] **Step 1: Write the failing tests:**
   - `preflight_reports_dirty_and_untracked_press_files`: a modified rules file, an untracked stub, and a modified block file give three problems, each naming its file.
+  - `preflight_without_require_clean_allows_local_edits`: the same three files give no problem.
   - `preflight_reports_missing_markers_unless_already_removed`.
   - `preflight_reports_names_that_rewrite_markers`: with `app_name = "press"`, the problem names the file and the marker. With `app_name = "acmectl"`, there is none.
   - `apply_block_cuts_follows_renames_and_keeps_mode`: a block file under `src/demo_widget/` is cut at its new path and, on Unix, mode `0o755` is unchanged.
@@ -254,7 +256,7 @@ Order inside the command:
 
 1. `self_removed_problem` is the first check after the Git repository check. It applies with and without `--force`. Exit `2`.
 2. `active = opts.remove_press || (rules.self_remove.enabled && !opts.keep_press)`. When active, use `rules.with_self_removal()` from the first use of `rules`.
-3. Add `preflight_self_removal` to `gate_problems`. `already_removed` is true only if `self_remove_from_receipt(..).removed` and `receipt_binding_problem(..)` is `None`.
+3. Add `preflight_self_removal`, with `require_clean = true`, to `gate_problems`. `already_removed` is true only if `self_remove_from_receipt(..).removed` and `receipt_binding_problem(..)` is `None`.
 4. Run `find_planned_leftovers`. If any result is blocking, print `error: the new project would still call press, which removes itself — nothing written:`, the rendered blocking calls, and a hint that names `[self_remove]`, `enabled = false`, and `--keep-press`. Exit `2`. Print the others as a warning, and continue.
 5. Show the cuts and the rules file and stubs in the plan, with the listed files. `--dry-run` prints blocking calls too, and exits `2` for them.
 6. In `run_press_apply`, call `apply_block_cuts` directly after `apply_removal_plan`.
@@ -303,7 +305,7 @@ Behavior:
 
 1. `self_removed_problem` comes first. Exit `2`.
 2. With a receipt, or with `enabled = false`, behave as today.
-3. Otherwise run today's check on the uncut tree. Then run `preflight_self_removal` and `find_planned_leftovers`. Skip the clean-and-tracked part: CI and local edits must be verifiable. Give `preflight_self_removal` a `require_clean: bool` parameter for this, and pass `true` in `rebrand`.
+3. Otherwise run today's check on the uncut tree. Then run `preflight_self_removal` and `find_planned_leftovers`. Pass `require_clean = false`, because authors check uncommitted edits.
 4. If `files` or `blocks` is not empty, rehearse. Copy the target to a second sandbox, add the origin remote as `pressed_tree_fails_verify` does, apply the cuts and deletions to the source tree, and run today's check there with self-removal off. Prefix its output with `after removing press:`. This doubles the run time only for templates that list something.
 5. Problems from `preflight_self_removal` exit `2`. Blocking calls exit `1` when `declared`, and only warn otherwise. Markdown mentions always only warn.
 
