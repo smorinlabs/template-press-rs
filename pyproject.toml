@@ -27,7 +27,7 @@ classifiers = [
 dynamic = ["version"]
 
 [project.urls]
-Homepage = "https://smorinlabs.github.io/template-press-rs"
+Homepage = "https://github.com/smorinlabs/template-press-rs"
 Repository = "https://github.com/smorinlabs/template-press-rs"
 Changelog = "https://github.com/smorinlabs/template-press-rs/blob/main/CHANGELOG.md"
 

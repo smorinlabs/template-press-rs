@@ -97,7 +97,7 @@ release, and Template Press capability intact.
     `--all-features` (down from 150 / 160 / 214+).
   - Every published crate (`template-press-core`, `template-press`,
     `template-press-cli`) ships complete crates.io metadata (`README.md`, `LICENSE`,
-    `LICENSE-MIT`, `keywords`, `categories`, `homepage`, `[package.metadata.docs.rs]`).
+    `LICENSE-MIT`, `keywords`, `categories`, `repository`, `[package.metadata.docs.rs]`).
   - Downstream projects that want a **library-only** repository can drop `crates/cli` and/or
     `crates/web` cleanly without touching `src/` or `crates/core/`.
 - **Trade-offs / Risks:**
