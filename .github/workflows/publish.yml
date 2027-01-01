@@ -336,7 +336,7 @@ jobs:
     # Keep on a GitHub-hosted runner: this workflow can receive release or AI keys.
     # Leave `RUNNER_PROTECTED_*` unset; never point it at Luxor, Blacksmith, or similar (OV-20).
     runs-on: ${{ vars.RUNNER_PROTECTED_UBUNTU || 'ubuntu-latest' }}
-    timeout-minutes: 15
+    timeout-minutes: 35
     environment: npm
     permissions:
       contents: read # Check out npm/ wrapper and platform manifests
@@ -448,6 +448,13 @@ jobs:
           grep -Fq "bin/press.js" <<<"${wrapper_out}"
           grep -Fq "lib/run.js" <<<"${wrapper_out}"
           echo "PASS: all 6 npm tarballs contain expected executables"
+      - name: Check that the npm wait works before the first upload
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          NPM_WAIT_TIMEOUT=60 bash scripts/wait-for-npm-packages.sh latest \
+            @smorinlabs/template-press-{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64}
       - name: Publish @smorinlabs/template-press-* platform packages
         shell: bash
         env:
@@ -465,8 +472,21 @@ jobs:
               echo "${pkg}@${VERSION} already published — skipping"
               continue
             fi
-            (cd "npm/platform/${plat}" && npm publish --access public ${tag_args[@]+"${tag_args[@]}"})
+            # A rerun can find an earlier upload that npm accepted but does not serve yet.
+            (cd "npm/platform/${plat}" && npm publish --access public ${tag_args[@]+"${tag_args[@]}"}) ||
+              NPM_WAIT_TIMEOUT=120 bash scripts/wait-for-npm-packages.sh "${VERSION}" "${pkg}"
           done
+      - name: Wait until every platform package is downloadable
+        timeout-minutes: 17
+        shell: bash
+        env:
+          GIT_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          bash scripts/wait-for-npm-packages.sh "${GIT_TAG#v}" \
+            @smorinlabs/template-press-{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64}
+          # npm lets caches keep an old version list for 300 seconds.
+          sleep 300
       - name: Publish unscoped template-press wrapper package
         shell: bash
         env:
@@ -481,5 +501,6 @@ jobs:
           if npm view "template-press@${VERSION}" version >/dev/null 2>&1; then
             echo "template-press@${VERSION} already published — skipping"
           else
-            (cd npm/template-press && npm publish ${tag_args[@]+"${tag_args[@]}"})
+            (cd npm/template-press && npm publish ${tag_args[@]+"${tag_args[@]}"}) ||
+              NPM_WAIT_TIMEOUT=120 bash scripts/wait-for-npm-packages.sh "${VERSION}" template-press
           fi
