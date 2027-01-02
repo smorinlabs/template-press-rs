@@ -1,4 +1,4 @@
-# [~] Project P05: Close the remaining gaps in `press verify` (v7.1.1)
+# [x] Project P05: Close the remaining gaps in `press verify` (v7.1.1)
 
 **References**
 
