@@ -8,6 +8,7 @@ README.md
 src/lib.rs
 src/metadata.rs
 src/rebrand/cargo_manifest.rs
+src/rebrand/cargo_removal.rs
 src/rebrand/cargo_targets.rs
 src/rebrand/check_tools.rs
 src/rebrand/clean.rs

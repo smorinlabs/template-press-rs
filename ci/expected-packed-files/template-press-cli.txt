@@ -13,6 +13,7 @@ src/clean_cmd.rs
 src/color.rs
 src/crash_sink.rs
 src/exit.rs
+src/generated_names.rs
 src/lib.rs
 src/main.rs
 src/old_names.rs
