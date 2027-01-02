@@ -8,8 +8,9 @@ use template_press::{
     ApplyOptions, FsyncPolicy, Identity, OriginDecision, OwnedSandbox, RULES_REL, ReceiptData,
     RemovalPlan, ResetRule, RuleCheckMode, Rules, SurfaceSnapshot, apply_resets,
     apply_with_options, build_plan_with_snapshot, capture_surface_snapshot,
-    make_sandbox_with_options, removal_receipt_metadata, render_leak_report, toml_string,
-    translate_removal_plan, write_receipt,
+    exempt_regenerated_paths, load_verify_config, make_sandbox_with_options,
+    removal_receipt_metadata, render_leak_report, toml_string, translate_removal_plan,
+    write_receipt,
 };
 
 use crate::exit::Exit;
@@ -184,20 +185,50 @@ impl Rehearsal<'_> {
                 &json,
                 &message,
                 &unfinished,
-                !self.rules.edit.is_empty(),
+                self.a_command_may_write_a_name()?,
             ),
             message,
+        }))
+    }
+
+    /// Whether a command may write a new name where both the search for names and the last check accept it.
+    ///
+    /// The last check refuses a name in the output of `[[regenerate]]`, except with a `[[verify.ignore]]` entry.
+    fn a_command_may_write_a_name(&self) -> Result<bool> {
+        if !self.rules.edit.is_empty() {
+            return Ok(true);
+        }
+        let not_searched: BTreeSet<String> =
+            exempt_regenerated_paths(self.rules, &BTreeMap::new())?
+                .into_iter()
+                .map(|(path, _)| path)
+                .collect();
+        let accepted = load_verify_config(self.target)?.ignores;
+        Ok(self.rules.regenerate.iter().any(|rule| {
+            let folder = format!("{}/", rule.file);
+            let output = if rule.raw_dir.is_some() {
+                &folder
+            } else {
+                &rule.file
+            };
+            !not_searched.contains(output)
+                && accepted.iter().any(|entry| {
+                    entry.file == rule.file
+                        || (rule.raw_dir.is_some() && entry.file.starts_with(&folder))
+                })
         }))
     }
 }
 
 /// Whether the check failed on something that a command can still write: a new name that is nowhere
 /// yet, or a manifest. Nothing else can be fixed, because commands may change only declared files.
+///
+/// `names` is whether a command may write a missing name.
 fn a_command_may_fix(
     json: &[u8],
     message: &str,
     unfinished: &BTreeSet<String>,
-    edits: bool,
+    names: bool,
 ) -> bool {
     // Python and Node names are read only from the root. A Cargo workspace has more manifests.
     let manifests: Vec<&String> = unfinished
@@ -210,9 +241,8 @@ fn a_command_may_fix(
     let identity_problem = serde_json::from_slice::<serde_json::Value>(json)
         .is_ok_and(|data| !data["identity_problems"].is_null());
     if identity_problem {
-        // The outputs of `[[regenerate]]` are excluded from the search for names.
         let missing_name = message.contains(ABSENT) || message.contains(DISPLAY_NAME_ABSENT);
-        return !manifests.is_empty() || (missing_name && edits);
+        return !manifests.is_empty() || (missing_name && names);
     }
     message.contains(PREFLIGHT_FAILED)
         && !message.contains(&format!("{PREFLIGHT_FAILED}{RULES_REL}"))
