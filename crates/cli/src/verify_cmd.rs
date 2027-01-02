@@ -40,9 +40,8 @@ use crate::old_names::{
 use crate::rebrand_cmd::preflight_directory_receipt;
 use crate::rehearsal::dry_run_problem;
 
-/// Starts of the messages for rules that cannot be loaded, and for a press that they stop.
+/// Start of the message for a file that cannot be read, such as a manifest.
 pub(crate) const PREFLIGHT_FAILED: &str = "preflight failed: ";
-pub(crate) const PRESS_FAILED: &str = "press failed in the sandbox";
 
 /// Part of the message for a name that is nowhere in the target.
 pub(crate) const ABSENT: &str = "(undiscoverable and absent)";
@@ -712,8 +711,16 @@ fn check(
         if recorded_but_unbound && let Some(ref reason) = unbound {
             let _ = writeln!(stderr, "error: press receipt not honored: {reason}");
         }
-        for problem in problems {
+        for problem in &problems {
             let _ = writeln!(stderr, "error: {problem}");
+        }
+        if as_json {
+            let payload = serde_json::json!({
+                "verified": false,
+                "error": { "message": problems.join("\n") },
+                "identity_problems": problems,
+            });
+            let _ = writeln!(stdout, "{payload}");
         }
         return Exit::Usage;
     }
@@ -936,7 +943,7 @@ fn check(
             }
             return fail(
                 stderr,
-                &format!("{PRESS_FAILED} (env/tool error, not a leak): {msg}"),
+                &format!("press failed in the sandbox (env/tool error, not a leak): {msg}"),
             );
         }
     };
@@ -1020,7 +1027,11 @@ fn check(
         for finding in &mut surviving {
             finding.path = forward_map(&finding.path)?;
         }
-        surviving.extend(find_moved_submodules(&target_snapshot, &renamed_map)?);
+        surviving.extend(find_moved_submodules(
+            &target,
+            &sandbox.path,
+            &target_snapshot,
+        ));
         if !surviving.is_empty() {
             let real_untracked: BTreeSet<String> = target_snapshot
                 .entries

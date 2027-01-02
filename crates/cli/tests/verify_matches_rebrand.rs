@@ -1224,11 +1224,13 @@ fn a_manifest_edit_does_not_hide_a_broken_rule() {
 /// The press cannot move a submodule, so its path must not contain an old name.
 #[test]
 fn a_submodule_path_with_an_old_name_is_refused_before_writing() {
-    for (path, exit) in [
-        ("vendor/acmectl", Exit::Runtime),
-        ("src/acme_widget/vendored", Exit::Usage),
+    let excluded = "[rules]\nextra_exclude_dirs = [\"vendor\"]\nverify_ignore = [\"vendor\"]\n";
+    for (path, rules, exit) in [
+        ("vendor/acmectl", "", Exit::Runtime),
+        ("vendor/acmectl", excluded, Exit::Runtime),
+        ("src/acme_widget/vendored", "", Exit::Usage),
     ] {
-        let template = Template::python(&[]);
+        let template = Template::python(&[]).rules(rules);
         let modules = format!("[submodule \"lib\"]\n\tpath = {path}\n\turl = https://x.test/l\n");
         template.write(".gitmodules", modules);
         template.commit();
