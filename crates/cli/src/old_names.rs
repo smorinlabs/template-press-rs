@@ -7,13 +7,43 @@ use std::process::Command;
 
 use anyhow::{Result, bail};
 use template_press::{
-    FindLeaksOptions, Finding, Identity, Leak, Rules, ScanOptions, SubstitutionTable,
+    FindLeaksOptions, Finding, Identity, Leak, Rules, ScanContext, ScanOptions, SubstitutionTable,
     SurfaceSnapshot, VerifyConfig, apply_ignores, build_forward_map, capture_surface_snapshot,
     decode_text, find_leaks_with_snapshot, git_hardening_args, gitlink_path_strings,
-    is_regular_lstat, load_verify_config, scan_pressed, scrubbed_git_env, translate_path,
+    is_regular_lstat, load_verify_config, scan_pressed, scan_regenerated_output, scrubbed_git_env,
+    translate_path,
 };
 
 use crate::verify_cmd::{scan_scope, splitlines_py, write_findings};
+
+/// Every file the command creates inherits the output folder's name. Check the resolved
+/// path now, even if the folder does not exist yet, using the same scan as after the command.
+pub(crate) fn stale_generated_folders(ctx: &ScanContext<'_>) -> Result<Vec<String>> {
+    let mut problems = Vec::new();
+    let package = &ctx.source.package_name;
+    if package == &ctx.dest.package_name {
+        return Ok(problems);
+    }
+    for rule in &ctx.rules.regenerate {
+        let Some(raw) = &rule.raw_dir else {
+            continue;
+        };
+        if !raw.split('/').any(|part| part == package) {
+            continue;
+        }
+        let moved = translate_path(&rule.file, ctx.renames)?;
+        let folder = rule.destination(&moved, ctx.dest)?;
+        if folder.split('/').any(|part| part == package)
+            && !scan_regenerated_output("", &folder, ctx, rule.scan)?.is_empty()
+        {
+            problems.push(format!(
+                "regenerate {raw}: the output folder keeps the old package name. \
+                 Write {{package_name}} instead of {package} in the folder path."
+            ));
+        }
+    }
+    Ok(problems)
+}
 
 /// What the search needs from the template, read before the press changes it.
 pub(crate) struct OldNameSearch {

@@ -39,7 +39,7 @@ use template_press::{
 };
 
 use crate::exit::Exit;
-use crate::old_names::{OldNameSearch, find_unreplaced};
+use crate::old_names::{OldNameSearch, find_unreplaced, stale_generated_folders};
 use crate::rehearsal::Rehearsal;
 use crate::verify_cmd::{ignored_paths, run_verify, write_ignored_paths};
 
@@ -1607,7 +1607,8 @@ pub(crate) fn run_rebrand(
         )?;
         let (edit_plans, regen_plans, reset_previews) =
             (checks.edits, checks.regenerations, checks.resets);
-        let gate_problems = checks.problems;
+        let mut gate_problems = checks.problems;
+        gate_problems.extend(stale_generated_folders(&scan_ctx)?);
         if !gate_problems.is_empty() {
             let _ = writeln!(
                 stderr,

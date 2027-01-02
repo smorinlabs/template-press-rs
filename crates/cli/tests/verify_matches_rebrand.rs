@@ -1341,6 +1341,39 @@ fn the_suggested_crate_table_works() {
     assert!(template.read("Cargo.toml").contains("zephyr-core"));
 }
 
+/// Even when the generator follows the rule, its output paths cannot keep the old package.
+#[test]
+fn a_generated_folder_cannot_keep_a_changed_package_name() {
+    let rules = "[[regenerate]]\ndir = \"generated/acme_widget\"\n\
+                 command = [\"sh\", \"-c\", \"mkdir -p generated/acme_widget && echo ok > generated/acme_widget/v.txt\"]\n\
+                 verify_exempt = true\nreason = \"built by a command\"\n";
+    for files in [
+        [].as_slice(),
+        &[("generated/acme_widget/v.txt", b"original\n".as_slice())],
+    ] {
+        let template = Template::python(files).rules(rules);
+        template.commit();
+        let verify = template.verify(&[]);
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(verify.exit, Exit::Usage, "{}", verify.all());
+        assert!(
+            verify.stderr.contains("generated/acme_widget"),
+            "{}",
+            verify.all()
+        );
+        assert!(verify.stderr.contains("{package_name}"), "{}", verify.all());
+        assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+        assert!(out.stderr.contains("nothing written"), "{}", out.all());
+        assert_eq!(template.status(), "");
+
+        let same = template.rebrand(&answers("acme_widget", "acme-widget", "orbit"), &[]);
+        assert_eq!(same.exit, Exit::Success, "{}", same.all());
+        assert_eq!(template.read("generated/acme_widget/v.txt"), "ok\n");
+        let after = template.verify_as_new_project("janedev", "acme-widget");
+        assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    }
+}
+
 /// The press writes the new package name into the folder of the rule, even if the folder is not there yet.
 #[test]
 fn a_generated_folder_may_use_the_package_placeholder() {
