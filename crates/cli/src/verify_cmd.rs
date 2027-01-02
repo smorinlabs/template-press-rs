@@ -35,7 +35,7 @@ use template_press::{
 use tracing::subscriber::{NoSubscriber, with_default};
 
 use crate::exit::Exit;
-use crate::generated_names::{self, NameWarning};
+use crate::generated_names::{self, FindError, NameWarning};
 use crate::old_names::{
     OldNames, files_that_commands_change, find_moved_submodules, find_unreplaced, is_unfinished,
     stale_generated_folders,
@@ -575,6 +575,8 @@ struct VerifyJson<'a> {
     command_warnings: &'a [CommandWarning],
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     name_warnings: &'a [NameWarning],
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    warnings: &'a BTreeSet<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     after_removal: Option<&'a str>,
 }
@@ -950,7 +952,7 @@ fn check(
     let mut rule_problems = Vec::new();
     let mut missing_programs = BTreeSet::new();
     let mut command_warnings = Vec::new();
-    let mut crate_warnings = BTreeSet::new();
+    let mut warnings = BTreeSet::new();
     let removes_press = !after_removal && rules.self_remove.enabled && !receipt_present(&target);
     let mut removal = RemovalCheck::default();
     let mut resets: Vec<(ResetRule, String)> = Vec::new();
@@ -991,7 +993,7 @@ fn check(
         rule_problems.extend(checks.problems);
         let crates = removed_crate_problems(&target, &rules, &removal_plan, false)?;
         rule_problems.extend(crates.problems);
-        crate_warnings.extend(crates.warnings);
+        warnings.extend(crates.warnings);
         // A project that `press` made keeps its names, and a press that keeps them works.
         // The check of the template covers the copy without `press`, which has the same rules.
         if !pressed && !after_removal {
@@ -1016,7 +1018,7 @@ fn check(
             )?;
             removal.problems.retain(|p| !rule_problems.contains(p));
             rule_problems.append(&mut removal.problems);
-            crate_warnings.extend(std::mem::take(&mut removal.crate_warnings));
+            warnings.extend(removal.crate_warnings.iter().cloned());
         }
         if !rule_problems.is_empty() {
             bail!("press rebrand would refuse these rules");
@@ -1265,10 +1267,20 @@ fn check(
             &removal_plan,
             &resets,
             removes_press,
+            // So far, each warning is about a manifest that a command may change.
+            !warnings.is_empty(),
             &target_snapshot,
         ) {
             Ok(found) => name_warnings = found,
-            Err(err) => return fail(stderr, &format!("cannot check generated names: {err}")),
+            Err(FindError::Unreadable(err)) => {
+                warnings.insert(format!(
+                    "cannot check the names in generated files, because a command may still \
+                     change a Cargo.toml: {err}"
+                ));
+            }
+            Err(FindError::Other(err)) => {
+                return fail(stderr, &format!("cannot check generated names: {err}"));
+            }
         }
     }
 
@@ -1316,6 +1328,7 @@ fn check(
             leftover_calls: removal.calls_json(),
             command_warnings: &command_warnings,
             name_warnings: &name_warnings,
+            warnings: &warnings,
             after_removal: removal.after_removal.as_deref(),
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {
@@ -1364,7 +1377,7 @@ fn check(
     for warning in &name_warnings {
         let _ = writeln!(stderr, "warning: {warning}");
     }
-    for warning in &crate_warnings {
+    for warning in &warnings {
         let _ = writeln!(stderr, "warning: {warning}");
     }
     for program in &missing_programs {

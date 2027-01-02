@@ -13,10 +13,14 @@ Both commands give the same answer with and without `--keep-press`.
 
 - Running the commands of a template in `press verify`
 - These limits, which the rules reference describes:
+  - `press verify` cannot know whether a command removes the entry of a deleted crate from `Cargo.toml`, so it only
+    warns (case 3).
+  - `press verify` only warns if a command may need a deleted file, for example with `||` or `docs/*.md` (case 5).
   - `press verify` cannot see the output of a command, so an old name in it fails only in `press rebrand` (case 6).
   - `press verify` cannot know whether a command writes a new name, so it only warns (case 7).
   - `press verify` cannot know the new names, so only `press rebrand` can refuse a listed path that contains one
     (case 8).
+- A tracked file that an ignore rule matches and that the press renames. `press rebrand` does not see the renamed file.
 
 ### Tests & Tasks
 

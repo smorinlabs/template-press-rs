@@ -5,6 +5,7 @@
 //! step does nothing if it is `false`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::io::Write;
 use std::path::Path;
 
@@ -327,10 +328,28 @@ pub(crate) struct RemovalCheck {
     pub(crate) problems: Vec<String>,
     calls: Vec<LeftoverCall>,
     pub(crate) commands: Vec<CommandWarning>,
+    /// What in the Cargo manifests needs a deleted crate, unless a command changes that.
     pub(crate) crate_warnings: Vec<String>,
     resets: Vec<(ResetRule, String)>,
     /// What the check of the template without `press` printed, if it failed.
     pub(crate) after_removal: Option<String>,
+}
+
+/// Write a small manifest for each crate that the rules deleted from a private copy. A workspace can
+/// then be read although it still names the crate.
+pub(crate) fn stand_in_for_removed_crates<'a>(
+    copy: &Path,
+    removed: impl Iterator<Item = &'a String>,
+) -> Result<()> {
+    for (number, file) in removed.enumerate() {
+        let path = copy.join(file);
+        if file.ends_with("/Cargo.toml") && !path.exists() {
+            fs::create_dir_all(path.parent().unwrap_or(copy))?;
+            let text = format!("[package]\nname = \"removed-{number}\"\nversion = \"0.0.0\"\n");
+            fs::write(path, text)?;
+        }
+    }
+    Ok(())
 }
 
 /// One entry of `leftover_calls` in the JSON output of `press verify`.
@@ -413,6 +432,9 @@ impl RemovalCheck {
         let owned = OwnedSandbox::new(Some(target))?;
         let copy = make_sandbox_with_options(target, owned.path(), fsync, Some(snapshot))?.path;
         remove_listed_text(&copy, rules, fsync)?;
+        if !self.crate_warnings.is_empty() {
+            stand_in_for_removed_crates(&copy, own.files.iter())?;
+        }
         restage_sandbox(&copy)?;
         add_origin(&copy, source)?;
         let mut text = Vec::new();
@@ -449,6 +471,10 @@ impl RemovalCheck {
     ) -> Result<Vec<String>> {
         let _ = apply_resets(copy, &self.resets)?;
         let _ = apply_removal_plan(copy, plan, &BTreeMap::new())?;
+        if !self.crate_warnings.is_empty() {
+            let removed = plan.members().into_iter().map(|file| &file.current_file);
+            stand_in_for_removed_crates(copy, removed)?;
+        }
         restage_sandbox(copy)?;
         identity_problems(copy, source, rules)
     }

@@ -1938,19 +1938,30 @@ fn both_commands_warn_about_the_name_of_a_removed_file() {
 
 /// A Cargo workspace with the crates `xtask` and `xa`, and a rule that deletes `xtask`.
 fn template_without_crate(workspace: &str, rules: &str, cargo_names: &str) -> Template {
+    let template = template_with_crates(["xtask", "xa"], workspace, rules, cargo_names);
+    template.commit();
+    template
+}
+
+fn template_with_crates(
+    folders: [&str; 2],
+    workspace: &str,
+    rules: &str,
+    cargo_names: &str,
+) -> Template {
     let template = rust_template("acme_widget", "acme-widget", cargo_names).rules(rules);
     let manifest = template.read("Cargo.toml");
     template.write(
         "Cargo.toml",
         format!("{manifest}\n[workspace]\n{workspace}\n"),
     );
-    for name in ["xtask", "xa"] {
+    for folder in folders {
+        let name = folder.rsplit('/').next().expect("name");
         let manifest =
             format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
-        template.write(&format!("{name}/Cargo.toml"), manifest);
-        template.write(&format!("{name}/src/lib.rs"), "\n");
+        template.write(&format!("{folder}/Cargo.toml"), manifest);
+        template.write(&format!("{folder}/src/lib.rs"), "\n");
     }
-    template.commit();
     template
 }
 
@@ -2110,22 +2121,57 @@ fn a_removed_folder_without_a_crate_does_not_hide_a_wrong_crate_name() {
     assert!(after.stderr.contains(cause), "{}", after.all());
 }
 
-/// A command can remove the entry, so both commands only warn.
+/// The refusal recommends such a command. `press verify` does not run it, so both commands warn.
 #[cfg(unix)]
 #[test]
 fn a_command_can_remove_the_entry_of_a_removed_crate() {
-    let rules = format!(
-        "{REMOVED_CRATE}\n[[edit]]\nfile = \"Cargo.toml\"\nexpect = \"xa\"\n\
-         command = [\"sh\", \"-c\", \"sed 's/.xtask., //' Cargo.toml > t && cat t > Cargo.toml && rm t\"]\n"
-    );
-    run_both(
-        || template_without_crate("members = [\"xtask\", \"xa\"]", &rules, ""),
-        |command, out, _| {
-            assert_eq!(out.exit, Exit::Success, "{command}: {}", out.all());
-            let warning = "warning: Cargo.toml: workspace members names xtask";
-            assert!(out.stderr.contains(warning), "{command}: {}", out.all());
-        },
-    );
+    const SED: &str = r#"sed 's|, "crates/xtask"||' Cargo.toml > t && cat t > Cargo.toml && rm t"#;
+    let generated = "[rules]\nextra_exclude_files = [\"gen.txt\"]\n\n\
+                     [[regenerate]]\nfile = \"gen.txt\"\ncommand = [\"cp\", \"made.txt\", \"gen.txt\"]\n\n\
+                     [[verify.ignore]]\nfield = \"app_name\"\nfile = \"gen.txt\"\n\
+                     reason = \"built by a command\"\n\n\
+                     [[remove]]\ndir = \"crates/xtask\"\nreason = \"template only\"\n\n\
+                     [self_remove]\nfiles = [\"notes.md\"]\n\n";
+    for (command, other_rules) in [
+        (
+            "['sh', 'fix.sh', '--drop=crates/xtask']".to_owned(),
+            "[self_remove]\nfiles = [\"crates/xtask/Cargo.toml\", \"crates/xtask/src/lib.rs\"]\n\n",
+        ),
+        // The check of the name in `gen.txt` also reads the manifest.
+        (format!("['sh', '-c', \"\"\"{SED}\"\"\"]"), generated),
+    ] {
+        let rules = format!(
+            "{other_rules}\
+             [[edit]]\nfile = \"Cargo.toml\"\nexpect = \"crates/xa\"\ncommand = {command}\n"
+        );
+        let warning = "Cargo.toml: workspace members names crates/xtask";
+        let make = || {
+            let members = "members = [\"crates/xa\", \"crates/xtask\"]";
+            let folders = ["crates/xtask", "crates/xa"];
+            let template = template_with_crates(folders, members, &rules, "");
+            template.write("fix.sh", SED);
+            template.write("made.txt", "nothing\n");
+            template.write("notes.md", "nothing\n");
+            if rules.contains("gen.txt") {
+                template.write("gen.txt", "acmectl\n");
+            }
+            template.commit();
+            template
+        };
+        run_both(make, |name, out, template| {
+            assert_eq!(out.exit, Exit::Success, "{name}: {command}: {}", out.all());
+            if name == "verify" {
+                let warning = format!("warning: {warning}");
+                assert!(out.stderr.contains(&warning), "{}", out.all());
+            } else {
+                check_cargo_accepts(template);
+            }
+        });
+        let json = make().verify(&["--json"]);
+        let data: serde_json::Value = serde_json::from_str(&json.stdout).expect("JSON");
+        let found = data["warnings"][0].as_str().unwrap_or_default();
+        assert!(found.starts_with(warning), "{data}");
+    }
 }
 
 /// A rule whose command writes these bytes.

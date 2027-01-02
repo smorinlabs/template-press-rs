@@ -12,7 +12,7 @@ use template_press::{
 };
 
 use crate::rebrand_cmd::add_origin;
-use crate::self_removal::remove_listed_text;
+use crate::self_removal::{remove_listed_text, stand_in_for_removed_crates};
 use crate::verify_cmd::{absent_names, restage_sandbox, scan_scope};
 
 /// One entry of `name_warnings` in the JSON output of `press verify`.
@@ -63,9 +63,24 @@ pub(crate) fn outputs_that_may_hold_names<'a>(
     Ok(outputs.map(|rule| &*rule.file).collect())
 }
 
+/// Why [`find`] has no result.
+pub(crate) enum FindError {
+    /// The manifests cannot be read before a command changes them.
+    Unreadable(anyhow::Error),
+    Other(anyhow::Error),
+}
+
+impl<E: Into<anyhow::Error>> From<E> for FindError {
+    fn from(err: E) -> Self {
+        Self::Other(err.into())
+    }
+}
+
 /// Find the names that are only in generated files after the other rules are applied.
 ///
 /// `plan` has only the `[[remove]]` rules. `removes_press` is whether `[self_remove]` applies too.
+/// With `may_fix_manifest`, a manifest still names a deleted crate, but a command may change that.
+#[expect(clippy::too_many_arguments, reason = "the state of one verify run")]
 pub(crate) fn find(
     target: &Path,
     source: &Identity,
@@ -73,8 +88,9 @@ pub(crate) fn find(
     plan: &RemovalPlan,
     resets: &[(ResetRule, String)],
     removes_press: bool,
+    may_fix_manifest: bool,
     snapshot: &SurfaceSnapshot,
-) -> Result<Vec<NameWarning>> {
+) -> Result<Vec<NameWarning>, FindError> {
     let config = load_verify_config(target)?;
     let outputs = outputs_that_may_hold_names(rules, &config.ignores)?;
     let (fields, substring) = scan_scope(&config, source, rules);
@@ -109,9 +125,22 @@ pub(crate) fn find(
     if removes_press {
         remove_listed_text(&copy, rules, fsync)?;
     }
+    if may_fix_manifest {
+        let removed = plan.members().into_iter().map(|file| &file.current_file);
+        stand_in_for_removed_crates(&copy, removed.chain(&rules.self_remove.files))?;
+    }
     restage_sandbox(&copy)?;
     add_origin(&copy, source)?;
-    let before = absent_names(&copy, source, rules)?;
+    let absent = || {
+        absent_names(&copy, source, rules).map_err(|err| {
+            if may_fix_manifest {
+                FindError::Unreadable(err)
+            } else {
+                FindError::Other(err)
+            }
+        })
+    };
+    let before = absent()?;
     for output in outputs {
         // A manifest also says what the project is, so the check needs it.
         if matches!(output, "pyproject.toml" | "package.json") || output.ends_with("Cargo.toml") {
@@ -125,7 +154,7 @@ pub(crate) fn find(
         }
     }
     restage_sandbox(&copy)?;
-    let after = absent_names(&copy, source, rules)?;
+    let after = absent()?;
     Ok(values
         .into_iter()
         .filter(|(field, _)| {
