@@ -377,6 +377,7 @@ impl<'a> Removed<'a> {
     /// Whether the command may fail without this file, if `word` names it.
     fn may_be_needed_by(&self, word: &Word) -> bool {
         match word.used {
+            Use::Optional => false,
             // A listed file may not come back.
             _ if self.by == RemovedBy::SelfRemove => true,
             Use::Needed => true,
@@ -384,7 +385,7 @@ impl<'a> Removed<'a> {
             Use::Written => {
                 self.is_folder && !self.keys.contains(&control_alias_key(&word.in_folder()))
             }
-            Use::Made | Use::Optional => false,
+            Use::Made => false,
         }
     }
 
@@ -575,7 +576,10 @@ fn has_file_name(
     words
         .iter()
         .filter(|word| names.contains(&alias_component(posix_basename(&word.path))))
-        .filter(|word| by == RemovedBy::SelfRemove || word.used == Use::Needed)
+        .filter(|word| match by {
+            RemovedBy::SelfRemove => word.used != Use::Optional,
+            RemovedBy::Remove => word.used == Use::Needed,
+        })
         .filter(|word| {
             // `other/file` is not `folder/file`, but `..` can be any folder.
             let path = posix_normpath(&word.path);
@@ -794,8 +798,10 @@ fn without_inner_quotes(text: &str) -> String {
 /// `cp other/file folder` may write `folder/file`.
 fn is_copied_to_folder(words: &[Word], entry: &Removed<'_>) -> bool {
     entry.keys.iter().any(|key| {
-        let has_name =
-            |word: &Word| posix_basename(&control_alias_key(&word.path)) == posix_basename(key);
+        let has_name = |word: &Word| {
+            word.used != Use::Optional
+                && posix_basename(&control_alias_key(&word.path)) == posix_basename(key)
+        };
         let is_folder = |word: &Word| {
             word.used == Use::Written && is_below(key, &control_alias_key(&word.in_folder()))
         };
@@ -892,8 +898,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        Rules, listed_command_problems, listed_command_warnings, removed_command_problems,
-        removed_command_warnings,
+        Rules, follow_links, listed_command_problems, listed_command_warnings,
+        removed_command_problems, removed_command_warnings,
     };
     use crate::rebrand::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
     use crate::rebrand::rules::EditRule;
@@ -1214,6 +1220,60 @@ mod tests {
             if REMOVED.iter().all(|file| !dir.path().join(file).exists()) {
                 assert_eq!(listed_problems, 0, "{script}");
             }
+        }
+    }
+
+    /// A `#` is only the start of a comment if it is surely outside quotes.
+    #[test]
+    fn a_quoted_backslash_does_not_hide_a_removed_file() {
+        let dir = project();
+        for script in [
+            r"tr -d '\\' < other.txt > uv.lock; sed -e 's/ #.*//' notes.txt >> uv.lock",
+            r#"tr "\\" / < other.txt > uv.lock; grep -v " #" notes.txt | sort >> uv.lock"#,
+            r"printf '%s\' a > uv.lock; awk '/^ #/ {next} {print}' notes.txt >> uv.lock",
+            r"grep -v '\\' other.txt > uv.lock; grep -v ' #' notes.txt >> uv.lock || exit 1",
+            r"echo \\' # ' notes.txt || true",
+            r#"echo "a\\\" # " notes.txt || true"#,
+            r"echo \\ notes.txt || true",
+            r"echo a \\# notes.txt || true",
+            r"echo a\ # notes.txt || true",
+            // These cannot be read with certainty, so their comments count.
+            r#"echo "$(echo " # ")" notes.txt || true"#,
+            r"echo $'\' # ' notes.txt || true",
+            "echo `echo ' # '` notes.txt || true",
+        ] {
+            let command = ["sh", "-c", script];
+            assert_eq!(found_listed(dir.path(), &command), (0, 1), "{script}");
+            assert_eq!(found(dir.path(), &command), (0, 1), "{script}");
+        }
+        let script = r"tr -d '\\' < other.txt > uv.lock # notes.txt";
+        assert_eq!(found(dir.path(), &["sh", "-c", script]), (0, 0));
+    }
+
+    /// Neither command needs or makes the file.
+    #[test]
+    fn a_listed_file_may_be_deleted_or_touched() {
+        let dir = project();
+        for script in [
+            "rm -f notes.txt; echo n > out.txt",
+            "touch -c notes.txt; true",
+        ] {
+            let found = found_listed(dir.path(), &["sh", "-c", script]);
+            assert_eq!(found, (0, 0), "{script}");
+        }
+    }
+
+    /// On Unix, `\` is an ordinary character in a file name.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_may_lead_to_a_name_with_a_backslash() {
+        let dir = TempDir::new().expect("tempdir");
+        let root = dir.path().join("repo");
+        fs::create_dir(&root).expect("mkdir");
+        fs::write(root.join(r"a\b.txt"), "x\n").expect("write");
+        std::os::unix::fs::symlink(r"a\b.txt", root.join("link")).expect("link");
+        for path in ["link", "../repo/link"] {
+            assert_eq!(follow_links(&root, path).as_deref(), Some(r"a\b.txt"));
         }
     }
 

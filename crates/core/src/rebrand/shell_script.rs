@@ -442,24 +442,43 @@ pub(super) fn with_hidden(text: &str) -> String {
 
 /// A script without comments, and with each escaped character as [`items`] reads it. A character
 /// that would end a word is hidden until [`with_hidden`].
+///
+/// The comments stay if it is not certain which quotes belong together.
 pub(super) fn readable_script(script: &str) -> String {
+    let (text, is_closed) = read_script(script, false);
+    let is_certain = is_closed && !["$'", "$(", "`", "<<"].iter().any(|s| script.contains(s));
+    if is_certain {
+        text
+    } else {
+        read_script(script, true).0
+    }
+}
+
+/// The text of `script`, and whether its last quote is closed.
+fn read_script(script: &str, keep_comments: bool) -> (String, bool) {
     let mut text = String::new();
     let mut quote = None;
     let mut chars = script.chars().peekable();
     while let Some(c) = chars.next() {
-        let is_start = |before: char| before.is_whitespace() || ";&|(".contains(before);
+        let is_start = |before: char| before.is_whitespace() || ";&|".contains(before);
         match c {
             '\\' => {
-                // A script in a script has more than one.
-                while chars.next_if_eq(&'\\').is_some() {}
-                match chars.next() {
-                    Some('\n') | None => {}
-                    // Single quotes hold a pattern or another script.
-                    Some(c) if quote == Some('\'') && !c.is_whitespace() => text.push(c),
-                    Some(c) => text.push(hidden(c)),
+                let mut count = 1;
+                while chars.next_if_eq(&'\\').is_some() {
+                    count += 1;
+                }
+                // In quotes, the text may be another script, which reads the backslashes again.
+                let is_script_space = quote.is_some() && chars.peek() == Some(&' ');
+                if is_script_space || (quote != Some('\'') && count % 2 == 1) {
+                    text.extend(chars.next().filter(|c| *c != '\n').map(hidden));
+                } else if quote.is_none() {
+                    text.push('\\');
                 }
             }
-            '#' if quote.is_none() && text.chars().next_back().is_none_or(is_start) => {
+            '#' if !keep_comments
+                && quote.is_none()
+                && text.chars().next_back().is_none_or(is_start) =>
+            {
                 while chars.next_if(|c| *c != '\n').is_some() {}
             }
             '\'' | '"' => {
@@ -473,7 +492,7 @@ pub(super) fn readable_script(script: &str) -> String {
             _ => text.push(c),
         }
     }
-    text
+    (text, quote.is_none())
 }
 
 /// The position of the shell in `command` if the argument at `index` is the script of its `-c`.
