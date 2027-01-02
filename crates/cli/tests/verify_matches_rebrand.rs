@@ -1137,54 +1137,225 @@ fn a_template_can_run_its_own_script() {
 }
 
 /// The rules are not rewritten, so the old name in a rule's path is wrong after the press.
-#[test]
-fn a_rule_that_names_a_renamed_path_is_refused_before_writing() {
-    for (rule, literal_works) in [
-        (
-            format!("[[edit]]\nfile = \"PATH\"\ncommand = {PROGRAM}\nexpect = \"x\"\n"),
-            false,
-        ),
-        (
-            "[rules]\nextra_exclude_files = [\"PATH\"]\n\n\
-             [[reset]]\nfile = \"PATH\"\nstub = \"x\"\n"
-                .to_owned(),
-            false,
-        ),
-        (
-            "[[remove]]\nfile = \"PATH\"\nreason = \"maintainers only\"\n".to_owned(),
-            true,
-        ),
-    ] {
-        // The receipt records the removal at the old path, so `[[remove]]` needs no placeholder.
-        for (package, works) in [("acme_widget", literal_works), ("{package_name}", true)]
-            .into_iter()
-            .take(if literal_works { 1 } else { 2 })
-        {
-            let path = format!("src/{package}/version.txt");
-            let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")])
-                .rules(&rule.replace("PATH", &path));
-            template.commit();
-            let case = rule.replace("PATH", &path);
-            let verify = template.verify(&[]);
-            assert_eq!(verify.exit, Exit::Success, "{case}: {}", verify.all());
-            let warned = verify.stderr.contains("press rebrand refuses new names");
-            assert_eq!(warned, !works, "{case}: {}", verify.all());
-            let out = template.rebrand(&orbit(), &[]);
-            if works {
-                assert_eq!(out.exit, Exit::Success, "{case}: {}", out.all());
-                let after = template.verify_as_new_project("janedev", "orbit-tools");
-                assert_eq!(after.exit, Exit::Success, "{case}: {}", after.all());
-            } else {
-                assert_eq!(out.exit, Exit::Runtime, "{case}: {}", out.all());
-                assert!(
-                    out.stderr.contains("nothing written"),
-                    "{case}: {}",
-                    out.all()
-                );
-                assert_eq!(template.status(), "", "{case}");
-            }
-        }
+fn check_rule_path(rule: &str, package: &str, works: bool) {
+    let path = format!("src/{package}/version.txt");
+    let case = rule.replace("PATH", &path);
+    let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")]).rules(&case);
+    template.commit();
+    let verify = template.verify(&[]);
+    let out = template.rebrand(&orbit(), &[]);
+    if works {
+        assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+        assert!(!verify.stderr.contains("refuses"), "{}", verify.all());
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        let after = template.verify_as_new_project("janedev", "orbit-tools");
+        assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    } else {
+        assert_eq!(verify.exit, Exit::Usage, "{}", verify.all());
+        assert!(verify.stderr.contains(&path), "{}", verify.all());
+        let hint = "write src/{package_name}/version.txt instead";
+        assert!(verify.stderr.contains(hint), "{}", verify.all());
+        assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+        assert!(out.stderr.contains("nothing written"), "{}", out.all());
+        assert_eq!(template.status(), "", "{case}");
     }
+}
+
+#[test]
+fn an_edit_rule_needs_the_package_placeholder() {
+    let rule = format!("[[edit]]\nfile = \"PATH\"\ncommand = {PROGRAM}\nexpect = \"x\"\n");
+    check_rule_path(&rule, "acme_widget", false);
+    check_rule_path(&rule, "{package_name}", true);
+}
+
+#[test]
+fn a_reset_rule_needs_the_package_placeholder() {
+    let rule = "[rules]\nextra_exclude_files = [\"PATH\"]\n\n\
+                [[reset]]\nfile = \"PATH\"\nstub = \"x\"\n";
+    check_rule_path(rule, "acme_widget", false);
+    check_rule_path(rule, "{package_name}", true);
+}
+
+#[test]
+fn a_regenerate_rule_needs_the_package_placeholder() {
+    let rule = format!(
+        "[rules]\nextra_exclude_files = [\"PATH\"]\n\n\
+         [[regenerate]]\nfile = \"PATH\"\ncommand = {PROGRAM}\n"
+    );
+    check_rule_path(&rule, "acme_widget", false);
+    check_rule_path(&rule, "{package_name}", true);
+}
+
+/// The receipt records the removal at the old path, so `[[remove]]` needs no placeholder.
+#[test]
+fn a_remove_rule_works_with_the_old_package_name() {
+    let rule = "[[remove]]\nfile = \"PATH\"\nreason = \"maintainers only\"\n";
+    check_rule_path(rule, "acme_widget", true);
+}
+
+/// No placeholder can write the repository name, so the message must not suggest one.
+#[test]
+fn verify_refuses_a_rule_in_a_folder_named_after_the_repository() {
+    let rules = format!(
+        "[[edit]]\nfile = \"acme-widget/version.txt\"\ncommand = {PROGRAM}\nexpect = \"x\"\n"
+    );
+    let template = Template::python(&[("acme-widget/version.txt", b"x\n")]).rules(&rules);
+    template.commit();
+    let out = template.verify(&["--json"]);
+    assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+    assert!(out.stdout.contains("rule_problems"), "{}", out.all());
+    assert!(!out.stderr.contains("{package_name}"), "{}", out.all());
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert_eq!(template.status(), "");
+}
+
+/// The path of the rule stays right if the new project keeps the package name.
+#[test]
+fn a_rule_with_the_package_folder_works_when_the_package_name_stays() {
+    let rules = format!(
+        "[[edit]]\nfile = \"src/acme_widget/version.txt\"\ncommand = {PROGRAM}\nexpect = \"x\"\n"
+    );
+    let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")]).rules(&rules);
+    template.commit();
+    let out = template.rebrand(&answers("acme_widget", "acme-widget", "orbit"), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "acme-widget");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+}
+
+/// The output of a `[[regenerate]]` command is never searched, so it cannot supply a name (MCP template).
+#[test]
+fn a_lock_file_cannot_supply_a_missing_name() {
+    let template = Template::node(&[
+        ("package-lock.json", b"{}\n"),
+        ("scripts/check.js", b"// acme_widget\n"),
+    ])
+    .rules(&format!(
+        "[rules]\nextra_exclude_files = [\"package-lock.json\"]\n\n\
+         [[regenerate]]\nfile = \"package-lock.json\"\ncommand = {PROGRAM}\n\n\
+         [[remove]]\nfile = \"scripts/check.js\"\nreason = \"maintainers only\"\n"
+    ));
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let warning = "press rebrand refuses new names of this shape: unrelated";
+    assert!(verify.stderr.contains(warning), "{}", verify.all());
+
+    let mut names = answers("zephyr_core", "nimbus-svc", "orbit_ctl");
+    names.push(("cli_name", "orbit-ctl"));
+    for extra in [["--dry-run"].as_slice(), &[]] {
+        let out = template.rebrand(&names, extra);
+        assert_eq!(out.exit, Exit::Runtime, "{extra:?}: {}", out.all());
+        assert!(out.stderr.contains("nothing written"), "{}", out.all());
+        assert!(out.stderr.contains("zephyr_core"), "{}", out.all());
+        assert_eq!(template.status(), "");
+    }
+    names[0].1 = "nimbus_svc";
+    let out = template.rebrand(&names, &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+/// A command may change only its own file, and only the manifests in the root hold these names.
+#[test]
+fn a_nested_manifest_edit_does_not_hide_a_wrong_name() {
+    let rules = format!(
+        "[[edit]]\nfile = \"docs/pyproject.toml\"\ncommand = {PROGRAM}\nexpect = \"project\"\n"
+    );
+    let template =
+        Template::python(&[("docs/pyproject.toml", b"[project]\nname = \"docs\"\n")]).rules(&rules);
+    template.commit();
+    let out = template.rebrand(&answers("acme_widget", "orbit-tools", "orbit"), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("nothing written"), "{}", out.all());
+    assert_eq!(template.status(), "");
+}
+
+fn rust_template(package: &str, repo: &str, cargo_names: &str) -> Template {
+    let template = Template::new(
+        &format!("https://github.com/acme-labs/{repo}.git"),
+        &[
+            ("package_name", package),
+            ("repo_name", repo),
+            ("app_name", "acmectl"),
+            ("author", "Ann Smith"),
+            ("email", "ann@example.com"),
+            ("owner", "acme-labs"),
+        ],
+        &[
+            (
+                "Cargo.toml",
+                b"[package]\nname = \"acme-widget\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                  authors = [\"Ann Smith <ann@example.com>\"]\n\n\
+                  [[bin]]\nname = \"acmectl\"\npath = \"src/main.rs\"\n",
+            ),
+            ("src/lib.rs", b"pub fn run() {}\n"),
+            ("src/main.rs", b"fn main() { acme_widget::run(); }\n"),
+        ],
+    );
+    let source = template.read("press/press-source.toml");
+    template.write("press/press-source.toml", format!("{source}{cargo_names}"));
+    template.write("README.md", format!("{repo} has acmectl\n"));
+    template
+}
+
+const CARGO_NAMES: &str =
+    "\n[identity.cargo_names]\nacme_widget = \"acme-widget\"\nacmectl = \"acmectl\"\n";
+
+/// The crate has the name of the package and of the repository, so a table cannot separate them.
+#[test]
+fn rebrand_does_not_suggest_a_crate_table_that_cannot_help() {
+    let names = answers("zephyr", "nimbus-svc", "orbit");
+    let template = rust_template("acme_widget", "acme-widget", "");
+    template.commit();
+    let out = template.rebrand(&names, &[]);
+    assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+    assert!(!out.all().contains("cargo_names]"), "{}", out.all());
+    for text in ["package_name", "repo_name", "nimbus_svc", "'acme-widget'"] {
+        assert!(out.all().contains(text), "{text}: {}", out.all());
+    }
+    let out = template.rebrand(&answers("nimbus_svc", "nimbus-svc", "orbit"), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+/// Where the message does suggest the table, following it must work.
+#[test]
+fn the_suggested_crate_table_works() {
+    let names = answers("zephyr_core", "nimbus-svc", "orbit");
+    let template = rust_template("acme_widget", "widget-home", "");
+    template.commit();
+    let out = template.rebrand(&names, &[]);
+    assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+    assert!(out.all().contains(CARGO_NAMES.trim()), "{}", out.all());
+
+    let template = rust_template("acme_widget", "widget-home", CARGO_NAMES);
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let file = template.repo.with_file_name("crates.toml");
+    let table = "\n[answers.cargo_names]\nacme_widget = \"zephyr-core\"\nacmectl = \"orbit\"\n";
+    fs::write(&file, format!("{}{table}", self::names("answers", &names))).expect("answers");
+    let (target, file) = (template.repo.to_string_lossy(), file.to_string_lossy());
+    let out = press(&["rebrand", "--target", &target, "--config", &file]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    assert!(template.read("Cargo.toml").contains("zephyr-core"));
+}
+
+/// Templates with crate names are not tried with other names, so only the rule check can see this.
+#[test]
+fn verify_checks_rule_paths_in_a_template_with_crate_names() {
+    let template = rust_template("acme_widget", "acme-widget", CARGO_NAMES).rules(&format!(
+        "[[edit]]\nfile = \"crates/acme_widget/v.txt\"\ncommand = {PROGRAM}\nexpect = \"x\"\n"
+    ));
+    template.write("crates/acme_widget/v.txt", "x\n");
+    template.commit();
+    let out = template.verify(&[]);
+    assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+    assert!(
+        out.stderr.contains("crates/{package_name}/v.txt"),
+        "{}",
+        out.all()
+    );
 }
 
 /// No command can repair a rule, so a pending one must not turn the refusal into a warning.

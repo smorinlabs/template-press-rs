@@ -245,12 +245,14 @@ look for the author or email address in the folders that are always skipped, suc
 Text files in UTF-16 are searched if they start with a byte order mark. `press` does not rewrite them.
 
 It also checks the rules as `press rebrand` does, and fails if `press rebrand` would refuse them. This includes
-projects that `press` made, which must work as templates too. Three things differ:
+projects that `press` made, which must work as templates too. Two things differ:
 
 - Uncommitted changes are allowed.
 - A program that is not installed gives only a warning.
-- An `[[edit]]` or `[[reset]]` path that contains the old package name gives only a warning. Write `{package_name}`
-  in the path to fix it.
+
+In a template, it also fails if the path of an `[[edit]]`, `[[reset]]`, or `[[regenerate]]` rule contains a name that
+`press` replaces, because the rule would not find the file in the new project. Write `{package_name}` for the package
+name. There is no placeholder for the repository name. `press rebrand` accepts such a rule only if that name stays the same.
 
 ### What a pass does not cover
 

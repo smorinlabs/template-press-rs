@@ -263,6 +263,41 @@ fn preflight(
     Ok((problems, honored))
 }
 
+/// Rules whose path the press changes, although the new project needs the same rules to work.
+fn outdated_rule_paths(
+    written: &Rules,
+    rules: &Rules,
+    source: &Identity,
+    synth: &Identity,
+    renames: &BTreeMap<String, String>,
+) -> Result<Vec<String>> {
+    fn paths(rules: &Rules) -> impl Iterator<Item = (&'static str, &String)> {
+        let edits = rules.edit.iter().map(|r| ("edit", &r.file));
+        let resets = rules.reset.iter().map(|r| ("reset", &r.file));
+        let outputs = rules.regenerate.iter().map(|r| ("regenerate", &r.file));
+        edits.chain(resets).chain(outputs)
+    }
+    const PACKAGE: &str = "{package_name}";
+    let mut problems = Vec::new();
+    for ((kind, written), (_, path)) in paths(written).zip(paths(rules)) {
+        let new_path = translate_path(path, renames)?;
+        if written.replace(PACKAGE, &synth.package_name) == new_path {
+            continue;
+        }
+        let fixed = written.replace(&source.package_name, PACKAGE);
+        let advice = if fixed.replace(PACKAGE, &synth.package_name) == new_path {
+            format!("write {fixed} instead")
+        } else {
+            "use a path without the old name".to_owned()
+        };
+        problems.push(format!(
+            "{kind} {written}: a new package or repository name changes this path, but not the \
+             rule, so the rule would fail in the new project \u{2014} {advice}"
+        ));
+    }
+    Ok(problems)
+}
+
 fn equal_pair(source: &Identity) -> Option<(String, String)> {
     let items = source.as_prompted_fields();
     for i in 0..items.len() {
@@ -851,6 +886,16 @@ fn check(
         )?;
         rule_problems = rules.baml_problems(&source, &target_snapshot);
         rule_problems.extend(checks.problems);
+        // A project that `press` made keeps its names, and a press that keeps them works.
+        if !pressed {
+            rule_problems.extend(outdated_rule_paths(
+                &load_selected_rules(&target, None)?.rules,
+                &rules,
+                &source,
+                &synth,
+                &sandbox_plan.renames,
+            )?);
+        }
         if !rule_problems.is_empty() {
             bail!("press rebrand would refuse these rules");
         }
