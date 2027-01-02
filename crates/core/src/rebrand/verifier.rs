@@ -31,7 +31,7 @@ use super::safety::{
     DEVNULL, DirFdCache, git_hardening_args, is_regular_lstat, path_to_git_bytes,
     read_regular_nofollow, scrubbed_git_env,
 };
-use super::substitutions::SubstitutionError;
+use super::substitutions::{SubstitutionError, rewrite_scope};
 
 /// One occurrence of a changed source-identity value in the scanned target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -693,7 +693,10 @@ fn scan_symlink(
     let link_target_posix = symlink_target_posix(posix, &link);
     let link_rules = rule_symlink_matches(&link_target_posix, specs, renamed)?;
     let kept = accepted
-        .with_rules(|rule| Ok(link_rules.iter().any(|spec| spec.rule == *rule)))?
+        .with_rules(|rule| {
+            Ok(rewrite_scope(posix, "symlink", &link).is_some()
+                && link_rules.iter().any(|spec| spec.rule == *rule))
+        })?
         .spans(&link);
     for cf in changed {
         let Some(ref re) = cf.regex else {
