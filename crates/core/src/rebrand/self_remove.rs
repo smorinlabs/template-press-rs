@@ -19,7 +19,7 @@ use super::press_config::SOURCE_CONFIG_REL;
 use super::receipt::RECEIPT_REL;
 use super::regen::is_clean_tracked_file;
 use super::removal_types::RemovalPlan;
-use super::rules::{RULES_REL, Rules, STUBS_DIR, control_alias_key};
+use super::rules::{RULES_REL, Rules, STUBS_DIR};
 use super::safety::{
     FsyncPolicy, HardlinkPolicy, SafeRelPath, SafetyError, assert_ancestors_real,
     assert_under_root, chmod_nofollow, file_identity_follow, file_identity_nofollow,
@@ -652,7 +652,7 @@ pub fn changed_press_files(target: &Path, before: &BTreeMap<String, Vec<u8>>) ->
 ///
 /// Stubs are deleted at their paths after `renamed`. A failure does not stop the other deletions.
 /// A file whose content is not the one in `before`, from [`read_press_files`], stays and is in
-/// [`ControlRemoval::failed`].
+/// [`ControlRemoval::failed`]. A file that is already gone is in neither list.
 ///
 /// # Errors
 ///
@@ -664,20 +664,16 @@ pub fn delete_press_files(
     before: &BTreeMap<String, Vec<u8>>,
 ) -> Result<ControlRemoval, SubstitutionError> {
     let paths = press_file_paths(rules, renamed)?;
-    let exists = |rel: &str| fs::symlink_metadata(target.join(rel)).is_ok();
-    let present: BTreeSet<String> = paths.iter().filter(|rel| exists(rel)).cloned().collect();
 
     let mut removal = ControlRemoval {
         deleted: Vec::new(),
         failed: Vec::new(),
     };
     for rel in paths {
-        // On macOS and Windows, two spellings can be one file, which is then already deleted.
-        let key = control_alias_key(&rel);
-        if present.contains(&rel)
-            && !exists(&rel)
-            && removal.deleted.iter().any(|d| control_alias_key(d) == key)
-        {
+        // A `[[remove]]` rule can have deleted the file before. On macOS and Windows, it can also
+        // be another spelling of a path that is deleted here.
+        let state = fs::symlink_metadata(target.join(&rel));
+        if state.is_err_and(|err| err.kind() == ErrorKind::NotFound) {
             continue;
         }
         match delete_regular_file(target, &rel, before.get(&rel)) {
@@ -1715,18 +1711,16 @@ mod tests {
     #[test]
     fn delete_press_files_accepts_two_spellings_of_one_stub() {
         let (_td, repo) = template("", &[("press/stubs/a", "a\n")]);
-        let one_file = repo.join("press/stubs/A").exists();
         let mut rules = load_rules(&repo).expect("rules");
         rules.self_remove.stubs = ["press/stubs/a", "press/stubs/A"].map(str::to_owned).into();
         let removal = delete_unchanged(&repo, &rules, &BTreeMap::new()).expect("delete");
         assert_eq!(removal.deleted, [RULES_REL, "press/stubs/a"]);
-        // Where case matters, the second spelling is a missing file.
-        assert_eq!(removal.failed.is_empty(), one_file, "{:?}", removal.failed);
+        assert!(removal.failed.is_empty(), "{:?}", removal.failed);
         assert!(!repo.join("press/stubs").exists());
     }
 
     #[test]
-    fn delete_press_files_refuses_symlinks_and_reports_missing_files() {
+    fn delete_press_files_refuses_symlinks_and_skips_missing_files() {
         let (_td, repo) = template("", &[("a.sh", "a\n")]);
         let outside = TempDir::new().expect("tempdir");
         write(outside.path(), "notes", "keep\n");
@@ -1741,13 +1735,12 @@ mod tests {
         assert_eq!(removal.deleted, [RULES_REL]);
         for ((path, reason), (expected, why)) in removal.failed.iter().zip([
             ("press/stubs/out/notes", "outside root"),
-            ("press/stubs/gone", "does not exist"),
             ("press/stubs/dir", "not a regular file"),
         ]) {
             assert_eq!(path, expected);
             assert!(reason.contains(why), "{reason}");
         }
-        assert_eq!(removal.failed.len(), 3);
+        assert_eq!(removal.failed.len(), 2);
         assert!(outside.path().join("notes").is_file());
         assert!(repo.join("press/stubs/dir").is_dir());
     }

@@ -2048,6 +2048,41 @@ fn a_listed_stub_of_another_platform_is_deleted_once() {
     assert!(!project.has(STUB) && !project.has(RULES));
 }
 
+/// A rule of another platform still names the stub that a `[[remove]]` rule deletes first.
+#[test]
+fn a_stub_that_a_rule_already_deleted_is_not_a_failure() {
+    let (this, other) = if cfg!(windows) {
+        ("win32", "linux")
+    } else if cfg!(target_os = "macos") {
+        ("darwin", "win32")
+    } else {
+        ("linux", "win32")
+    };
+    for (stub, rule) in [
+        ("log.md", "file = \"press/stubs/log.md\""),
+        ("log.md", "dir = \"press/stubs\""),
+        ("{package_name}.md", "file = \"press/stubs/demo_widget.md\""),
+    ] {
+        let project = Project::plain();
+        let file = format!(
+            "press/stubs/{}",
+            stub.replace("{package_name}", "demo_widget")
+        );
+        project.write(&file, "# Notes\n");
+        project.write("CHANGELOG.md", "template notes\n");
+        project.rules(&format!(
+            "[rules]\nextra_exclude_files = [\"CHANGELOG.md\"]\n\
+             verify_ignore = [\"CHANGELOG.md\"]\n\n\
+             [[reset]]\nfile = \"CHANGELOG.md\"\nstub_file = \"press/stubs/{stub}\"\n\
+             platforms = [\"{other}\"]\n\n[[remove]]\n{rule}\nreason = \"old\"\nplatforms = [\"{this}\"]\n"
+        ));
+        project.commit();
+        check(&project.run("verify", &[]), Exit::Success);
+        check(&project.press(&[]), Exit::Success);
+        assert!(!project.has(&file) && !project.has(RULES), "{rule}");
+    }
+}
+
 /// Needs a case-sensitive file system, as on Linux. The rules tests cover the other systems.
 #[test]
 fn a_file_with_the_spelling_of_a_stub_is_never_deleted_instead() {
