@@ -1565,10 +1565,11 @@ fn validate_embedded_repository_entries(
     Ok(())
 }
 
+/// The files that Git lists, and its raw listing, which also has each staged mode and blob ID.
 fn enumerate_entries(
     target: &Path,
     core_excludes: Option<&Path>,
-) -> Result<Vec<SurfaceEntry>, SafetyError> {
+) -> Result<(Vec<SurfaceEntry>, Vec<u8>), SafetyError> {
     let out = run_git(
         target,
         &[
@@ -1586,7 +1587,7 @@ fn enumerate_entries(
         true,
     )?;
     let parsed = parse_ls_files(&out.stdout)?;
-    Ok(parsed
+    let entries = parsed
         .into_iter()
         .map(|(rel, tracked, index_kind)| {
             let wk = worktree_kind(target, &rel);
@@ -1597,11 +1598,9 @@ fn enumerate_entries(
                 worktree_kind: wk,
             }
         })
-        .collect())
+        .collect();
+    Ok((entries, out.stdout))
 }
-
-/// How often to read a repository that another program changes at the same time.
-const CAPTURE_ATTEMPTS: usize = 3;
 
 /// Read the repository twice. The inner `Err` names what changed between the two reads.
 fn capture_candidate(
@@ -1614,7 +1613,8 @@ fn capture_candidate(
     } else {
         None
     };
-    let entries_before = enumerate_entries(target, core_excludes_before.as_deref())?;
+    let (entries_before, listing_before) =
+        enumerate_entries(target, core_excludes_before.as_deref())?;
     let visibility_before = visibility_inputs(
         target,
         &entries_before,
@@ -1622,7 +1622,7 @@ fn capture_candidate(
         &config_before.info_exclude,
     )?;
     between_reads();
-    let entries = enumerate_entries(target, core_excludes_before.as_deref())?;
+    let (entries, listing) = enumerate_entries(target, core_excludes_before.as_deref())?;
     let core_excludes_after = if config_before.has_core_excludes {
         core_excludes_path(target)?
     } else {
@@ -1640,8 +1640,8 @@ fn capture_candidate(
     if config_before != config_after || core_excludes_before != core_excludes_after {
         return Ok(Err("the Git settings or HEAD"));
     }
-    if entries_before != entries {
-        return Ok(Err("the list of files"));
+    if entries_before != entries || listing_before != listing {
+        return Ok(Err("the list of files or their staged content"));
     }
     if visibility_before != visibility_after {
         return Ok(Err("the ignore rules or the folders they apply to"));
@@ -1670,30 +1670,20 @@ pub fn capture_surface_snapshot(target: &Path) -> Result<SurfaceSnapshot, Safety
     capture_with(target, &mut || {})
 }
 
+/// Never read again after a real change: the caller checked for uncommitted work only once, before
+/// this, so a second try could accept a file that appeared since then.
 fn capture_with(
     target: &Path,
     between_reads: &mut dyn FnMut(),
 ) -> Result<SurfaceSnapshot, SafetyError> {
     let abs = resolve_path_non_strict(target)?;
-    let mut attempt = 1;
-    let snapshot = loop {
-        match capture_candidate(&abs, between_reads)? {
-            Ok(snapshot) => break snapshot,
-            Err(changed) if attempt == CAPTURE_ATTEMPTS => {
-                return Err(SafetyError::Violation {
-                    detail: format!(
-                        "{changed} changed each of the {CAPTURE_ATTEMPTS} times that press read the \
-                         repository. Another program may be using it, such as a Git hook; try again \
-                         when it has finished"
-                    ),
-                });
-            }
-            Err(changed) => {
-                tracing::debug!(attempt, changed, "the repository changed; reading it again");
-                attempt += 1;
-            }
-        }
-    };
+    let snapshot =
+        capture_candidate(&abs, between_reads)?.map_err(|changed| SafetyError::Violation {
+            detail: format!(
+                "{changed} changed while press read the repository. Another program may be using \
+                 it, such as a Git hook; try again when it has finished"
+            ),
+        })?;
     tracing::debug!(
         target_dir = %abs.display(),
         entries = snapshot.entries.len(),
@@ -2542,17 +2532,18 @@ mod tests {
         );
     }
 
-    /// Capture `repo` while `change` runs between the two reads, and count the attempts.
+    /// Capture `repo` while `change` runs between the two reads.
     fn capture_during(
         repo: &Path,
-        mut change: impl FnMut(usize),
-    ) -> (Result<super::SurfaceSnapshot, String>, usize) {
-        let mut attempts = 0;
-        let result = super::capture_with(repo, &mut || {
-            attempts += 1;
-            change(attempts);
-        });
-        (result.map_err(|err| err.to_string()), attempts)
+        mut change: impl FnMut(),
+    ) -> Result<super::SurfaceSnapshot, String> {
+        super::capture_with(repo, &mut change).map_err(|err| err.to_string())
+    }
+
+    fn assert_refused(result: Result<super::SurfaceSnapshot, String>, changed: &str) {
+        let message = result.expect_err(changed);
+        assert!(message.contains(changed), "{message}");
+        assert!(message.contains("try again"), "{message}");
     }
 
     /// A Git command in another hook does all of this without changing what Git lists (#68).
@@ -2568,13 +2559,12 @@ mod tests {
         git(&repo, &["worktree", "add", "-q", &linked_arg]);
 
         for target in [&repo, &linked] {
-            let (result, attempts) = capture_during(target, |_| {
+            let result = capture_during(target, || {
                 fs::write(repo.join(".git/probe.tmp"), "x").expect("write probe");
             });
             assert!(result.is_ok(), "new file in .git: {result:?}");
-            assert_eq!(attempts, 1);
 
-            let (result, attempts) = capture_during(target, |_| {
+            let result = capture_during(target, || {
                 let index = git(target, &["rev-parse", "--git-path", "index"]);
                 let index = target.join(index.trim());
                 let bytes = fs::read(&index).expect("read index");
@@ -2583,96 +2573,90 @@ mod tests {
                 fs::rename(&copy, &index).expect("replace index");
             });
             assert!(result.is_ok(), "index written again: {result:?}");
-            assert_eq!(attempts, 1);
         }
     }
 
+    /// The caller checked for uncommitted work before this, so a later file must not be accepted.
     #[test]
-    fn capture_tries_again_after_one_real_change() {
+    fn capture_refuses_a_file_that_appears() {
         let (_td, base) = canonical_tempdir();
         let repo = base.join("repo");
         init_repo(&repo);
-        let (result, attempts) = capture_during(&repo, |attempt| {
-            if attempt == 1 {
-                fs::write(repo.join("new.txt"), "new\n").expect("write new");
-                git(&repo, &["add", "new.txt"]);
-            }
+        let result = capture_during(&repo, || {
+            fs::write(repo.join("notes.txt"), "mine\n").expect("write notes");
         });
-        let snapshot = result.expect("stable on the second attempt");
-        assert!(listed_paths(&snapshot).contains(&PathBuf::from("new.txt")));
-        assert_eq!(attempts, 2);
+        assert_refused(result, "list of files");
     }
 
     #[test]
-    fn capture_refuses_a_repository_that_keeps_changing() {
+    fn capture_refuses_a_change_to_only_the_staged_content_or_mode() {
+        let (_td, base) = canonical_tempdir();
+        let repo = base.join("repo");
+        init_repo(&repo);
+        fs::write(repo.join("staged.txt"), "one\n").expect("write staged");
+        git(&repo, &["add", "staged.txt"]);
+        let other = base.join("other.txt");
+        fs::write(&other, "two\n").expect("write other");
+        let blob = git(&repo, &["hash-object", "-w", &other.to_string_lossy()]);
+        let entry = format!("100644,{},staged.txt", blob.trim());
+
+        let result = capture_during(&repo, || {
+            git(&repo, &["update-index", "--cacheinfo", &entry]);
+        });
+        assert_refused(result, "list of files");
+
+        let result = capture_during(&repo, || {
+            git(&repo, &["update-index", "--chmod=+x", "staged.txt"]);
+        });
+        assert_refused(result, "list of files");
+    }
+
+    #[test]
+    fn capture_refuses_changed_settings_or_head() {
         let (_td, base) = canonical_tempdir();
         let repo = base.join("repo");
         init_repo(&repo);
         git(&repo, &["branch", "other"]);
 
-        let (result, attempts) = capture_during(&repo, |attempt| {
-            let name = format!("new-{attempt}.txt");
-            fs::write(repo.join(&name), "new\n").expect("write new");
-            git(&repo, &["add", &name]);
+        let result = capture_during(&repo, || {
+            git(&repo, &["symbolic-ref", "HEAD", "refs/heads/other"]);
         });
-        let message = result.expect_err("the list of files keeps changing");
-        assert!(message.contains("list of files"), "{message}");
-        assert!(message.contains("try again"), "{message}");
-        assert_eq!(attempts, 3);
+        assert_refused(result, "Git settings or HEAD");
 
-        let (result, attempts) = capture_during(&repo, |attempt| {
-            let branch = if attempt % 2 == 1 { "other" } else { "main" };
-            git(
-                &repo,
-                &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
-            );
+        let result = capture_during(&repo, || {
+            git(&repo, &["config", "demo.value", "1"]);
         });
-        let message = result.expect_err("HEAD keeps changing");
-        assert!(message.contains("HEAD"), "{message}");
-        assert_eq!(attempts, 3);
-
-        let (result, attempts) = capture_during(&repo, |attempt| {
-            git(&repo, &["config", "demo.value", &attempt.to_string()]);
-        });
-        let message = result.expect_err("the settings keep changing");
-        assert!(message.contains("settings"), "{message}");
-        assert_eq!(attempts, 3);
+        assert_refused(result, "Git settings or HEAD");
     }
 
     /// Old Git versions could write `HEAD` as a symlink to the branch.
     #[cfg(unix)]
     #[test]
-    fn capture_notices_a_head_that_becomes_a_symlink() {
+    fn capture_refuses_a_head_that_becomes_a_symlink() {
         let (_td, base) = canonical_tempdir();
         let repo = base.join("repo");
         init_repo(&repo);
         git(&repo, &["checkout", "-q", "--detach"]);
-        let (result, attempts) = capture_during(&repo, |attempt| {
-            if attempt == 1 {
-                fs::remove_file(repo.join(".git/HEAD")).expect("remove HEAD");
-                create_symlink_auto("refs/heads/main", &repo.join(".git/HEAD"), false)
-                    .expect("symlink HEAD");
-            }
+        let result = capture_during(&repo, || {
+            fs::remove_file(repo.join(".git/HEAD")).expect("remove HEAD");
+            create_symlink_auto("refs/heads/main", &repo.join(".git/HEAD"), false)
+                .expect("symlink HEAD");
         });
-        assert!(result.is_ok(), "{result:?}");
-        assert_eq!(attempts, 2);
+        assert_refused(result, "Git settings or HEAD");
     }
 
     #[test]
-    fn capture_notices_a_replaced_git_folder() {
+    fn capture_refuses_a_replaced_git_folder() {
         let (_td, base) = canonical_tempdir();
         let repo = base.join("repo");
         init_repo(&repo);
         let spare = base.join("spare");
         git(&base, &["clone", "-q", "--no-hardlinks", "repo", "spare"]);
         fs::copy(repo.join(".git/config"), spare.join(".git/config")).expect("same config");
-        let (result, attempts) = capture_during(&repo, |attempt| {
-            if attempt == 1 {
-                fs::rename(repo.join(".git"), base.join("old-git")).expect("move .git away");
-                fs::rename(spare.join(".git"), repo.join(".git")).expect("move other .git in");
-            }
+        let result = capture_during(&repo, || {
+            fs::rename(repo.join(".git"), base.join("old-git")).expect("move .git away");
+            fs::rename(spare.join(".git"), repo.join(".git")).expect("move other .git in");
         });
-        assert!(result.is_ok(), "{result:?}");
-        assert_eq!(attempts, 2);
+        assert!(result.is_err(), "{result:?}");
     }
 }
