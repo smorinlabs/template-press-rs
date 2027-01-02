@@ -11,12 +11,13 @@ use std::path::Path;
 use anyhow::{Context as _, Result};
 use serde::Serialize;
 use template_press::{
-    FsyncPolicy, Identity, LeftoverCall, LeftoverKind, OwnedSandbox, RECEIPT_REL, RULES_REL,
-    RemovalPlan, RemoveMode, ResetPreview, ResetRule, Rules, SOURCE_CONFIG_REL, SelfRemoveRecord,
-    SubstitutionTable, SurfaceSnapshot, apply_block_cuts, apply_removal_plan, apply_resets,
-    check_remove_targets, delete_press_files, find_planned_leftovers, find_written_leftovers,
-    make_sandbox_with_options, plan_removals_with_snapshot, preflight_self_removal,
-    render_leftover_counts, render_leftovers, translate_path, validate_removal_conflicts,
+    CommandWarning, FsyncPolicy, Identity, LeftoverCall, LeftoverKind, OwnedSandbox, RECEIPT_REL,
+    RULES_REL, RemovalPlan, RemoveMode, ResetPreview, ResetRule, Rules, SOURCE_CONFIG_REL,
+    SelfRemoveRecord, SubstitutionTable, SurfaceSnapshot, apply_block_cuts, apply_removal_plan,
+    apply_resets, check_remove_targets, delete_press_files, find_planned_leftovers,
+    find_written_leftovers, listed_command_warnings, make_sandbox_with_options,
+    plan_removals_with_snapshot, preflight_self_removal, render_leftover_counts, render_leftovers,
+    translate_path, validate_removal_conflicts,
 };
 
 use crate::exit::Exit;
@@ -124,6 +125,13 @@ fn warn_about_leftovers(calls: &[LeftoverCall], verbose: bool, stderr: &mut dyn 
             };
             let _ = writeln!(stderr, "warning: {heading}\n{lines}");
         }
+    }
+}
+
+/// Warn about the commands that may need a file which `press` removes with itself.
+pub(crate) fn warn_about_commands(warnings: &[CommandWarning], stderr: &mut dyn Write) {
+    for warning in warnings {
+        let _ = writeln!(stderr, "warning: {warning}");
     }
 }
 
@@ -306,6 +314,7 @@ pub(crate) struct RemovalCheck {
     /// Why `press rebrand` would refuse the rules.
     pub(crate) problems: Vec<String>,
     calls: Vec<LeftoverCall>,
+    pub(crate) commands: Vec<CommandWarning>,
     resets: Vec<(ResetRule, String)>,
     /// What the check of the template without `press` printed, if it failed.
     pub(crate) after_removal: Option<String>,
@@ -358,6 +367,7 @@ impl RemovalCheck {
         Ok(Self {
             problems,
             calls: all_leftovers(target, &removing, &plan, resets, snapshot)?,
+            commands: listed_command_warnings(target, rules, renames)?,
             resets: resets
                 .iter()
                 .map(|p| (p.rule.clone(), p.stub_text.clone()))
@@ -453,6 +463,7 @@ impl RemovalCheck {
 
     pub(crate) fn warn(&self, stderr: &mut dyn Write) {
         warn_about_leftovers(&self.calls, false, stderr);
+        warn_about_commands(&self.commands, stderr);
     }
 
     /// Print why the check failed, if it did.

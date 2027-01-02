@@ -93,6 +93,8 @@ pub use rebrand::languages::{
     DetectedLanguage, Language, LanguageDecision, check_target_languages, detect_languages,
     render_ignored_languages,
 };
+#[cfg(feature = "config")]
+pub use rebrand::listed_commands::{CommandWarning, listed_command_warnings};
 pub use rebrand::matcher::{
     MatchMode, OccurrenceKind, classify_occurrence, find_occurrences, identity_pattern_key,
 };

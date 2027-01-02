@@ -37,7 +37,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(feature = "config")]
 pub use template_press_core::{
     ALLOWED_PLACEHOLDERS, ApplyOptions, ApplyReport, COMMAND_ENV_BASE, CONTROL_MARKERS, CargoFacts,
-    CargoSplit, CheckToolsReport, CleanOutput, CleanRule, ControlRemoval, CutText,
+    CargoSplit, CheckToolsReport, CleanOutput, CleanRule, CommandWarning, ControlRemoval, CutText,
     DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_FILES, DEFAULT_FIELDS, DeclaredPath, DeclaredPathKind,
     DetectedLanguage, Discovered, EditPlan, EditRule, EqualFieldsPolicy, FindLeaksOptions, Finding,
     GitVisibilityState, HuntConsumer, HuntPolicy, Ignore, KNOWN_FIELDS, Language, LanguageDecision,
@@ -59,10 +59,10 @@ pub use template_press_core::{
     declared_rule_triples, delete_press_files, detect_languages, directory_history_from_receipt,
     execute_clean, exempt_regenerated_paths, final_validation_pass,
     frozen_remove_command_conflicts, has_uncommitted_changes, hunt_occurs, identity_row_rewriter,
-    inferred_target_paths, invalidate_receipt, load_answers, load_identity_toml, load_rules,
-    load_selected_rules, load_source_config, load_stub_content, load_verify_config,
-    manifest_warnings, matching_hunts, mismatches, named_target_files, node_proposal,
-    parse_verify_config, plan_edits, plan_regenerate_commands, prefix_only_warnings,
+    inferred_target_paths, invalidate_receipt, listed_command_warnings, load_answers,
+    load_identity_toml, load_rules, load_selected_rules, load_source_config, load_stub_content,
+    load_verify_config, manifest_warnings, matching_hunts, mismatches, named_target_files,
+    node_proposal, parse_verify_config, plan_edits, plan_regenerate_commands, prefix_only_warnings,
     preflight_receipt, preflight_self_removal, py_repr, read_cargo_facts, read_node_manifest,
     read_reset_target_text, receipt_binding_problem, receipt_present, regenerate_suggestion,
     removal_coverage_warnings, removal_receipt_metadata, removal_rules_view,

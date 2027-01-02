@@ -14,13 +14,13 @@ use std::process::Command;
 use anyhow::{Context as _, Result, bail};
 use serde::Serialize;
 use template_press::{
-    ApplyOptions, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy, HardlinkPolicy,
-    Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, OwnedSandbox, RULES_REL,
-    RemoveMode, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath, ScanContext, ScanOptions,
-    SurfaceSnapshot, UndeclaredName, VerifyConfig, WorktreeKind, accepted_origin_from_receipt,
-    apply_ignores, apply_removal_plan, apply_with_options, attach_ignore_hints, build_forward_map,
-    build_plan_with_snapshot, capture_surface_snapshot, cargo_ident, cargo_identity_problem,
-    cargo_problems_with_snapshot, cargo_warnings, check_rules,
+    ApplyOptions, CommandWarning, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy,
+    HardlinkPolicy, Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, OwnedSandbox,
+    RULES_REL, RemoveMode, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath, ScanContext,
+    ScanOptions, SurfaceSnapshot, UndeclaredName, VerifyConfig, WorktreeKind,
+    accepted_origin_from_receipt, apply_ignores, apply_removal_plan, apply_with_options,
+    attach_ignore_hints, build_forward_map, build_plan_with_snapshot, capture_surface_snapshot,
+    cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot, cargo_warnings, check_rules,
     check_target_keep_names_with_snapshot, check_target_languages, core_excludes_from_snapshot,
     decode_text, discover, exempt_regenerated_paths, find_absent_values_with_snapshot,
     git_hardening_args, gitlink_path_strings, is_regular_lstat, load_selected_rules,
@@ -544,6 +544,8 @@ struct VerifyJson<'a> {
     name_shapes: &'a [NameShape],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     leftover_calls: Vec<LeftoverJson<'a>>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    command_warnings: &'a [CommandWarning],
     #[serde(skip_serializing_if = "Option::is_none")]
     after_removal: Option<&'a str>,
 }
@@ -1252,6 +1254,7 @@ fn check(
             rules_checked: true,
             name_shapes: &name_shapes,
             leftover_calls: removal.calls_json(),
+            command_warnings: &removal.commands,
             after_removal: removal.after_removal.as_deref(),
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {

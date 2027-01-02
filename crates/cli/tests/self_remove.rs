@@ -1356,6 +1356,171 @@ fn verify_and_rebrand_agree_about_harmless_links() {
     });
 }
 
+// The commands below are not run, so `git` stands for any program: it is installed everywhere.
+
+/// What both commands print about a template without changing it.
+fn outputs_before_writing(project: &Project) -> [RunOut; 2] {
+    [
+        project.run("verify", &[]),
+        project.press(&["--dry-run", "--quiet"]),
+    ]
+}
+
+/// The warnings about commands that may need a listed file.
+fn command_warnings(out: &RunOut) -> Vec<&str> {
+    let text = "may need";
+    out.stderr.lines().filter(|l| l.contains(text)).collect()
+}
+
+/// Check that both commands accept the template, and warn once about `argument`.
+#[track_caller]
+fn check_command_warning(project: &Project, kind: &str, argument: &str, listed: &str) {
+    project.commit();
+    let expected = format!(
+        "warning: [[{kind}]] command for 'out.txt': argument '{argument}' may need {listed}, which \
+         [self_remove] files deletes before the command runs. press rebrand may then fail after it \
+         has changed files. Keep {listed} out of [self_remove] files, or change the command."
+    );
+    for out in outputs_before_writing(project) {
+        check(&out, Exit::Success);
+        assert_eq!(command_warnings(&out), [&expected], "{}", out.stderr);
+    }
+    let data = verify_json(project, Exit::Success);
+    assert_eq!(
+        data["command_warnings"],
+        serde_json::json!([{
+            "rule": kind, "file": "out.txt", "argument": argument, "listed_file": listed
+        }]),
+        "{data}"
+    );
+    assert_eq!(project.status(), "", "a check changed files");
+}
+
+#[test]
+fn warns_about_the_name_of_a_listed_file() {
+    let argument = "cd tools && sh t.sh";
+    let command = &format!(r#"["git", "-c", "{argument}"]"#);
+    std::thread::scope(|scope| {
+        for kind in RULE_KINDS {
+            scope.spawn(move || {
+                let project = with_command(kind, command, "tools/t.sh");
+                check_command_warning(&project, kind, argument, "tools/t.sh");
+            });
+        }
+    });
+}
+
+/// The real press warns too, and then the command fails.
+#[cfg(unix)]
+#[test]
+fn a_press_that_warned_can_fail_after_writing() {
+    let command = r#"["sh", "-c", "cd tools && sh t.sh"]"#;
+    let project = with_command("regenerate", command, "tools/t.sh");
+    project.commit();
+    let out = project.press(&[]);
+    check(&out, Exit::Runtime);
+    assert_eq!(command_warnings(&out).len(), 1, "{}", out.stderr);
+    assert_ne!(project.status(), "", "the command failed after writing");
+}
+
+#[test]
+fn warns_about_a_listed_python_module() {
+    std::thread::scope(|scope| {
+        for (command, argument, listed) in [
+            (r#"["git", "-m", "tools.gen"]"#, "tools.gen", "tools/gen.py"),
+            (r#"["git", "-m", "tools"]"#, "tools", "tools/__main__.py"),
+            (
+                r#"["git", "-c", "python3 -m tools.gen --all"]"#,
+                "python3 -m tools.gen --all",
+                "tools/gen.py",
+            ),
+            (r#"["git", "-m", "lib.gen"]"#, "lib.gen", "src/lib/gen.py"),
+        ] {
+            scope.spawn(move || {
+                let project = with_command("regenerate", command, listed);
+                check_command_warning(&project, "regenerate", argument, listed);
+            });
+        }
+    });
+}
+
+/// The command uses the new name of the module, which only `press rebrand` knows.
+#[test]
+fn rebrand_warns_about_a_renamed_module() {
+    const LISTED: &str = "src/demo_widget/gen.py";
+    let command = r#"["git", "-m", "acme_tool.gen"]"#;
+    let project = with_command("regenerate", command, LISTED);
+    project.commit();
+    let out = project.press(&["--dry-run"]);
+    check(&out, Exit::Success);
+    let [warning] = command_warnings(&out)[..] else {
+        panic!("{}", out.stderr);
+    };
+    assert!(warning.contains(LISTED), "{warning}");
+}
+
+/// Each argument is near a listed name, but does not need the listed file.
+#[test]
+fn does_not_warn_about_similar_names() {
+    std::thread::scope(|scope| {
+        for (command, listed) in [
+            (r#"["git", "scripts/t.sh"]"#, "tools/t.sh"),
+            (r#"["git", "-c", "cd scripts && sh t.sh"]"#, "tools/t.sh"),
+            (r#"["git", "-c", "sh t.sh.bak my-t.sh"]"#, "tools/t.sh"),
+            (r#"["git", "/usr/share/t.sh"]"#, "tools/t.sh"),
+            (
+                r#"["git", "-c", "ls tools; echo tools.gen"]"#,
+                "tools/gen.py",
+            ),
+            (r#"["git", "tools"]"#, "tools/__main__.py"),
+            (r#"["git", "-m", "tools.general"]"#, "tools/gen.py"),
+            (r#"["git", "-m", "pytest", "tools"]"#, "tools/__main__.py"),
+        ] {
+            scope.spawn(move || {
+                let project = with_command("regenerate", command, listed);
+                project.write("scripts/t.sh", "echo new > out.txt\n");
+                project.commit();
+                for out in outputs_before_writing(&project) {
+                    check(&out, Exit::Success);
+                    assert!(
+                        command_warnings(&out).is_empty(),
+                        "{command}: {}",
+                        out.stderr
+                    );
+                }
+                let data = verify_json(&project, Exit::Success);
+                assert!(data["command_warnings"].is_null(), "{data}");
+            });
+        }
+    });
+}
+
+#[test]
+fn does_not_warn_if_press_stays_or_refuses() {
+    let command = r#"["git", "-c", "cd tools && sh t.sh"]"#;
+    let project = with_command("regenerate", command, "tools/t.sh");
+    project.commit();
+    let out = project.press(&["--keep-press", "--dry-run"]);
+    check(&out, Exit::Success);
+    assert!(command_warnings(&out).is_empty(), "{}", out.stderr);
+
+    let rules = project.read(RULES);
+    project.rules(&rules.replace("[self_remove]", "[self_remove]\nenabled = false"));
+    project.commit();
+    for out in outputs_before_writing(&project) {
+        check(&out, Exit::Success);
+        assert!(command_warnings(&out).is_empty(), "{}", out.stderr);
+    }
+
+    // The path is in the text, so both commands refuse the rule instead.
+    project.rules(&rules.replace("sh t.sh", "sh ../tools/t.sh"));
+    project.commit();
+    for out in outputs_before_writing(&project) {
+        check(&out, Exit::Usage);
+        assert!(command_warnings(&out).is_empty(), "{}", out.stderr);
+    }
+}
+
 /// The package name can turn a path of another rule into a listed path.
 #[test]
 fn verify_and_rebrand_agree_about_listed_paths_with_the_package_name() {

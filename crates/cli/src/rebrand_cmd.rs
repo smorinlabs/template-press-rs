@@ -24,9 +24,10 @@ use template_press::{
     cargo_split_problems, cargo_split_roles, cargo_split_target_problems_with_snapshot,
     cargo_warnings, check_rules, check_target_keep_names_with_snapshot, check_target_languages,
     closure_remedy_argv, discover, execute_edits, execute_regenerations, final_validation_pass,
-    frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt, load_answers,
-    load_selected_rules, load_source_config, make_sandbox_with_sync, manifest_warnings, mismatches,
-    node_proposal, plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace,
+    frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt,
+    listed_command_warnings, load_answers, load_selected_rules, load_source_config,
+    make_sandbox_with_sync, manifest_warnings, mismatches, node_proposal,
+    plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace,
     preflight_self_removal, py_repr, receipt_binding_problem, receipt_present,
     removal_receipt_metadata, removal_receipt_text, removal_rules_view, removed_files_from_receipt,
     render_edit_plan, render_frozen_remove_plan, render_ignored_languages, render_leak_report,
@@ -1651,6 +1652,10 @@ pub(crate) fn run_rebrand(
             return Ok(Exit::Usage);
         }
 
+        if rules.self_remove.enabled {
+            let warnings = listed_command_warnings(&target, &rules, &plan.renames)?;
+            self_removal::warn_about_commands(&warnings, stderr);
+        }
         let leftovers = self_removal::planned_leftovers(
             &target,
             &rules,
