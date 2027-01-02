@@ -119,14 +119,17 @@ impl Removed<'_> {
         shared: Option<&Table>,
     ) -> Vec<String> {
         let mut tables = dependency_tables(data);
-        let patches = data.get("patch").and_then(Value::as_table);
-        tables.extend(
-            patches
-                .iter()
-                .flat_map(|t| t.values())
-                .filter_map(Value::as_table),
-        );
-        tables.extend(data.get("replace").and_then(Value::as_table));
+        // Cargo ignores these tables in other manifests.
+        if folder.is_empty() {
+            let patches = data.get("patch").and_then(Value::as_table);
+            tables.extend(
+                patches
+                    .iter()
+                    .flat_map(|t| t.values())
+                    .filter_map(Value::as_table),
+            );
+            tables.extend(data.get("replace").and_then(Value::as_table));
+        }
         let mut problems = Vec::new();
         for (name, spec) in tables.into_iter().flatten() {
             let (spec, folder) = if is_inherited(Some(spec)) {
@@ -428,6 +431,15 @@ mod tests {
         let found = check(&root, &Rules::default(), &DELETED, false);
         assert_eq!(found.problems.len(), 1, "{found:?}");
         assert!(found.problems[0].starts_with("xa/Cargo.toml: dependency \"xtask\""));
+
+        // Cargo reads these tables only in the root manifest.
+        for table in ["patch.crates-io", "replace"] {
+            let text =
+                format!("[package]\nname = \"xa\"\n[{table}]\nq = {{ path = \"../xtask\" }}\n");
+            write(&root, "xa/Cargo.toml", &text);
+            let found = check(&root, &Rules::default(), &DELETED, false);
+            assert!(found.problems.is_empty(), "{table}: {found:?}");
+        }
     }
 
     /// Cargo looks for a manifest in every folder that a pattern matches, but it skips files.
