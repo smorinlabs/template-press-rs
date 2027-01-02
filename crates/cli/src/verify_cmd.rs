@@ -798,8 +798,6 @@ fn check(
         Err(err) => return fail(stderr, &format!("sandbox verify failed: {err}")),
     };
 
-    // `press` refuses to press a pressed project again, and its rules may name files that the
-    // press renamed or removed.
     let pressed = unbound.is_none();
     let mut rule_problems = Vec::new();
     let mut missing_programs = BTreeSet::new();
@@ -819,44 +817,42 @@ fn check(
             Some(&source_snapshot),
         )?;
         validate_removal_conflicts(&rules, &removal_plan, &sandbox_plan.renames)?;
-        if !pressed {
-            let checks = check_rules(
-                &target,
-                &ScanContext {
-                    source: &source,
-                    dest: &synth,
-                    rules: &rules,
-                    renames: &sandbox_plan.renames,
-                    rendered_rules: Some(&sandbox_plan.rendered_rules),
-                    table: sandbox_plan.table.as_ref(),
-                },
-                &effective_rules,
-                &removal_plan,
-                &prior_removed.keys().cloned().collect(),
-                &target_snapshot,
-                RuleCheckMode::Verify,
-            )?;
-            rule_problems = rules.baml_problems(&source, &target_snapshot);
-            rule_problems.extend(checks.problems);
-            if !rule_problems.is_empty() {
-                bail!("press rebrand would refuse these rules");
-            }
-            let resets: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
-            preflight_directory_receipt(
-                &source,
-                &synth,
-                &rules,
-                &removal_plan,
-                &prior_removed,
-                &sandbox_plan.renames,
-                &checks.edits,
-                &checks.regenerations,
-                &resets,
-                None,
-                None,
-            )?;
-            missing_programs = checks.missing_programs;
+        let checks = check_rules(
+            &target,
+            &ScanContext {
+                source: &source,
+                dest: &synth,
+                rules: &rules,
+                renames: &sandbox_plan.renames,
+                rendered_rules: Some(&sandbox_plan.rendered_rules),
+                table: sandbox_plan.table.as_ref(),
+            },
+            &effective_rules,
+            &removal_plan,
+            &prior_removed.keys().cloned().collect(),
+            &target_snapshot,
+            RuleCheckMode::Verify,
+        )?;
+        rule_problems = rules.baml_problems(&source, &target_snapshot);
+        rule_problems.extend(checks.problems);
+        if !rule_problems.is_empty() {
+            bail!("press rebrand would refuse these rules");
         }
+        let resets: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
+        preflight_directory_receipt(
+            &source,
+            &synth,
+            &rules,
+            &removal_plan,
+            &prior_removed,
+            &sandbox_plan.renames,
+            &checks.edits,
+            &checks.regenerations,
+            &resets,
+            None,
+            None,
+        )?;
+        missing_programs = checks.missing_programs;
         let report = apply_with_options(
             &sandbox.path,
             &source,
@@ -1089,7 +1085,7 @@ fn check(
             commands_not_run: &commands_not_run,
             ignored_paths: &not_searched,
             missing_programs: &missing_programs,
-            rules_checked: !pressed,
+            rules_checked: true,
             name_shapes: &name_shapes,
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {
@@ -1113,12 +1109,6 @@ fn check(
         write_ignored_paths(&not_searched, review);
         for submodule in &unavailable {
             let _ = writeln!(review, "not verified (submodule): {submodule}");
-        }
-        if pressed && !commands_not_run.is_empty() {
-            let _ = writeln!(
-                review,
-                "not verified (already pressed): the rules in {RULES_REL}"
-            );
         }
     }
     let mut warn = |text: &str, problem: &str| {
