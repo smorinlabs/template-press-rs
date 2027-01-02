@@ -1,7 +1,8 @@
 # typos.toml (R40)
 [default]
 # Git clean dry-run flag `-ndX` (used in closure refusal remedies) splits as `nd` + `X`.
-extend-ignore-re = ["-ndX"]
+# Short commit hashes in CHANGELOG.md links, such as `[ba908d6](`, can start with a word.
+extend-ignore-re = ["-ndX", "\\[[0-9a-f]{7,40}\\]\\("]
 
 [files]
 # Walk .github/ too, so the CI whole-tree run checks what the hook checks.
