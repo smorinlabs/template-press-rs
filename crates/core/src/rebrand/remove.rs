@@ -1148,7 +1148,9 @@ pub fn preflight_remove_targets_with_snapshot(
     check_remove_targets(target, rules, previously_removed, snapshot, true)
 }
 
-pub(super) fn check_remove_targets(
+/// Check the `[[remove]]` file targets. Only if `committed`, they must be tracked and have no
+/// uncommitted changes. Otherwise, Git must only not ignore them.
+pub fn check_remove_targets(
     target: &Path,
     rules: &Rules,
     previously_removed: &BTreeSet<String>,

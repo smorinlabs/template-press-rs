@@ -1,20 +1,33 @@
 //! Removal of `press` from a new project.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::identity::ValidationError;
-use super::inventory::{SurfaceSnapshot, WorktreeKind};
-use super::pathing::{REGENERATE_EXEMPTIBLE, posix_basename, translate_path};
+use super::inventory::{
+    SurfaceSnapshot, VisibilityInput, WorktreeKind, capture_surface_snapshot, rule_file_paths,
+    select_content_rewrite_entries,
+};
+use super::pathing::{REGENERATE_EXEMPTIBLE, ROOT_CONTROL, posix_basename, translate_path};
 use super::press_config::SOURCE_CONFIG_REL;
 use super::receipt::RECEIPT_REL;
+use super::regen::is_clean_tracked_file;
 use super::removal_types::RemovalPlan;
-use super::rules::{RULES_REL, Rules};
-use super::safety::read_regular_nofollow;
-use super::substitutions::SubstitutionError;
+use super::rules::{RULES_REL, Rules, STUBS_DIR, control_alias_key};
+use super::safety::{
+    FsyncPolicy, HardlinkPolicy, SafeRelPath, SafetyError, assert_ancestors_real,
+    assert_under_root, chmod_nofollow, file_identity_follow, file_identity_nofollow,
+    file_mode_for_restore, is_regular_lstat, lstat_io, read_regular_nofollow, remove_file_io,
+    safe_write_with_sync,
+};
+use super::substitutions::{
+    SubstitutionError, SubstitutionTable, Surface, rewrite_file, row_matches_scope,
+};
 
 const START: &str = "press:template-only start";
 const END: &str = "press:template-only end";
@@ -28,7 +41,7 @@ pub struct CutText {
     pub blocks: usize,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Marker {
     Start,
     End,
@@ -326,10 +339,306 @@ pub fn render_leftover_counts(calls: &[LeftoverCall]) -> String {
     lines.join("\n")
 }
 
+/// The Git visibility input that is the same file as `path`, if any.
+fn visibility_input<'a>(snapshot: &'a SurfaceSnapshot, path: &Path) -> Option<&'a VisibilityInput> {
+    let file = file_identity_nofollow(path).ok()?;
+    snapshot.visibility_inputs.iter().find(|input| {
+        input.path == path
+            || file_identity_follow(&input.path)
+                .is_ok_and(|id| id.ino != 0 && (id.dev, id.ino) == (file.dev, file.ino))
+    })
+}
+
+/// Why `press` may not delete or cut the file at `rel`, if there is a reason.
+fn file_problem(
+    target: &Path,
+    rel: &str,
+    listed_by_git: &BTreeSet<String>,
+    require_clean: bool,
+) -> Result<Option<String>, SafetyError> {
+    let path = target.join(rel);
+    if let Err(err) =
+        assert_under_root(&path, target).and_then(|()| assert_ancestors_real(&path, target))
+    {
+        return Ok(Some(err.to_string()));
+    }
+    let problem = if fs::symlink_metadata(&path).is_err() {
+        "does not exist"
+    } else if !is_regular_lstat(&path) {
+        "not a regular file"
+    } else if !listed_by_git.contains(rel) {
+        if require_clean {
+            "not git-tracked (commit it, so that Git can restore it)"
+        } else {
+            "ignored by Git, or its name differs in letter case"
+        }
+    } else if require_clean && !is_clean_tracked_file(target, rel)? {
+        "has uncommitted changes \u{2014} refused even under --allow-dirty \
+         (git restores only committed content)"
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(problem.to_owned()))
+}
+
+/// What is wrong with the markers in `text`, or with what a rewrite to `rewritten` does to them.
+fn marker_problem(text: &str, rewritten: &str, already_removed: bool) -> Option<String> {
+    match cut_blocks(text) {
+        Err(err) => return Some(err.to_string()),
+        Ok(cut) if cut.blocks == 0 && !already_removed => {
+            return Some(format!("has no `{START}` marker"));
+        }
+        Ok(_) => {}
+    }
+    // Names and patterns have no line breaks, so a rewrite keeps the line numbers.
+    let changed: Vec<String> = numbered_lines(text)
+        .zip(numbered_lines(rewritten))
+        .filter(|((_, old), (_, new))| marker(old) != marker(new))
+        .map(|((number, old), (_, new))| {
+            format!("line {number}: `{}` becomes `{}`", old.trim(), new.trim())
+        })
+        .collect();
+    (!changed.is_empty()).then(|| {
+        format!(
+            "the new names would change which lines are markers: {}",
+            changed.join("; ")
+        )
+    })
+}
+
+/// Check the `blocks` files, the rules file, and the stubs before any write.
+///
+/// Returns one message for each problem. `already_removed` allows `blocks` files without markers.
+/// `require_clean` requires files that are tracked and have no uncommitted changes. Without it,
+/// Git must only not ignore them. Listed `files` are checked here only for being an input to Git's
+/// ignore rules; [`check_remove_targets`](super::remove::check_remove_targets) does the rest.
+///
+/// # Errors
+///
+/// Returns [`SubstitutionError`] if Git or a file cannot be read, or if a row in `table` is invalid.
+pub fn preflight_self_removal(
+    target: &Path,
+    rules: &Rules,
+    table: &SubstitutionTable,
+    already_removed: bool,
+    require_clean: bool,
+) -> Result<Vec<String>, SubstitutionError> {
+    let own = &rules.self_remove;
+    let snapshot = capture_surface_snapshot(target)?;
+    let listed_by_git = rule_file_paths(target, Some(&snapshot), require_clean)?;
+    let root_control = ROOT_CONTROL.iter().map(|s| (*s).to_owned()).collect();
+    let rewritten_files: BTreeSet<String> = select_content_rewrite_entries(
+        &snapshot,
+        &rules.exclude_files,
+        &rules.exclude_dirs,
+        &root_control,
+    )
+    .iter()
+    .map(|entry| entry.rel_posix())
+    .collect();
+
+    let mut problems = Vec::new();
+    for rel in &own.blocks {
+        let prefix = format!("[self_remove] blocks file {rel}: ");
+        if let Some(problem) = file_problem(target, rel, &listed_by_git, require_clean)? {
+            problems.push(format!("{prefix}{problem}"));
+            continue;
+        }
+        let Some(text) = read_text(target, rel)? else {
+            problems.push(format!("{prefix}not UTF-8 text"));
+            continue;
+        };
+        let rewritten = if rewritten_files.contains(rel) {
+            let rows = table.rows.iter().filter(|row| {
+                row.rewrite_surfaces.contains(&Surface::Content) && row_matches_scope(row, rel)
+            });
+            rewrite_file(rows, &text, &table.keep_names)?.0
+        } else {
+            text.clone()
+        };
+        if let Some(problem) = marker_problem(&text, &rewritten, already_removed) {
+            problems.push(format!("{prefix}{problem}"));
+        }
+    }
+
+    let rules_file = own.rules_file.then_some(RULES_REL);
+    let stubs = own.stubs.iter().filter(|stub| !own.blocks.contains(stub));
+    for rel in rules_file.into_iter().chain(stubs.map(String::as_str)) {
+        if let Some(problem) = file_problem(target, rel, &listed_by_git, require_clean)? {
+            problems.push(format!("self-removal of {rel}: {problem}"));
+        }
+    }
+
+    let removed: BTreeSet<&String> = own
+        .files
+        .iter()
+        .chain(&own.blocks)
+        .chain(&own.stubs)
+        .collect();
+    for rel in removed {
+        if let Some(input) = visibility_input(&snapshot, &target.join(rel)) {
+            problems.push(format!(
+                "self-removal of {rel}: active Git visibility input ({}) \u{2014} \
+                 change and commit ignore policy separately",
+                input.origin.as_str()
+            ));
+        }
+    }
+    Ok(problems)
+}
+
+/// Cut the template-only blocks out of every `blocks` file, at its path after `renamed`.
+///
+/// Returns the current paths of the files that changed. File modes are kept.
+///
+/// # Errors
+///
+/// Returns [`SubstitutionError`] if a file is missing, not a regular file, not UTF-8, or has a bad
+/// marker, if a symlink is in its path, or if `renamed` has a cycle. Earlier files stay cut.
+pub fn apply_block_cuts(
+    target: &Path,
+    rules: &Rules,
+    renamed: &BTreeMap<String, String>,
+    fsync: FsyncPolicy,
+) -> Result<Vec<String>, SubstitutionError> {
+    let mut changed = Vec::new();
+    for file in &rules.self_remove.blocks {
+        let rel = translate_path(file, renamed)?;
+        let path = target.join(&rel);
+        assert_under_root(&path, target)?;
+        assert_ancestors_real(&path, target)?;
+        let text = read_text(target, &rel)?
+            .ok_or_else(|| ValidationError::new(format!("{rel} is not UTF-8 text")))?;
+        let cut = cut_blocks(&text).map_err(|err| ValidationError::new(format!("{rel}: {err}")))?;
+        if cut.blocks == 0 {
+            continue;
+        }
+        let mode = file_mode_for_restore(&lstat_io(&path, "lstat blocks file")?);
+        safe_write_with_sync(
+            target,
+            &SafeRelPath::new(&rel)?,
+            cut.text.as_bytes(),
+            HardlinkPolicy::AllowHardlinks,
+            fsync,
+        )?;
+        chmod_nofollow(&path, mode)?;
+        changed.push(rel);
+    }
+    Ok(changed)
+}
+
+/// What [`delete_press_files`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControlRemoval {
+    /// Current paths of the deleted files.
+    pub deleted: Vec<String>,
+    /// Current paths that could not be deleted, each with the reason.
+    pub failed: Vec<(String, String)>,
+}
+
+fn delete_regular_file(target: &Path, rel: &str) -> Result<(), SafetyError> {
+    let path = target.join(rel);
+    assert_under_root(&path, target)?;
+    assert_ancestors_real(&path, target)?;
+    let problem = if fs::symlink_metadata(&path).is_err() {
+        "does not exist"
+    } else if !is_regular_lstat(&path) {
+        "not a regular file"
+    } else {
+        return remove_file_io(&path, "unlink");
+    };
+    Err(SafetyError::Violation {
+        detail: problem.to_owned(),
+    })
+}
+
+/// Delete a folder only if it is a real folder and empty.
+fn delete_empty_folder(target: &Path, rel: &str) -> Result<(), SafetyError> {
+    let path = target.join(rel);
+    if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+        return Ok(());
+    }
+    assert_under_root(&path, target)?;
+    assert_ancestors_real(&path, target)?;
+    match fs::remove_dir(&path) {
+        Err(err)
+            if !matches!(
+                err.kind(),
+                ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty | ErrorKind::AlreadyExists
+            ) =>
+        {
+            Err(SafetyError::Io {
+                context: format!("rmdir {}", path.display()),
+                source: err,
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Delete the rules file, then the stubs, then `press/stubs` and its subfolders if they are empty.
+///
+/// Stubs are deleted at their paths after `renamed`. A failure does not stop the other deletions.
+///
+/// # Errors
+///
+/// Returns [`SubstitutionError`] if `renamed` has a cycle. Nothing is deleted then.
+pub fn delete_press_files(
+    target: &Path,
+    rules: &Rules,
+    renamed: &BTreeMap<String, String>,
+) -> Result<ControlRemoval, SubstitutionError> {
+    let own = &rules.self_remove;
+    let mut paths = Vec::new();
+    if own.rules_file {
+        paths.push(RULES_REL.to_owned());
+    }
+    for stub in &own.stubs {
+        paths.push(translate_path(stub, renamed)?);
+    }
+    let exists = |rel: &str| fs::symlink_metadata(target.join(rel)).is_ok();
+    let present: BTreeSet<String> = paths.iter().filter(|rel| exists(rel)).cloned().collect();
+
+    let mut removal = ControlRemoval {
+        deleted: Vec::new(),
+        failed: Vec::new(),
+    };
+    for rel in paths {
+        // On macOS and Windows, two spellings can be one file, which is then already deleted.
+        let key = control_alias_key(&rel);
+        if present.contains(&rel)
+            && !exists(&rel)
+            && removal.deleted.iter().any(|d| control_alias_key(d) == key)
+        {
+            continue;
+        }
+        match delete_regular_file(target, &rel) {
+            Ok(()) => removal.deleted.push(rel),
+            Err(err) => removal.failed.push((rel, err.to_string())),
+        }
+    }
+
+    let stubs_dir = STUBS_DIR.trim_end_matches('/');
+    let mut folders = BTreeSet::from([stubs_dir]);
+    for rel in removal.deleted.iter().filter(|d| d.starts_with(STUBS_DIR)) {
+        let parents = rel.match_indices('/').map(|(end, _)| &rel[..end]);
+        folders.extend(parents.filter(|folder| folder.starts_with(STUBS_DIR)));
+    }
+    // A subfolder sorts after its parent, so the reverse order deletes it first.
+    for folder in folders.into_iter().rev() {
+        if let Err(err) = delete_empty_folder(target, folder) {
+            removal.failed.push((folder.to_owned(), err.to_string()));
+        }
+    }
+    Ok(removal)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -337,17 +646,19 @@ mod tests {
 
     use super::LeftoverKind::{Blocking, MayRemain, Warning};
     use super::{
-        LeftoverCall, LeftoverKind, cut_blocks, find_planned_leftovers, find_written_leftovers,
-        leftover_lines, render_leftover_counts, render_leftovers,
+        ControlRemoval, LeftoverCall, LeftoverKind, apply_block_cuts, cut_blocks,
+        delete_press_files, find_planned_leftovers, find_written_leftovers, leftover_lines,
+        preflight_self_removal, render_leftover_counts, render_leftovers,
     };
     use crate::rebrand::identity::Identity;
     use crate::rebrand::inventory::capture_surface_snapshot;
     use crate::rebrand::remove::{RemoveMode, plan_removals};
     use crate::rebrand::reset::load_stub_content;
-    use crate::rebrand::rules::load_rules;
+    use crate::rebrand::rules::{RULES_REL, load_rules};
     use crate::rebrand::safety::{
-        create_symlink_auto, git_hardening_args, resolve_target_path, scrubbed_git_env,
+        FsyncPolicy, create_symlink_auto, git_hardening_args, resolve_target_path, scrubbed_git_env,
     };
+    use crate::rebrand::substitutions::compile_substitution_table;
 
     fn git(repo: &Path, args: &[&str]) {
         let out = Command::new("git")
@@ -917,5 +1228,437 @@ mod tests {
             let error = cut_blocks(text).expect_err(expected);
             assert_eq!(error.0, expected);
         }
+    }
+
+    const BLOCK: &str =
+        "a\n# press:template-only start\npress verify\n# press:template-only end\nb\n";
+    const STUB_RULES: &str = "[rules]\nextra_exclude_files = [\"NOTES\"]\n\
+                              [self_remove]\nblocks = [\"Justfile\"]\n\
+                              [[reset]]\nfile = \"NOTES\"\nstub_file = \"press/stubs/notes\"\n";
+
+    /// Preflight a rebrand of `repo` from `source` to the package `acme_tool` and app `new_app`.
+    fn preflight(
+        repo: &Path,
+        source: &Identity,
+        new_app: &str,
+        already_removed: bool,
+        require_clean: bool,
+    ) -> Vec<String> {
+        let dest = Identity {
+            package_name: "acme_tool".to_owned(),
+            repo_name: "acme-tool".to_owned(),
+            app_name: new_app.to_owned(),
+            author: "Acme Author".to_owned(),
+            email: "acme@example.com".to_owned(),
+            owner: "acmelabs".to_owned(),
+            ..source.clone()
+        };
+        let rules = load_rules(repo).expect("rules");
+        let snapshot = capture_surface_snapshot(repo).expect("snapshot");
+        let table = compile_substitution_table(source, &dest, &rules, &snapshot, Some(repo))
+            .expect("table");
+        preflight_self_removal(repo, &rules, &table, already_removed, require_clean)
+            .expect("preflight")
+    }
+
+    fn assert_problems(problems: &[String], expected: &[&[&str]]) {
+        assert_eq!(problems.len(), expected.len(), "{problems:#?}");
+        for (problem, needles) in problems.iter().zip(expected) {
+            for needle in *needles {
+                assert!(problem.contains(needle), "{needle:?} not in {problem:?}");
+            }
+        }
+    }
+
+    /// A template whose rules file and block file are modified, and whose stub is untracked.
+    fn edited_template() -> (TempDir, PathBuf) {
+        let (td, repo) = template("", &[("Justfile", BLOCK), ("NOTES", "notes\n")]);
+        write(&repo, RULES_REL, STUB_RULES);
+        write(&repo, "Justfile", &format!("{BLOCK}c\n"));
+        write(&repo, "press/stubs/notes", "clean\n");
+        (td, repo)
+    }
+
+    #[test]
+    fn preflight_reports_dirty_and_untracked_press_files() {
+        let (_td, repo) = edited_template();
+        assert_problems(
+            &preflight(&repo, &source(), "at", false, true),
+            &[
+                &["Justfile", "uncommitted changes"],
+                &[RULES_REL, "uncommitted changes"],
+                &["press/stubs/notes", "not git-tracked"],
+            ],
+        );
+    }
+
+    #[test]
+    fn preflight_without_require_clean_allows_local_edits() {
+        let (_td, repo) = edited_template();
+        assert_problems(&preflight(&repo, &source(), "at", false, false), &[]);
+    }
+
+    #[test]
+    fn preflight_accepts_a_complete_template() {
+        let (_td, repo) = template(
+            STUB_RULES,
+            &[
+                ("Justfile", BLOCK),
+                ("NOTES", "notes\n"),
+                ("press/stubs/notes", "clean\n"),
+            ],
+        );
+        assert_problems(&preflight(&repo, &source(), "at", false, true), &[]);
+    }
+
+    #[test]
+    fn preflight_without_require_clean_reports_ignored_files() {
+        let (_td, repo) = template(
+            "[self_remove]\nblocks = [\"local.sh\"]\n",
+            &[(".gitignore", "local.sh\n")],
+        );
+        write(&repo, "local.sh", BLOCK);
+        assert_problems(
+            &preflight(&repo, &source(), "at", false, false),
+            &[&["local.sh", "ignored"]],
+        );
+    }
+
+    #[test]
+    fn preflight_reports_missing_and_irregular_files() {
+        let (_td, repo) = template(
+            "[self_remove]\nblocks = [\"data.bin\", \"gone.sh\", \"link.sh\", \"out/a.sh\", \"sub\"]\n",
+            &[("gone.sh", BLOCK), ("real/a.sh", BLOCK), ("sub", BLOCK)],
+        );
+        fs::write(repo.join("data.bin"), b"\xff").expect("write");
+        create_symlink_auto("real/a.sh", &repo.join("link.sh"), false).expect("symlink");
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "more"]);
+        create_symlink_auto("real", &repo.join("out"), true).expect("symlink");
+        for rel in ["gone.sh", "sub"] {
+            fs::remove_file(repo.join(rel)).expect("remove");
+        }
+        fs::create_dir(repo.join("sub")).expect("mkdir");
+        let rules = load_rules(&repo).expect("rules");
+        fs::remove_file(repo.join(RULES_REL)).expect("remove");
+        let snapshot = capture_surface_snapshot(&repo).expect("snapshot");
+        let table =
+            compile_substitution_table(&source(), &source(), &rules, &snapshot, Some(&repo))
+                .expect("table");
+        for require_clean in [true, false] {
+            assert_problems(
+                &preflight_self_removal(&repo, &rules, &table, true, require_clean)
+                    .expect("preflight"),
+                &[
+                    &["data.bin", "UTF-8"],
+                    &["gone.sh", "does not exist"],
+                    &["link.sh", "symlink"],
+                    &["out/a.sh", "symlink"],
+                    &["sub", "not a regular file"],
+                    &[RULES_REL, "does not exist"],
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn preflight_reports_missing_markers_unless_already_removed() {
+        let (_td, repo) = template(
+            "[self_remove]\nblocks = [\"Justfile\"]\n",
+            &[("Justfile", "a\n")],
+        );
+        assert_problems(
+            &preflight(&repo, &source(), "at", false, true),
+            &[&["Justfile", "no `press:template-only start`"]],
+        );
+        assert_problems(&preflight(&repo, &source(), "at", true, true), &[]);
+    }
+
+    #[test]
+    fn preflight_reports_bad_markers() {
+        let (_td, repo) = template(
+            "[self_remove]\nblocks = [\"Justfile\"]\n",
+            &[("Justfile", "a\n# press:template-only start\n")],
+        );
+        for already_removed in [false, true] {
+            assert_problems(
+                &preflight(&repo, &source(), "at", already_removed, true),
+                &[&["Justfile", "line 2", "has no `press:template-only end`"]],
+            );
+        }
+    }
+
+    #[test]
+    fn preflight_reports_names_that_rewrite_markers() {
+        let named = |app: &str| Identity {
+            app_name: app.to_owned(),
+            ..source()
+        };
+        let rules = "[self_remove]\nblocks = [\"Justfile\"]\n";
+        let (_td, repo) = template(rules, &[("Justfile", BLOCK)]);
+        for require_clean in [true, false] {
+            assert_problems(
+                &preflight(&repo, &named("press"), "at", false, require_clean),
+                &[&["Justfile", "line 2", "`# press:template-only start`"]],
+            );
+            assert_problems(
+                &preflight(&repo, &named("acmectl"), "at", false, require_clean),
+                &[],
+            );
+        }
+
+        // Nothing is rewritten in an excluded file, or where `keep_names` protects the marker.
+        for exception in [
+            "extra_exclude_files = [\"Justfile\"]",
+            "keep_names = [\"press:template-only\"]",
+        ] {
+            write(&repo, RULES_REL, &format!("[rules]\n{exception}\n{rules}"));
+            assert_problems(&preflight(&repo, &named("press"), "at", false, false), &[]);
+        }
+    }
+
+    #[test]
+    fn preflight_reports_names_that_create_markers() {
+        let text = format!("# dw:template-only start\nkeep\n# dw:template-only end\n{BLOCK}");
+        let (_td, repo) = template(
+            "[self_remove]\nblocks = [\"Justfile\"]\n",
+            &[("Justfile", &text)],
+        );
+        assert_problems(
+            &preflight(&repo, &source(), "press", false, true),
+            &[&["Justfile", "line 1", "`# dw:template-only start`"]],
+        );
+        assert_problems(&preflight(&repo, &source(), "at", false, true), &[]);
+    }
+
+    #[test]
+    fn preflight_reports_visibility_inputs() {
+        let (_td, repo) = template(
+            "[rules]\nextra_exclude_files = [\"NOTES\"]\n\
+             [self_remove]\nfiles = [\"tools/a\", \"tools/b\"]\nblocks = [\"tools/c\"]\n\
+             [[reset]]\nfile = \"NOTES\"\nstub_file = \"press/stubs/notes\"\n",
+            &[
+                ("NOTES", "notes\n"),
+                ("press/stubs/notes", "*.log\n"),
+                ("tools/a", "*.log\n"),
+                ("tools/b", "*.log\n"),
+                ("tools/c", BLOCK),
+            ],
+        );
+        for rel in ["tools/a", "tools/c", "press/stubs/notes"] {
+            git(&repo, &["config", "core.excludesFile", rel]);
+            for require_clean in [true, false] {
+                assert_problems(
+                    &preflight(&repo, &source(), "at", false, require_clean),
+                    &[&[rel, "core_excludes_file"]],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn apply_block_cuts_follows_renames_and_keeps_mode() {
+        let (_td, repo) = template(
+            "[self_remove]\nblocks = [\"plain.sh\", \"src/demo_widget/run.sh\"]\n",
+            &[("plain.sh", "a\n"), ("src/acme_tool/run.sh", BLOCK)],
+        );
+        let path = repo.join("src/acme_tool/run.sh");
+        #[cfg(unix)]
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let rules = load_rules(&repo).expect("rules");
+        let renamed = BTreeMap::from([("src/demo_widget".to_owned(), "src/acme_tool".to_owned())]);
+        let changed =
+            apply_block_cuts(&repo, &rules, &renamed, FsyncPolicy::SkipSync).expect("cut");
+        assert_eq!(changed, ["src/acme_tool/run.sh"]);
+        assert_eq!(fs::read_to_string(&path).expect("read"), "a\nb\n");
+        assert_eq!(
+            fs::read_to_string(repo.join("plain.sh")).expect("read"),
+            "a\n"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            fs::metadata(&path).expect("stat").permissions().mode() & 0o7777,
+            0o755
+        );
+    }
+
+    #[test]
+    fn apply_block_cuts_refuses_unsafe_files() {
+        let (_td, repo) = template("", &[("real/a.sh", BLOCK), ("bad.sh", BLOCK)]);
+        create_symlink_auto("real", &repo.join("out"), true).expect("symlink");
+        create_symlink_auto("real/a.sh", &repo.join("link.sh"), false).expect("symlink");
+        fs::write(repo.join("data.bin"), b"\xff").expect("write");
+        write(&repo, "bad.sh", "# press:template-only end\n");
+        let mut rules = load_rules(&repo).expect("rules");
+        for (rel, expected) in [
+            ("out/a.sh", "symlink"),
+            ("link.sh", "symlink"),
+            ("gone.sh", "gone.sh"),
+            ("data.bin", "data.bin is not UTF-8 text"),
+            ("bad.sh", "bad.sh: line 1"),
+        ] {
+            rules.self_remove.blocks = vec![rel.to_owned()];
+            let error = apply_block_cuts(&repo, &rules, &BTreeMap::new(), FsyncPolicy::SkipSync)
+                .expect_err(rel);
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+        assert_eq!(
+            fs::read_to_string(repo.join("real/a.sh")).expect("read"),
+            BLOCK
+        );
+    }
+
+    fn delete(repo: &Path) -> ControlRemoval {
+        let rules = load_rules(repo).expect("rules");
+        delete_press_files(repo, &rules, &BTreeMap::new()).expect("delete")
+    }
+
+    #[test]
+    fn delete_press_files_keeps_source_and_receipt() {
+        let rules = "[rules]\nextra_exclude_files = [\"A\", \"B\"]\n\
+                     [[reset]]\nfile = \"A\"\nstub_file = \"press/stubs/a\"\n\
+                     [[reset]]\nfile = \"B\"\nstub_file = \"press/stubs/docs/b\"\n";
+        let files = [
+            ("A", "a\n"),
+            ("B", "b\n"),
+            ("press/press-receipt.toml", "x = 1\n"),
+            ("press/press-source.toml", "x = 1\n"),
+            ("press/stubs/a", "a\n"),
+            ("press/stubs/docs/b", "b\n"),
+        ];
+        let (_td, repo) = template(rules, &files);
+        let removal = delete(&repo);
+        assert_eq!(
+            removal.deleted,
+            [RULES_REL, "press/stubs/a", "press/stubs/docs/b"]
+        );
+        assert_eq!(removal.failed, []);
+        let mut left: Vec<_> = fs::read_dir(repo.join("press"))
+            .expect("read dir")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["press-receipt.toml", "press-source.toml"]);
+
+        let (_td, repo) = template(rules, &files);
+        write(&repo, "press/stubs/mine", "mine\n");
+        assert_eq!(delete(&repo).failed, []);
+        assert!(repo.join("press/stubs/mine").is_file());
+        assert!(!repo.join("press/stubs/a").exists());
+    }
+
+    #[test]
+    fn delete_press_files_without_rules_deletes_nothing() {
+        let (_td, repo) = template("", &[("a.sh", "a\n")]);
+        fs::remove_file(repo.join(RULES_REL)).expect("remove");
+        let removal = delete(&repo);
+        assert_eq!((removal.deleted, removal.failed), (vec![], vec![]));
+    }
+
+    #[test]
+    fn delete_press_files_deletes_a_stub_that_was_cut() {
+        let (_td, repo) = template(
+            "[rules]\nextra_exclude_files = [\"NOTES\"]\n\
+             [self_remove]\nfiles = [\"src/demo_widget/notes\"]\n\
+             [[reset]]\nfile = \"NOTES\"\nstub_file = \"src/demo_widget/notes\"\n",
+            &[("NOTES", "notes\n"), ("src/acme_tool/notes", BLOCK)],
+        );
+        let mut rules = load_rules(&repo).expect("rules");
+        rules.self_remove.blocks = rules.self_remove.stubs.clone();
+        let renamed = BTreeMap::from([("src/demo_widget".to_owned(), "src/acme_tool".to_owned())]);
+        apply_block_cuts(&repo, &rules, &renamed, FsyncPolicy::SkipSync).expect("cut");
+        let removal = delete_press_files(&repo, &rules, &renamed).expect("delete");
+        assert_eq!(removal.deleted, [RULES_REL, "src/acme_tool/notes"]);
+        assert_eq!(removal.failed, []);
+        assert!(repo.join("src/acme_tool").is_dir());
+    }
+
+    #[test]
+    fn delete_press_files_accepts_two_spellings_of_one_stub() {
+        let (_td, repo) = template("", &[("press/stubs/a", "a\n")]);
+        let one_file = repo.join("press/stubs/A").exists();
+        let mut rules = load_rules(&repo).expect("rules");
+        rules.self_remove.stubs = ["press/stubs/a", "press/stubs/A"].map(str::to_owned).into();
+        let removal = delete_press_files(&repo, &rules, &BTreeMap::new()).expect("delete");
+        assert_eq!(removal.deleted, [RULES_REL, "press/stubs/a"]);
+        // Where case matters, the second spelling is a missing file.
+        assert_eq!(removal.failed.is_empty(), one_file, "{:?}", removal.failed);
+        assert!(!repo.join("press/stubs").exists());
+    }
+
+    #[test]
+    fn delete_press_files_refuses_symlinks_and_reports_missing_files() {
+        let (_td, repo) = template("", &[("a.sh", "a\n")]);
+        let outside = TempDir::new().expect("tempdir");
+        write(outside.path(), "notes", "keep\n");
+        fs::create_dir(repo.join("press/stubs")).expect("mkdir");
+        create_symlink_auto(outside.path(), &repo.join("press/stubs/out"), true).expect("symlink");
+        fs::create_dir(repo.join("press/stubs/dir")).expect("mkdir");
+        let mut rules = load_rules(&repo).expect("rules");
+        rules.self_remove.stubs = ["out/notes", "gone", "dir"]
+            .map(|name| format!("press/stubs/{name}"))
+            .into();
+        let removal = delete_press_files(&repo, &rules, &BTreeMap::new()).expect("delete");
+        assert_eq!(removal.deleted, [RULES_REL]);
+        for ((path, reason), (expected, why)) in removal.failed.iter().zip([
+            ("press/stubs/out/notes", "outside root"),
+            ("press/stubs/gone", "does not exist"),
+            ("press/stubs/dir", "not a regular file"),
+        ]) {
+            assert_eq!(path, expected);
+            assert!(reason.contains(why), "{reason}");
+        }
+        assert_eq!(removal.failed.len(), 3);
+        assert!(outside.path().join("notes").is_file());
+        assert!(repo.join("press/stubs/dir").is_dir());
+    }
+
+    #[test]
+    fn a_rename_cycle_changes_nothing() {
+        let (_td, repo) = template(STUB_RULES, &[("Justfile", BLOCK), ("NOTES", "notes\n")]);
+        let mut rules = load_rules(&repo).expect("rules");
+        rules.self_remove.stubs = vec!["Justfile".to_owned()];
+        let cycle = BTreeMap::from([
+            ("Justfile".to_owned(), "NOTES".to_owned()),
+            ("NOTES".to_owned(), "Justfile".to_owned()),
+        ]);
+        apply_block_cuts(&repo, &rules, &cycle, FsyncPolicy::SkipSync).expect_err("cycle");
+        delete_press_files(&repo, &rules, &cycle).expect_err("cycle");
+        assert!(repo.join(RULES_REL).is_file());
+        assert!(repo.join("Justfile").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_press_files_continues_after_failure() {
+        let (_td, repo) = template(
+            STUB_RULES,
+            &[("NOTES", "notes\n"), ("press/stubs/notes", "clean\n")],
+        );
+        let stubs = repo.join("press/stubs");
+        fs::set_permissions(&stubs, fs::Permissions::from_mode(0o555)).expect("chmod");
+        let removal = delete(&repo);
+        fs::set_permissions(&stubs, fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert_eq!(removal.deleted, [RULES_REL]);
+        assert_eq!(removal.failed.len(), 1);
+        assert_eq!(removal.failed[0].0, "press/stubs/notes");
+        assert!(stubs.join("notes").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_press_files_reports_an_empty_folder_it_cannot_delete() {
+        let (_td, repo) = template("", &[("a.sh", "a\n")]);
+        fs::create_dir(repo.join("press/stubs")).expect("mkdir");
+        let press = repo.join("press");
+        fs::set_permissions(&press, fs::Permissions::from_mode(0o555)).expect("chmod");
+        let removal = delete(&repo);
+        fs::set_permissions(&press, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let failed: Vec<&str> = removal
+            .failed
+            .iter()
+            .map(|(path, _)| path.as_str())
+            .collect();
+        assert_eq!(failed, [RULES_REL, "press/stubs"]);
     }
 }

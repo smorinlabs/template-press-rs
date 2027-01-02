@@ -28,7 +28,7 @@ pub const RULES_REL: &str = "press/press-rules.toml";
 pub const SELF_REMOVE_REASON: &str = "press removed itself";
 
 /// Stub files under this directory belong to `press`.
-const STUBS_DIR: &str = "press/stubs/";
+pub(super) const STUBS_DIR: &str = "press/stubs/";
 
 /// Built-in directories skipped by default during rebrand scans.
 pub const DEFAULT_EXCLUDE_DIRS: &[&str] = &[

@@ -139,10 +139,11 @@ pub use rebrand::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
 #[cfg(feature = "config")]
 pub use rebrand::remove::{
     RemovalReceiptMetadata, RemoveMode, RemovePreview, apply_removal_plan, apply_removals,
-    frozen_remove_command_conflicts, plan_removals, plan_removals_with_snapshot,
-    preflight_remove_targets, preflight_remove_targets_with_snapshot, removal_receipt_metadata,
-    removal_receipt_text, removal_rules_view, remove_command_conflicts, render_frozen_remove_plan,
-    render_remove_plan, translate_removal_plan, validate_removal_conflicts, validate_removal_plan,
+    check_remove_targets, frozen_remove_command_conflicts, plan_removals,
+    plan_removals_with_snapshot, preflight_remove_targets, preflight_remove_targets_with_snapshot,
+    removal_receipt_metadata, removal_receipt_text, removal_rules_view, remove_command_conflicts,
+    render_frozen_remove_plan, render_remove_plan, translate_removal_plan,
+    validate_removal_conflicts, validate_removal_plan,
 };
 #[cfg(feature = "config")]
 pub use rebrand::reset::{
@@ -187,8 +188,9 @@ pub use rebrand::sandbox::{
 };
 #[cfg(feature = "config")]
 pub use rebrand::self_remove::{
-    CutText, LeftoverCall, LeftoverKind, cut_blocks, find_planned_leftovers,
-    find_written_leftovers, render_leftover_counts, render_leftovers,
+    ControlRemoval, CutText, LeftoverCall, LeftoverKind, apply_block_cuts, cut_blocks,
+    delete_press_files, find_planned_leftovers, find_written_leftovers, preflight_self_removal,
+    render_leftover_counts, render_leftovers,
 };
 #[cfg(feature = "config")]
 pub use rebrand::substitutions::{
