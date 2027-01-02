@@ -1716,6 +1716,7 @@ fn verify_catches_a_name_only_in_a_block() {
         .split_once("after removing press:\n")
         .expect("heading");
     assert!(after.contains("Copper Board"), "{after}");
+    assert!(after.contains("line numbers do not count"), "{after}");
     assert!(!out.stderr.contains(WILL_REFUSE), "{}", out.stderr);
 
     let table = project.read(RULES);
@@ -2045,4 +2046,99 @@ fn file_names_may_have_a_backslash() {
     let out = project.press(&[]);
     check(&out, Exit::Success);
     assert!(out.stdout.contains(REMINDER), "{}", out.stdout);
+}
+
+/// Without a rules file, `press` stays in the new project. The advice must not say otherwise.
+#[test]
+fn a_call_without_a_rules_file_is_refused_with_useful_advice() {
+    let project = Project::plain();
+    project.write("Makefile", "check:\n\tpress verify\n");
+    project.commit();
+    let create = "press/press-rules.toml does not exist. Create it with a [self_remove] table";
+    for (out, exit) in [
+        (project.press(&[]), Exit::Usage),
+        (project.run("verify", &[]), Exit::Runtime),
+    ] {
+        project.refuses_without_writing(&out, exit, "Makefile:2: press verify");
+        assert!(out.stderr.contains(create), "{}", out.stderr);
+        assert!(!out.stderr.contains("removes itself"), "{}", out.stderr);
+    }
+    // The advice works.
+    project.rules("[self_remove]\nenabled = false\n");
+    project.commit();
+    check(&project.run("verify", &[]), Exit::Success);
+    check(&project.press(&[]), Exit::Success);
+}
+
+#[test]
+fn a_failed_regeneration_prints_the_restore_command() {
+    for command in [
+        shell_cmd_toml("exit 1", "exit /b 1"),
+        shell_cmd_toml("echo demolabs > gen.lock", "echo demolabs> gen.lock"),
+    ] {
+        let project = Project::plain();
+        project.write("gen.lock", "old demolabs\n");
+        project.rules(&format!(
+            "[rules]\nextra_exclude_files = [\"gen.lock\"]\n\n\
+             [[regenerate]]\nfile = \"gen.lock\"\ncommand = {command}\n"
+        ));
+        project.commit();
+        let out = project.press(&[]);
+        check(&out, Exit::Runtime);
+        assert!(out.stderr.contains("restore with `git"), "{}", out.stderr);
+        assert!(project.status().contains("pyproject.toml"));
+    }
+}
+
+/// A problem with a listed file names the table that lists it, and the cause.
+#[test]
+fn problems_with_listed_files_name_their_table() {
+    for (listed, expected) in [
+        ("tools", "tools: is a folder"),
+        (
+            "tools/*.sh",
+            "tools/*.sh: does not exist. A pattern does not work here",
+        ),
+        ("gone.sh", "gone.sh: does not exist"),
+        ("sub/gate.sh", "sub/gate.sh: is in another Git repository"),
+    ] {
+        let project = Project::plain();
+        project.write("tools/gate.sh", "true\n");
+        project.write("sub/gate.sh", "true\n");
+        project.rules(&format!("[self_remove]\nfiles = [\"{listed}\"]\n"));
+        if listed.starts_with("sub/") {
+            let sub = project.repo.join("sub");
+            git(&sub, &["init", "-q"]);
+            git(&sub, &["add", "-A"]);
+            let name = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+            git(&sub, &[&name[..], &["commit", "-q", "-m", "sub"]].concat());
+        }
+        project.commit();
+        let status = project.status();
+        for out in [
+            project.press(&["--allow-dirty"]),
+            project.run("verify", &[]),
+        ] {
+            check(&out, Exit::Usage);
+            let expected = format!("[self_remove] files: {expected}");
+            assert!(out.stderr.contains(&expected), "{}", out.stderr);
+            assert!(!out.stderr.contains("[[remove]]"), "{}", out.stderr);
+            assert_eq!(project.status(), status);
+        }
+    }
+}
+
+/// `press` deletes the file, so only a new project that keeps `press` has it.
+#[test]
+fn an_excluded_listed_file_is_a_problem_of_a_project_that_keeps_press() {
+    let project = Project::plain();
+    project.write("vendor.txt", "text\n");
+    project.rules(
+        "[rules]\nextra_exclude_files = [\"vendor.txt\"]\n\n\
+         [self_remove]\nfiles = [\"vendor.txt\"]\n",
+    );
+    project.commit();
+    let out = project.run("verify", &[]);
+    project.refuses_without_writing(&out, Exit::Usage, "excluded file vendor.txt");
+    assert!(out.stderr.contains("with --keep-press"), "{}", out.stderr);
 }

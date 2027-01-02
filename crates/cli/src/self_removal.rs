@@ -86,7 +86,7 @@ pub(crate) fn planned_leftovers(
         return Ok(Vec::new());
     }
     let calls = all_leftovers(target, rules, plan, resets, snapshot)?;
-    warn_about_leftovers(&calls, verbose, stderr);
+    warn_about_leftovers(&calls, rules.self_remove.rules_file, verbose, stderr);
     Ok(of_kind(&calls, LeftoverKind::Blocking))
 }
 
@@ -107,12 +107,18 @@ fn all_leftovers(
 }
 
 /// Warn about the calls that do not stop a press.
-fn warn_about_leftovers(calls: &[LeftoverCall], verbose: bool, stderr: &mut dyn Write) {
+fn warn_about_leftovers(
+    calls: &[LeftoverCall],
+    rules_file: bool,
+    verbose: bool,
+    stderr: &mut dyn Write,
+) {
+    let mentions = format!(
+        "the new project would still mention press{}:",
+        because_removed(rules_file)
+    );
     for (kind, heading) in [
-        (
-            LeftoverKind::Warning,
-            "the new project would still mention press, which removes itself:",
-        ),
+        (LeftoverKind::Warning, &*mentions),
         (
             LeftoverKind::MayRemain,
             "these calls to press may remain after [[edit]]:",
@@ -141,14 +147,28 @@ fn of_kind(calls: &[LeftoverCall], kind: LeftoverKind) -> Vec<LeftoverCall> {
     calls.iter().filter(|c| c.kind == kind).cloned().collect()
 }
 
+/// Why the new project cannot call `press`. Without a rules file, `press` has nothing to remove.
+fn because_removed(rules_file: bool) -> &'static str {
+    if rules_file {
+        ", which removes itself"
+    } else {
+        ""
+    }
+}
+
 /// Refuse to press, because `calls` would break the new project.
-pub(crate) fn refuse(calls: &[LeftoverCall], stderr: &mut dyn Write) -> Exit {
+pub(crate) fn refuse(calls: &[LeftoverCall], rules_file: bool, stderr: &mut dyn Write) -> Exit {
+    let create = if rules_file {
+        String::new()
+    } else {
+        format!("{RULES_REL} does not exist. Create it with a [self_remove] table.\n")
+    };
     let _ = writeln!(
         stderr,
-        "error: the new project would still call press, which removes itself \u{2014} nothing \
-         written:\n{}\n\
+        "error: the new project would still call press{} \u{2014} nothing written:\n{}\n{create}\
          List these files or mark these lines under [self_remove] in {RULES_REL}. If the new \
          project needs press, set enabled = false there, or use --keep-press for this run.",
+        because_removed(rules_file),
         render_leftovers(calls)
     );
     Exit::Usage
@@ -342,6 +362,8 @@ pub(crate) struct RemovalCheck {
     /// Why `press rebrand` would refuse the rules.
     pub(crate) problems: Vec<String>,
     calls: Vec<LeftoverCall>,
+    /// Whether the template has a rules file.
+    rules_file: bool,
     pub(crate) commands: Vec<CommandWarning>,
     /// What in the Cargo manifests needs a deleted crate, unless a command changes that.
     pub(crate) crate_warnings: Vec<String>,
@@ -419,6 +441,7 @@ impl RemovalCheck {
         problems.extend(crates.problems);
         Ok(Self {
             problems,
+            rules_file: rules.self_remove.rules_file,
             calls: all_leftovers(target, &removing, &plan, resets, snapshot)?,
             commands: listed_command_warnings(target, rules, renames)?,
             resets: resets
@@ -458,7 +481,11 @@ impl RemovalCheck {
         add_origin(&copy, source)?;
         let mut text = Vec::new();
         if verify_after_removal(&copy, fsync, &mut text) != Exit::Success {
-            self.after_removal = Some(String::from_utf8_lossy(&text).trim_end().to_owned());
+            let mut text = String::from_utf8_lossy(&text).trim_end().to_owned();
+            if !rules.self_remove.blocks.is_empty() {
+                text.push_str("\n(The line numbers do not count the blocks that press cuts.)");
+            }
+            self.after_removal = Some(text);
             return Ok(());
         }
 
@@ -520,7 +547,7 @@ impl RemovalCheck {
     }
 
     pub(crate) fn warn(&self, stderr: &mut dyn Write) {
-        warn_about_leftovers(&self.calls, false, stderr);
+        warn_about_leftovers(&self.calls, self.rules_file, false, stderr);
     }
 
     /// Print why the check failed, if it did.
@@ -530,12 +557,17 @@ impl RemovalCheck {
         }
         let blocking = of_kind(&self.calls, LeftoverKind::Blocking);
         if !blocking.is_empty() {
+            let create = if self.rules_file {
+                String::new()
+            } else {
+                format!("{RULES_REL} does not exist. Create it with a [self_remove] table.\n")
+            };
             let _ = writeln!(
                 stderr,
-                "verify FAILED \u{2014} the new project would still call press, which removes \
-                 itself:\n{}\n\
+                "verify FAILED \u{2014} the new project would still call press{}:\n{}\n{create}\
                  press rebrand will refuse this template until [self_remove] is complete, or \
                  enabled = false is set.",
+                because_removed(self.rules_file),
                 render_leftovers(&blocking)
             );
         }

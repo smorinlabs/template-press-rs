@@ -1205,6 +1205,7 @@ fn run_press_apply(
                     let _ = writeln!(stderr, "  {entry}");
                 }
             }
+            let _ = writeln!(stderr, "{}", partial_rewrite_restore_hint(target));
             let _ = writeln!(stderr, "{}", report.render());
             return Ok(Exit::Runtime);
         }
@@ -1262,6 +1263,7 @@ fn run_press_apply(
         )?;
         if !leaks.is_empty() {
             let _ = writeln!(stderr, "{}", render_leak_report(&leaks, 20));
+            let _ = writeln!(stderr, "{}", partial_rewrite_restore_hint(target));
             let _ = writeln!(stderr, "{}", report.render());
             return Ok(Exit::Runtime);
         }
@@ -1717,7 +1719,11 @@ pub(crate) fn run_rebrand(
             stderr,
         )?;
         if !leftovers.is_empty() && !opts.dry_run {
-            return Ok(self_removal::refuse(&leftovers, stderr));
+            return Ok(self_removal::refuse(
+                &leftovers,
+                rules.self_remove.rules_file,
+                stderr,
+            ));
         }
 
         let rename_preflight =
@@ -1903,7 +1909,11 @@ pub(crate) fn run_rebrand(
             }
             let _ = writeln!(stdout, "(dry run \u{2014} nothing applied)");
             if !leftovers.is_empty() {
-                return Ok(self_removal::refuse(&leftovers, stderr));
+                return Ok(self_removal::refuse(
+                    &leftovers,
+                    rules.self_remove.rules_file,
+                    stderr,
+                ));
             }
             return Ok(Exit::Success);
         }

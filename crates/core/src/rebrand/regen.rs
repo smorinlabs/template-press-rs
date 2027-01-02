@@ -1185,12 +1185,18 @@ pub fn preflight_excluded_files_with_snapshot(
         if fs::symlink_metadata(target.join(&rel)).is_err() {
             continue;
         }
+        let only_kept = if rules.self_remove.files.contains(&rel) {
+            ". [self_remove] deletes this file, so this is only about a new project that keeps \
+             press, as with --keep-press"
+        } else {
+            ""
+        };
         problems.push(format!(
             "excluded file {rel} is neither regenerated, reset, removed, nor ignored \
              \u{2014} it would survive the press unrewritten AND unscanned; declare a \
              [[regenerate]] command, a [[reset]] stub, or a [[remove]] in \
              press/press-rules.toml, or list it under [rules] verify_ignore (the \
-             deliberate, committed exemption){}",
+             deliberate, committed exemption){only_kept}{}",
             suggestion_note(&rel)
         ));
     }

@@ -68,6 +68,15 @@ type NumberedLines<'a> = Vec<(usize, &'a str)>;
 
 /// The lines outside template-only blocks, with their line numbers, and the number of blocks.
 fn lines_outside_blocks(text: &str) -> Result<(NumberedLines<'_>, usize), ValidationError> {
+    let first = text
+        .strip_prefix('\u{feff}')
+        .and_then(|rest| rest.lines().next());
+    if first.is_some_and(|line| marker(line).is_some()) {
+        return Err(ValidationError::new(
+            "line 1: a marker cannot follow a byte order mark. Put the marker on line 2, or save \
+             the file without the byte order mark",
+        ));
+    }
     let mut kept = Vec::new();
     let mut blocks = 0;
     let mut open = None;
@@ -1266,6 +1275,18 @@ mod tests {
             "a\n<!-- press:template-only start -->\nx\n<!-- press:template-only end -->\nb\n";
         let cut = cut_blocks(text).expect("cut");
         assert_eq!((cut.text.as_str(), cut.blocks), ("a\nb\n", 1));
+    }
+
+    #[test]
+    fn cut_blocks_explains_a_marker_after_a_byte_order_mark() {
+        let text = "\u{feff}# press:template-only start\nx\n# press:template-only end\n";
+        let err = cut_blocks(text).expect_err("marker").to_string();
+        assert!(
+            err.contains("line 1") && err.contains("byte order mark"),
+            "{err}"
+        );
+        let text = "\u{feff}a\n# press:template-only start\nx\n# press:template-only end\n";
+        assert_eq!(cut_blocks(text).expect("cut").text, "\u{feff}a\n");
     }
 
     #[test]

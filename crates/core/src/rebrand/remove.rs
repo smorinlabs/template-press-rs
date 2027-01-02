@@ -18,7 +18,9 @@ use super::receipt::{
 };
 use super::regen::is_clean_tracked_file;
 use super::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
-use super::rules::{RemoveDirRule, RemoveRule, Rules, control_alias_key, reject_reserved};
+use super::rules::{
+    RemoveDirRule, RemoveRule, Rules, SELF_REMOVE_REASON, control_alias_key, reject_reserved,
+};
 use super::safety::{
     SafetyError, assert_ancestors_real, assert_under_root, file_identity_follow,
     file_identity_nofollow, git_hardening_args, is_regular_lstat, is_reparse_or_symlink, lstat_io,
@@ -1164,7 +1166,13 @@ pub fn check_remove_targets(
     let mut problems = Vec::new();
     let tracked = rule_file_paths(target, snapshot, committed)?;
     for rule in &rules.remove {
-        let prefix = format!("remove target {}: ", rule.file);
+        let by_press = rule.reason == SELF_REMOVE_REASON;
+        let table = if by_press {
+            "[self_remove] files:"
+        } else {
+            "remove target"
+        };
+        let prefix = format!("{table} {}: ", rule.file);
         let path = target.join(&rule.file);
         if let Err(err) =
             assert_under_root(&path, target).and_then(|()| assert_ancestors_real(&path, target))
@@ -1176,6 +1184,15 @@ pub fn check_remove_targets(
             if previously_removed.contains(&rule.file) {
                 continue;
             }
+            if by_press {
+                let hint = if rule.file.contains(['*', '?', '[']) {
+                    "A pattern does not work here, so list each file"
+                } else {
+                    "Delete the entry or restore the file"
+                };
+                problems.push(format!("{prefix}does not exist. {hint}"));
+                continue;
+            }
             problems.push(format!(
                 "{prefix}does not exist \u{2014} a stale [[remove]] is config drift, \
                  never a silent no-op; delete the declaration or restore the file"
@@ -1183,6 +1200,17 @@ pub fn check_remove_targets(
             continue;
         }
         if !tracked.contains(&rule.file) {
+            if path.is_dir() {
+                problems.push(format!("{prefix}is a folder. List each file in it"));
+                continue;
+            }
+            let mut folders = path.ancestors().skip(1).take_while(|dir| *dir != target);
+            if folders.any(|dir| dir.join(".git").exists()) {
+                problems.push(format!(
+                    "{prefix}is in another Git repository (a submodule), so press cannot delete it"
+                ));
+                continue;
+            }
             problems.push(format!(
                 "{prefix}not git-tracked (targets must be committed so git provides the undo path)"
             ));
