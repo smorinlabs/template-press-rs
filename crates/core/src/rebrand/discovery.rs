@@ -16,7 +16,8 @@ use super::cargo_manifest::{CargoFacts, read_cargo_facts};
 use super::clean::py_repr;
 use super::identity::{
     CARGO_IDENT_PREFIX, Identity, PYTHON_IDENTIFIER_RE, ValidationError, cargo_ident, occurs,
-    token_occurs, validate_cargo_name, validate_cargo_role,
+    token_occurs, validate_app_name, validate_cargo_name, validate_cargo_role, validate_cli_name,
+    validate_npm_name, validate_owner, validate_package_name, validate_repo_name,
 };
 use super::inventory::{
     SurfaceSnapshot, capture_surface_snapshot, rewrite_surface_texts_with_snapshot,
@@ -523,6 +524,18 @@ fn declared_path_problems(
     )
 }
 
+fn is_valid_name(field: &str, value: &str) -> bool {
+    match field {
+        "package_name" => validate_package_name(value).is_ok(),
+        "repo_name" => validate_repo_name(value).is_ok(),
+        "app_name" => validate_app_name(value).is_ok(),
+        "owner" => validate_owner(value).is_ok(),
+        "npm_name" => validate_npm_name(value).is_ok(),
+        "cli_name" => validate_cli_name(value).is_ok(),
+        _ => false,
+    }
+}
+
 /// Advice for a crate that has the same old name as several fields, which now get different names.
 ///
 /// A `cargo_names` table cannot help, because its role must match each of those fields.
@@ -543,30 +556,39 @@ fn names_that_must_match(facts: &CargoFacts, source: &Identity, dest: &Identity)
         if values.len() < 2 {
             return None;
         }
-        // Keep the spelling of each field, such as hyphens in `repo_name`.
-        let model = fields
-            .iter()
-            .find(|(_, old)| old == name)
-            .or(fields.first())?;
-        let model = new.get(model.0)?;
-        let example: Vec<String> = fields
-            .iter()
-            .map(|(field, old)| {
-                let value = if old == name {
-                    model.clone()
-                } else {
-                    cargo_ident(model)
-                };
-                format!("{field} = {}", toml_string(&value))
-            })
-            .collect();
+        // Use one of the new names for every field, in the spelling of the field, such as hyphens in
+        // `repo_name`. A name that is valid for one field can be invalid for another.
+        let (exact, other): (Vec<_>, Vec<_>) = fields.iter().partition(|(_, old)| old == name);
+        let example = exact.iter().chain(&other).find_map(|(field, _)| {
+            let model = new.get(field)?;
+            let names: Vec<(&str, String)> = fields
+                .iter()
+                .map(|(field, old)| {
+                    let value = if old.contains('-') {
+                        model.replace('_', "-")
+                    } else {
+                        cargo_ident(model)
+                    };
+                    (*field, value)
+                })
+                .collect();
+            names
+                .iter()
+                .all(|(field, value)| is_valid_name(field, value))
+                .then(|| {
+                    let names: Vec<String> = names
+                        .iter()
+                        .map(|(field, value)| format!("{field} = {}", toml_string(value)))
+                        .collect();
+                    format!(" For example: {}", names.join(", "))
+                })
+        });
         let fields: Vec<&str> = fields.iter().map(|(field, _)| *field).collect();
         Some(format!(
-            "The crate {} has the same name as {}, so their new names must match each other too. \
-             For example: {}",
+            "The crate {} has the same name as {}, so their new names must match each other too.{}",
             py_repr(name),
             fields.join(" and "),
-            example.join(", ")
+            example.unwrap_or_default()
         ))
     })
 }

@@ -36,6 +36,7 @@ use tracing::subscriber::{NoSubscriber, with_default};
 use crate::exit::Exit;
 use crate::old_names::{
     OldNames, files_that_commands_change, find_moved_submodules, find_unreplaced, is_unfinished,
+    stale_generated_folders,
 };
 use crate::rebrand_cmd::preflight_directory_receipt;
 use crate::rehearsal::dry_run_problem;
@@ -278,9 +279,17 @@ fn outdated_rule_paths(
         edits.chain(resets).chain(outputs)
     }
     const PACKAGE: &str = "{package_name}";
+    let mut new_paths = Vec::new();
+    for (_, path) in paths(rules) {
+        new_paths.push(translate_path(path, renames)?);
+    }
+    // A press writes the new package name into the folder of a rule, even if no file moves.
+    let outputs = new_paths.len() - rules.regenerate.len();
+    for (rule, path) in rules.regenerate.iter().zip(&mut new_paths[outputs..]) {
+        *path = rule.destination(path, synth)?;
+    }
     let mut problems = Vec::new();
-    for ((kind, written), (_, path)) in paths(written).zip(paths(rules)) {
-        let new_path = translate_path(path, renames)?;
+    for ((kind, written), new_path) in paths(written).zip(new_paths) {
         if written.replace(PACKAGE, &synth.package_name) == new_path {
             continue;
         }
@@ -868,16 +877,17 @@ fn check(
             Some(&source_snapshot),
         )?;
         validate_removal_conflicts(&rules, &removal_plan, &sandbox_plan.renames)?;
+        let scan_ctx = ScanContext {
+            source: &source,
+            dest: &synth,
+            rules: &rules,
+            renames: &sandbox_plan.renames,
+            rendered_rules: Some(&sandbox_plan.rendered_rules),
+            table: sandbox_plan.table.as_ref(),
+        };
         let checks = check_rules(
             &target,
-            &ScanContext {
-                source: &source,
-                dest: &synth,
-                rules: &rules,
-                renames: &sandbox_plan.renames,
-                rendered_rules: Some(&sandbox_plan.rendered_rules),
-                table: sandbox_plan.table.as_ref(),
-            },
+            &scan_ctx,
             &effective_rules,
             &removal_plan,
             &prior_removed.keys().cloned().collect(),
@@ -888,6 +898,7 @@ fn check(
         rule_problems.extend(checks.problems);
         // A project that `press` made keeps its names, and a press that keeps them works.
         if !pressed {
+            rule_problems.extend(stale_generated_folders(&scan_ctx)?);
             rule_problems.extend(outdated_rule_paths(
                 &load_selected_rules(&target, None)?.rules,
                 &rules,

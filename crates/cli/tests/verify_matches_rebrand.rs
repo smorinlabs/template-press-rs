@@ -1341,6 +1341,146 @@ fn the_suggested_crate_table_works() {
     assert!(template.read("Cargo.toml").contains("zephyr-core"));
 }
 
+/// Even when the generator follows the rule, its output paths cannot keep the old package.
+#[test]
+fn a_generated_folder_cannot_keep_a_changed_package_name() {
+    let rules = "[[regenerate]]\ndir = \"generated/acme_widget\"\n\
+                 command = [\"sh\", \"-c\", \"mkdir -p generated/acme_widget && echo ok > generated/acme_widget/v.txt\"]\n\
+                 verify_exempt = true\nreason = \"built by a command\"\n";
+    for files in [
+        [].as_slice(),
+        &[("generated/acme_widget/v.txt", b"original\n".as_slice())],
+    ] {
+        let template = Template::python(files).rules(rules);
+        template.commit();
+        let verify = template.verify(&[]);
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(verify.exit, Exit::Usage, "{}", verify.all());
+        assert!(
+            verify.stderr.contains("generated/acme_widget"),
+            "{}",
+            verify.all()
+        );
+        assert!(verify.stderr.contains("{package_name}"), "{}", verify.all());
+        assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+        assert!(out.stderr.contains("nothing written"), "{}", out.all());
+        assert_eq!(template.status(), "");
+
+        let same = template.rebrand(&answers("acme_widget", "acme-widget", "orbit"), &[]);
+        assert_eq!(same.exit, Exit::Success, "{}", same.all());
+        assert_eq!(template.read("generated/acme_widget/v.txt"), "ok\n");
+        let after = template.verify_as_new_project("janedev", "acme-widget");
+        assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    }
+}
+
+/// The press writes the new package name into the folder of the rule, even if the folder is not there yet.
+#[test]
+fn a_generated_folder_may_use_the_package_placeholder() {
+    let rules = "[[regenerate]]\ndir = \"generated/{package_name}\"\n\
+                 command = [\"sh\", \"-c\", \"mkdir -p generated/orbit_tools && echo ok > generated/orbit_tools/v.txt\"]\n\
+                 verify_exempt = true\nreason = \"built by a command\"\n";
+    for files in [
+        [].as_slice(),
+        &[("generated/acme_widget/v.txt", b"ok\n".as_slice())],
+    ] {
+        let template = Template::python(files).rules(rules);
+        template.commit();
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        assert_eq!(template.read("generated/orbit_tools/v.txt"), "ok\n");
+        let after = template.verify_as_new_project("janedev", "orbit-tools");
+        assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    }
+}
+
+/// A `[[verify.ignore]]` entry lets a generated file hold the new name, so its command can supply it.
+#[test]
+fn a_command_can_write_a_missing_name_into_a_file_it_generates() {
+    let ignore = "\n[[verify.ignore]]\nfield = \"app_name\"\nfile = \"gen/app.txt\"\n\
+                  reason = \"built by a command\"\n";
+    let file = "[rules]\nextra_exclude_files = [\"gen/app.txt\"]\n\n\
+                [[regenerate]]\nfile = \"gen/app.txt\"\ncommand = [\"sh\", \"gen.sh\"]\n";
+    let folder = "[[regenerate]]\ndir = \"gen\"\ncommand = [\"sh\", \"gen.sh\"]\n";
+    let template = |rules: &str| {
+        let template = Template::python(&[
+            ("gen/app.txt", b"acmectl\n"),
+            (
+                "gen.sh",
+                b"mkdir -p gen; printf 'quartz%s\\n' ctl > gen/app.txt\n",
+            ),
+        ])
+        .rules(rules);
+        template.write(
+            "pyproject.toml",
+            "[project]\nname = \"acme-widget\"\n\
+             authors = [{ name = \"Ann Smith\", email = \"ann@example.com\" }]\n",
+        );
+        template.commit();
+        template
+    };
+    let names = answers("orbit_tools", "orbit-tools", "quartzctl");
+    for rule in [file, folder] {
+        let accepted = template(&format!("{rule}{ignore}"));
+        let verify = accepted.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{rule}: {}", verify.all());
+        let out = accepted.rebrand(&names, &[]);
+        assert_eq!(out.exit, Exit::Success, "{rule}: {}", out.all());
+        assert_eq!(accepted.read("gen/app.txt"), "quartzctl\n");
+
+        // Without the entry, the last check would refuse the name that the command writes.
+        let refused = template(rule);
+        let out = refused.rebrand(&names, &[]);
+        assert_eq!(out.exit, Exit::Runtime, "{rule}: {}", out.all());
+        assert!(out.stderr.contains("nothing written"), "{}", out.all());
+        assert_eq!(refused.status(), "");
+    }
+}
+
+/// Following the example in the message must work, so each name in it must be valid for its field.
+#[test]
+fn the_suggested_matching_names_work() {
+    let identity = [
+        ("package_name", "acme_widget"),
+        ("repo_name", "widget-home"),
+        ("app_name", "acmectl"),
+        ("author", "Ann Smith"),
+        ("email", "ann@example.com"),
+        ("owner", "acme-widget"),
+    ];
+    let files: [(&str, &[u8]); 2] = [
+        (
+            "Cargo.toml",
+            b"[package]\nname = \"acme-widget\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+              authors = [\"Ann Smith <ann@example.com>\"]\n",
+        ),
+        ("src/lib.rs", b"// acme_widget and acmectl\n"),
+    ];
+    let template = Template::new(
+        "https://github.com/acme-widget/widget-home.git",
+        &identity,
+        &files,
+    );
+    template.write("README.md", "widget-home\n");
+    template.commit();
+    let wanted = |package, owner| {
+        let mut names = answers(package, "nimbus-home", "orbit");
+        names.retain(|(field, _)| *field != "owner");
+        names.push(("owner", owner));
+        names
+    };
+
+    let out = template.rebrand(&wanted("zephyr_core", "42labs"), &[]);
+    assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+    let example = "For example: package_name = \"zephyr_core\", owner = \"zephyr-core\"";
+    assert!(out.all().contains(example), "{}", out.all());
+
+    let out = template.rebrand(&wanted("zephyr_core", "zephyr-core"), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
 /// Templates with crate names are not tried with other names, so only the rule check can see this.
 #[test]
 fn verify_checks_rule_paths_in_a_template_with_crate_names() {
