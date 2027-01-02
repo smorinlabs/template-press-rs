@@ -13,7 +13,8 @@ use template_press::{
     WorktreeKind, capture_surface_snapshot, clean_argv, command_env, execute_clean,
     file_identity_follow, file_identity_nofollow, git_hardening_args, ignored_directories,
     is_reparse_or_symlink, listed_paths, load_selected_rules, load_source_config, py_repr,
-    read_regular_nofollow, render_clean_paths, resolve_executable, resolve_target_path, shell_join,
+    read_regular_nofollow, render_clean_paths, resolve_executable, resolve_target_path,
+    self_removed_problem, shell_join,
 };
 
 use crate::exit::Exit;
@@ -713,6 +714,9 @@ pub(crate) fn run_clean(
     }
 
     let paths = match (|| -> Result<Vec<String>> {
+        if let Some(problem) = self_removed_problem(&target)? {
+            bail!("{problem}");
+        }
         let rules = load_selected_rules(&target, None)?.rules;
         if rules.clean.is_empty() {
             bail!("no [[clean]] rules declared in {RULES_REL}");

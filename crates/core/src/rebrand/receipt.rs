@@ -15,7 +15,7 @@ use super::identity::{Identity, ValidationError};
 use super::pathing::ROOT_CONTROL;
 use super::press_config::{cargo_names_lines, toml_string};
 use super::removal_types::{DirectoryRemoval, RemovalMember};
-use super::rules::{control_alias_key, declared_rel_path_str, reject_reserved};
+use super::rules::{RULES_REL, control_alias_key, declared_rel_path_str, reject_reserved};
 use super::safety::{
     SafeRelPath, SafetyError, assert_ancestors_real, assert_under_root,
     read_bounded_regular_nofollow, read_bytes_io, remove_file_io, write_control,
@@ -43,6 +43,17 @@ pub struct OriginDecision {
     pub mismatch_accepted: Vec<(String, String)>,
 }
 
+/// What `press` removed of itself, as recorded in the receipt.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SelfRemoveRecord {
+    /// `press` deleted its rules file, so it cannot run in this project.
+    pub removed: bool,
+    /// Deleted `press` files.
+    pub press_files: Vec<String>,
+    /// Files that had marked blocks cut out.
+    pub blocks: Vec<String>,
+}
+
 /// Structured phase metadata rendered into `press/press-receipt.toml`.
 #[derive(Debug, Clone, Default)]
 pub struct ReceiptData<'a> {
@@ -68,6 +79,8 @@ pub struct ReceiptData<'a> {
     pub remove_dirs: &'a [DirectoryRemoval],
     /// Declared `keep_names` list.
     pub keep_names: &'a [String],
+    /// Self-removal record for `self_removed` and `[press.self_remove]`, if any.
+    pub self_remove: Option<&'a SelfRemoveRecord>,
 }
 
 /// Return `true` when `press/press-receipt.toml` exists as a regular file (following symlinks,
@@ -480,11 +493,17 @@ fn render_receipt(
         }
     }
 
+    let removed = data.self_remove.is_some_and(|record| record.removed);
+    let press_again = if removed {
+        "To press again, restore press/press-rules.toml and its stubs from Git, and use --force."
+    } else {
+        "Delete it (or use --force) to press again."
+    };
     let mut lines = vec![
         "# press/press-receipt.toml \u{2014} written by template-press AFTER the no-leak"
             .to_owned(),
         "# verification pass. Presence means: this rebrand completed and was".to_owned(),
-        "# verified. Delete it (or use --force) to press again.".to_owned(),
+        format!("# verified. {press_again}"),
         "[press]".to_owned(),
         "verified = true".to_owned(),
     ];
@@ -499,6 +518,9 @@ fn render_receipt(
     if !data.keep_names.is_empty() {
         let rendered: Vec<String> = data.keep_names.iter().map(|n| toml_string(n)).collect();
         lines.push(format!("keep_names = [{}]", rendered.join(", ")));
+    }
+    if removed {
+        lines.push("self_removed = true".to_owned());
     }
     lines.push(String::new());
     lines.extend(identity_table_lines("from", source));
@@ -536,6 +558,17 @@ fn render_receipt(
     ];
     for (name, count) in counts {
         lines.push(format!("{name} = {count}"));
+    }
+    if let Some(record) = data.self_remove {
+        lines.push(String::new());
+        lines.push("[press.self_remove]".to_owned());
+        for (key, paths) in [
+            ("press_files", &record.press_files),
+            ("blocks", &record.blocks),
+        ] {
+            let rendered: Vec<String> = paths.iter().map(|p| toml_string(p)).collect();
+            lines.push(format!("{key} = [{}]", rendered.join(", ")));
+        }
     }
 
     for (file, argv, expect) in data.edits {
@@ -819,6 +852,44 @@ pub fn removed_files_from_receipt(text: Option<&str>) -> BTreeMap<String, String
     out
 }
 
+/// Parse the self-removal record of a prior press (tolerant reader).
+#[must_use]
+pub fn self_remove_from_receipt(text: Option<&str>) -> SelfRemoveRecord {
+    let table = press_table(text);
+    let lists = table.get("self_remove").and_then(toml::Value::as_table);
+    let strings = |key: &str| -> Vec<String> {
+        lists
+            .and_then(|map| map.get(key))
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect()
+    };
+    SelfRemoveRecord {
+        removed: table.get("self_removed").and_then(toml::Value::as_bool) == Some(true),
+        press_files: strings("press_files"),
+        blocks: strings("blocks"),
+    }
+}
+
+/// Explain why `press` cannot run: the receipt says it removed itself and the rules file is missing.
+pub fn self_removed_problem(target: &Path) -> Result<Option<String>, SubstitutionError> {
+    let text = read_receipt(target, None)?;
+    if !self_remove_from_receipt(text.as_deref()).removed || target.join(RULES_REL).is_file() {
+        return Ok(None);
+    }
+    Ok(Some(
+        "press removed itself from this project (press/press-receipt.toml), \
+         so it has no template rules.\n\
+         To make another project, start from a fresh copy of the template.\n\
+         To use press here anyway, restore press/press-rules.toml and its stubs, \
+         and run press rebrand with --force. Find the commit that deleted them with:\n  \
+         git log --diff-filter=D -1 -- press/press-rules.toml"
+            .to_owned(),
+    ))
+}
+
 fn require_str<'a>(map: &'a toml::Table, key: &str, ctx: &str) -> Result<&'a str, ValidationError> {
     map.get(key)
         .and_then(toml::Value::as_str)
@@ -1016,10 +1087,11 @@ mod tests {
 
     use super::{
         OriginDecision, RECEIPT_REL, REMOVE_HISTORY_MAX_BYTES, REMOVE_HISTORY_MAX_TEXT_BYTES,
-        ReceiptData, accepted_origin_from_receipt, directory_history_from_receipt,
-        format_utc_seconds, invalidate_receipt, preflight_receipt, read_receipt,
-        receipt_binding_problem, receipt_present, removed_files_from_receipt,
-        selected_directory_history, validate_directory_history, write_receipt,
+        ReceiptData, SelfRemoveRecord, accepted_origin_from_receipt,
+        directory_history_from_receipt, format_utc_seconds, invalidate_receipt, preflight_receipt,
+        read_receipt, receipt_binding_problem, receipt_present, removed_files_from_receipt,
+        render_receipt, selected_directory_history, self_remove_from_receipt, self_removed_problem,
+        validate_directory_history, write_receipt,
     };
     use crate::rebrand::engine::ApplyReport;
     use crate::rebrand::identity::Identity;
@@ -1054,6 +1126,152 @@ mod tests {
             cli_name: None,
             cargo_names: BTreeMap::from([("core".to_owned(), "acme-core".to_owned())]),
         }
+    }
+
+    const PLAIN_RECEIPT: &str = concat!(
+        "# press/press-receipt.toml \u{2014} written by template-press AFTER the no-leak\n",
+        "# verification pass. Presence means: this rebrand completed and was\n",
+        "# verified. Delete it (or use --force) to press again.\n",
+        "[press]\nverified = true\ncompleted_at = \"STAMP\"\n\n",
+        "[press.from]\npackage_name = \"demo_widget\"\nrepo_name = \"demo-widget\"\n",
+        "app_name = \"dw\"\nauthor = \"Demo Author\"\nemail = \"demo@example.com\"\n",
+        "owner = \"demolabs\"\ndisplay_name = \"Demo Widget\"\n",
+        "[press.from.cargo_names]\ncore = \"demo-core\"\n\n",
+        "[press.to]\npackage_name = \"acme_tool\"\nrepo_name = \"acme-tool\"\n",
+        "app_name = \"at\"\nauthor = \"Acme Author\"\nemail = \"acme@example.com\"\n",
+        "owner = \"acmelabs\"\ndisplay_name = \"Acme Tool\"\n",
+        "[press.to.cargo_names]\ncore = \"acme-core\"\n\n",
+        "[press.counts]\nreplaced = 9223372036854775807\nrenamed = 9223372036854775807\n",
+        "reset = 9223372036854775807\nremoved = 9223372036854775807\n",
+        "edited = 9223372036854775807\nregenerated = 9223372036854775807\n",
+        "skipped = 9223372036854775807\n",
+    );
+
+    fn render_plain(data: &ReceiptData<'_>) -> String {
+        render_receipt(&src_id(), &dst_id(), None, data, "STAMP").expect("render")
+    }
+
+    #[test]
+    fn receipt_without_a_record_is_unchanged() {
+        assert_eq!(render_plain(&ReceiptData::default()), PLAIN_RECEIPT);
+    }
+
+    fn removal_record(removed: bool) -> SelfRemoveRecord {
+        SelfRemoveRecord {
+            removed,
+            press_files: vec!["press/stubs/z".to_owned(), "press/a \"b\"\\c".to_owned()],
+            blocks: vec!["lefthook.yml".to_owned(), "Justfile".to_owned()],
+        }
+    }
+
+    #[test]
+    fn self_remove_record_round_trips() {
+        for removed in [true, false] {
+            let td = TempDir::new().expect("tempdir");
+            let target = resolve_target_path(Path::new("."), td.path());
+            let record = removal_record(removed);
+            let data = ReceiptData {
+                self_remove: Some(&record),
+                ..ReceiptData::default()
+            };
+            write_receipt(
+                &target,
+                &src_id(),
+                &dst_id(),
+                &ApplyReport::default(),
+                &data,
+            )
+            .expect("write");
+            let text = read_receipt(&target, None).expect("read");
+            assert_eq!(self_remove_from_receipt(text.as_deref()), record);
+        }
+    }
+
+    #[test]
+    fn self_remove_record_adds_only_its_own_lines_and_header() {
+        let table = "\n[press.self_remove]\n\
+            press_files = [\"press/stubs/z\", \"press/a \\\"b\\\"\\\\c\"]\n\
+            blocks = [\"lefthook.yml\", \"Justfile\"]\n";
+
+        let kept = removal_record(false);
+        let text = render_plain(&ReceiptData {
+            self_remove: Some(&kept),
+            ..ReceiptData::default()
+        });
+        assert_eq!(text, format!("{PLAIN_RECEIPT}{table}"));
+
+        let removed = removal_record(true);
+        let keep_names = ["Keep".to_owned()];
+        let text = render_plain(&ReceiptData {
+            self_remove: Some(&removed),
+            keep_names: &keep_names,
+            ..ReceiptData::default()
+        });
+        let expected = PLAIN_RECEIPT
+            .replace(
+                "Delete it (or use --force) to press again.",
+                "To press again, restore press/press-rules.toml and its stubs from Git, \
+                 and use --force.",
+            )
+            .replace(
+                "completed_at = \"STAMP\"\n",
+                "completed_at = \"STAMP\"\nkeep_names = [\"Keep\"]\nself_removed = true\n",
+            );
+        assert_eq!(text, format!("{expected}{table}"));
+    }
+
+    #[test]
+    fn self_remove_reader_is_tolerant() {
+        let empty = SelfRemoveRecord::default();
+        for raw in [
+            None,
+            Some("invalid = ["),
+            Some("[press]\nverified = true\n"),
+            Some("[press]\nself_removed = \"true\"\nself_remove = 3\n"),
+        ] {
+            assert_eq!(self_remove_from_receipt(raw), empty);
+        }
+        let noisy = "[press.self_remove]\npress_files = [1, \"a\"]\nblocks = \"b\"\n";
+        assert_eq!(
+            self_remove_from_receipt(Some(noisy)),
+            SelfRemoveRecord {
+                press_files: vec!["a".to_owned()],
+                ..empty
+            }
+        );
+    }
+
+    #[test]
+    fn self_removed_problem_needs_the_record_and_no_rules_file() {
+        let td = TempDir::new().expect("tempdir");
+        let target = resolve_target_path(Path::new("."), td.path());
+        let problem = || self_removed_problem(&target).expect("check");
+        assert_eq!(problem(), None);
+
+        fs::create_dir(target.join("press")).expect("press dir");
+        let receipt = target.join(RECEIPT_REL);
+        fs::write(&receipt, "[press]\nself_removed = true\n").expect("receipt");
+        let message = [
+            "press removed itself from this project (press/press-receipt.toml), \
+             so it has no template rules.",
+            "To make another project, start from a fresh copy of the template.",
+            "To use press here anyway, restore press/press-rules.toml and its stubs, \
+             and run press rebrand with --force. Find the commit that deleted them with:",
+            "  git log --diff-filter=D -1 -- press/press-rules.toml",
+        ]
+        .join("\n");
+        assert_eq!(problem(), Some(message));
+
+        let rules = target.join("press/press-rules.toml");
+        fs::write(&rules, "").expect("rules");
+        assert_eq!(problem(), None);
+        fs::remove_file(&rules).expect("remove rules");
+
+        fs::write(&receipt, "[press]\nverified = true\n").expect("receipt");
+        assert_eq!(problem(), None);
+
+        fs::write(&receipt, b"\xff").expect("receipt");
+        assert!(self_removed_problem(&target).is_err());
     }
 
     #[test]
@@ -1137,6 +1355,7 @@ mod tests {
             clean: &clean,
             remove_dirs: std::slice::from_ref(&dir_row),
             keep_names: &keep_names,
+            self_remove: None,
         };
 
         let renames = BTreeMap::from([("docs".to_owned(), "documentation".to_owned())]);

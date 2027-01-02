@@ -6,14 +6,15 @@ use std::path::Path;
 use anyhow::{Context as _, Result};
 use template_press::{
     ApplyOptions, FsyncPolicy, Identity, OriginDecision, OwnedSandbox, RULES_REL, ReceiptData,
-    RemovalPlan, ResetRule, RuleCheckMode, Rules, SurfaceSnapshot, apply_resets,
-    apply_with_options, build_plan_with_snapshot, capture_surface_snapshot,
-    exempt_regenerated_paths, load_verify_config, make_sandbox_with_options,
-    removal_receipt_metadata, render_leak_report, toml_string, translate_removal_plan,
-    write_receipt,
+    RemovalPlan, ResetRule, RuleCheckMode, Rules, SelfRemoveRecord, SurfaceSnapshot,
+    apply_block_cuts, apply_resets, apply_with_options, build_plan_with_snapshot,
+    capture_surface_snapshot, load_verify_config, make_sandbox_with_options,
+    removal_receipt_metadata, remove_empty_crate_folders, render_leak_report, toml_string,
+    translate_removal_plan, write_receipt,
 };
 
 use crate::exit::Exit;
+use crate::generated_names::outputs_that_may_hold_names;
 use crate::old_names::{
     OldNameSearch, files_that_commands_change, find_moved_submodules, find_unreplaced,
     is_unfinished,
@@ -35,6 +36,8 @@ pub(crate) struct Rehearsal<'a> {
     pub(crate) previously_removed: &'a BTreeMap<String, String>,
     pub(crate) resets: &'a [(ResetRule, String)],
     pub(crate) origin: &'a OriginDecision,
+    /// What the receipt will say about self-removal.
+    pub(crate) self_remove: Option<&'a SelfRemoveRecord>,
 }
 
 /// Why the last checks would refuse the pressed project.
@@ -94,11 +97,21 @@ impl Rehearsal<'_> {
             },
         )?;
         let renamed: BTreeMap<String, String> = report.renamed.iter().cloned().collect();
-        for member in translate_removal_plan(self.removal_plan, &renamed)?.members() {
-            let path = copy.join(&member.current_file);
+        let removals = translate_removal_plan(self.removal_plan, &renamed)?;
+        let removed: Vec<&str> = removals
+            .members()
+            .iter()
+            .map(|m| &*m.current_file)
+            .collect();
+        for file in &removed {
+            let path = copy.join(file);
             if std::fs::symlink_metadata(&path).is_ok() {
                 std::fs::remove_file(path)?;
             }
+        }
+        remove_empty_crate_folders(&copy, removed)?;
+        if self.rules.self_remove.enabled {
+            let _ = apply_block_cuts(&copy, self.rules, &renamed, fsync)?;
         }
         restage_sandbox(&copy)?;
         let unfinished = files_that_commands_change(self.rules, &renamed)?;
@@ -167,6 +180,7 @@ impl Rehearsal<'_> {
                 clean: &[],
                 remove_dirs: &remove_dirs,
                 keep_names: &self.rules.keep_names,
+                self_remove: self.self_remove,
             };
             write_receipt(root, self.source, self.dest, &report, &data)
         })?;
@@ -198,25 +212,8 @@ impl Rehearsal<'_> {
         if !self.rules.edit.is_empty() {
             return Ok(true);
         }
-        let not_searched: BTreeSet<String> =
-            exempt_regenerated_paths(self.rules, &BTreeMap::new())?
-                .into_iter()
-                .map(|(path, _)| path)
-                .collect();
         let accepted = load_verify_config(self.target)?.ignores;
-        Ok(self.rules.regenerate.iter().any(|rule| {
-            let folder = format!("{}/", rule.file);
-            let output = if rule.raw_dir.is_some() {
-                &folder
-            } else {
-                &rule.file
-            };
-            !not_searched.contains(output)
-                && accepted.iter().any(|entry| {
-                    entry.file == rule.file
-                        || (rule.raw_dir.is_some() && entry.file.starts_with(&folder))
-                })
-        }))
+        Ok(!outputs_that_may_hold_names(self.rules, &accepted)?.is_empty())
     }
 }
 
@@ -294,6 +291,8 @@ pub(crate) fn dry_run_problem(target: &Path, names: &Identity) -> Result<Option<
             force: false,
             allow_dirty: true,
             diagnostics_json: false,
+            keep_press: false,
+            remove_press: false,
             verbose: false,
             quiet: true,
             rule_mode: RuleCheckMode::Verify,

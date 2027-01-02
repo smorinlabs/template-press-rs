@@ -8,6 +8,7 @@ README.md
 src/lib.rs
 src/metadata.rs
 src/rebrand/cargo_manifest.rs
+src/rebrand/cargo_removal.rs
 src/rebrand/cargo_targets.rs
 src/rebrand/check_tools.rs
 src/rebrand/clean.rs
@@ -19,6 +20,7 @@ src/rebrand/ignores.rs
 src/rebrand/inventory.rs
 src/rebrand/keep_names.rs
 src/rebrand/languages.rs
+src/rebrand/listed_commands.rs
 src/rebrand/matcher.rs
 src/rebrand/mod.rs
 src/rebrand/node_manifest.rs
@@ -35,6 +37,8 @@ src/rebrand/rules.rs
 src/rebrand/rust_text.rs
 src/rebrand/safety.rs
 src/rebrand/sandbox.rs
+src/rebrand/self_remove.rs
+src/rebrand/shell_script.rs
 src/rebrand/substitutions.rs
 src/rebrand/synthesize.rs
 src/rebrand/verifier.rs

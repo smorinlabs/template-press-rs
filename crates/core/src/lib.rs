@@ -39,6 +39,10 @@ pub use rebrand::cargo_manifest::{
     declared_cargo_paths, inferred_target_paths, named_target_files, read_cargo_facts,
 };
 #[cfg(feature = "config")]
+pub use rebrand::cargo_removal::{
+    RemovedCrateProblems, crates_still_needed, remove_empty_crate_folders, removed_crate_problems,
+};
+#[cfg(feature = "config")]
 pub use rebrand::check_tools::{CheckToolsReport, check_tools_report};
 #[cfg(feature = "config")]
 pub use rebrand::clean::{
@@ -93,6 +97,8 @@ pub use rebrand::languages::{
     DetectedLanguage, Language, LanguageDecision, check_target_languages, detect_languages,
     render_ignored_languages,
 };
+#[cfg(feature = "config")]
+pub use rebrand::listed_commands::{CommandWarning, listed_command_warnings};
 pub use rebrand::matcher::{
     MatchMode, OccurrenceKind, classify_occurrence, find_occurrences, identity_pattern_key,
 };
@@ -117,11 +123,11 @@ pub use rebrand::press_config::{
 #[cfg(feature = "config")]
 pub use rebrand::receipt::{
     OriginDecision, RECEIPT_REL, REMOVE_HISTORY_MAX_BYTES, REMOVE_HISTORY_MAX_DIRS,
-    REMOVE_HISTORY_MAX_MEMBERS, REMOVE_HISTORY_MAX_TEXT_BYTES, ReceiptData,
+    REMOVE_HISTORY_MAX_MEMBERS, REMOVE_HISTORY_MAX_TEXT_BYTES, ReceiptData, SelfRemoveRecord,
     accepted_origin_from_receipt, directory_history_from_receipt, invalidate_receipt,
     preflight_receipt, read_receipt, receipt_binding_problem, receipt_present,
-    removed_files_from_receipt, selected_directory_history, validate_directory_history,
-    write_receipt,
+    removed_files_from_receipt, selected_directory_history, self_remove_from_receipt,
+    self_removed_problem, validate_directory_history, write_receipt,
 };
 #[cfg(feature = "config")]
 pub use rebrand::regen::{
@@ -139,10 +145,11 @@ pub use rebrand::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
 #[cfg(feature = "config")]
 pub use rebrand::remove::{
     RemovalReceiptMetadata, RemoveMode, RemovePreview, apply_removal_plan, apply_removals,
-    frozen_remove_command_conflicts, plan_removals, plan_removals_with_snapshot,
-    preflight_remove_targets, preflight_remove_targets_with_snapshot, removal_receipt_metadata,
-    removal_receipt_text, removal_rules_view, remove_command_conflicts, render_frozen_remove_plan,
-    render_remove_plan, translate_removal_plan, validate_removal_conflicts, validate_removal_plan,
+    check_remove_targets, frozen_remove_command_conflicts, plan_removals,
+    plan_removals_with_snapshot, preflight_remove_targets, preflight_remove_targets_with_snapshot,
+    removal_receipt_metadata, removal_receipt_text, removal_rules_view, remove_command_conflicts,
+    render_frozen_remove_plan, render_remove_plan, translate_removal_plan,
+    validate_removal_conflicts, validate_removal_plan,
 };
 #[cfg(feature = "config")]
 pub use rebrand::reset::{
@@ -156,8 +163,9 @@ pub use rebrand::rule_checks::{RuleCheckMode, RuleChecks, check_rules};
 pub use rebrand::rules::{
     ALLOWED_PLACEHOLDERS, CargoSplit, CleanRule, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_FILES,
     EditRule, Platform, RULES_REL, RegenerateRule, RegenerateScanMode, RemoveDirRule, RemoveRule,
-    ReplaceRule, ResetRule, ResetStub, Rules, SelectedRules, load_rules, load_selected_rules,
-    regenerate_suggestion, render_replace_pattern, rule_matches_path,
+    ReplaceRule, ResetRule, ResetStub, Rules, SELF_REMOVE_REASON, SelectedRules, SelfRemove,
+    load_rules, load_selected_rules, regenerate_suggestion, render_replace_pattern,
+    rule_matches_path,
 };
 pub use rebrand::rust_text::{
     InlineModule, ModuleDeclaration, NOT_RUST_TAGS, PathKind, RustPathLiteral, RustString, Segment,
@@ -183,6 +191,12 @@ pub use rebrand::safety::{rename_noreplace, require_rename_noreplace_support};
 #[cfg(feature = "config")]
 pub use rebrand::sandbox::{
     Sandbox, make_sandbox, make_sandbox_with_options, make_sandbox_with_sync,
+};
+#[cfg(feature = "config")]
+pub use rebrand::self_remove::{
+    ControlRemoval, CutText, LeftoverCall, LeftoverKind, apply_block_cuts, changed_press_files,
+    cut_blocks, delete_press_files, find_planned_leftovers, find_written_leftovers,
+    preflight_self_removal, read_press_files, render_leftover_counts, render_leftovers,
 };
 #[cfg(feature = "config")]
 pub use rebrand::substitutions::{

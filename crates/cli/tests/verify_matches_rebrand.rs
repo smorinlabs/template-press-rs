@@ -399,7 +399,7 @@ fn rebrand_honors_every_way_to_accept_an_old_name() {
     template.commit();
     let verify = template.verify(&[]);
     assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
-    let out = template.rebrand(&orbit(), &[]);
+    let out = template.rebrand(&orbit(), &["--keep-press"]);
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "orbit-tools");
     assert_eq!(after.exit, Exit::Success, "{}", after.all());
@@ -819,41 +819,66 @@ fn rebrand_names_the_files_that_its_last_check_skipped() {
     }
 }
 
-/// Every relation between the new names, with longer names in every place that `press` rewrites.
-#[test]
-fn related_names_work_in_every_place() {
+/// Press a template with longer names in every place that `press` rewrites. The tests below cover every
+/// relation between the new names. Each case is a test of its own, because it runs `press` three times.
+fn check_names_in_every_place(package: &str, repo: &str, app: &str, cli: &str) {
     let text = "acme-widget-core acme_widget_core @acme-labs/acme-widget @acme-labs/acme-widget-ui\n\
                 acme-ctl acme_ctl ACME_CTL ACME_CTL_LOG_LEVEL acme-widget.config acme-widget/core\n\
                 https://github.com/acme-labs/acme-widget/issues \"acme-ctl\" 'acme_ctl_x'\n";
-    for (package, repo, app, cli) in [
-        ("zephyr", "zephyr", "zephyr", "zephyr"),
-        ("orbit_tools", "orbit-tools", "orbit", "orbit"),
-        ("orbit_tools", "orbit-tools", "orbit_tools", "orbit-tools"),
-        ("orbit", "orbit", "orbit_tools", "orbit-tools"),
-        ("orbit_tools", "tools", "orbit", "tools"),
-        ("alpha_beta", "gamma-delta", "epsilon", "zeta"),
-        ("orbit", "my-orbit", "orbit_cli", "orbit"),
-    ] {
-        let template = Template::node(&[
-            ("docs/all.md", text.as_bytes()),
-            ("lib/acme-widget-core.js", b"// file\n"),
-            ("packages/acme-widget-ui/index.js", b"// folder\n"),
-            ("packages/@acme/acme-widget/index.js", b"// scoped folder\n"),
-        ]);
-        #[cfg(unix)]
-        std::os::unix::fs::symlink("lib/acme-widget-core.js", template.repo.join("link.js"))
-            .expect("symlink");
-        template.commit();
-        let case = format!("{package} {repo} {app} {cli}");
-        let verify = template.verify(&[]);
-        assert_eq!(verify.exit, Exit::Success, "{case}: {}", verify.all());
-        let mut names = answers(package, repo, app);
-        names.push(("cli_name", cli));
-        let out = template.rebrand(&names, &[]);
-        assert_eq!(out.exit, Exit::Success, "{case}: {}", out.all());
-        let after = template.verify_as_new_project("janedev", repo);
-        assert_eq!(after.exit, Exit::Success, "{case}: {}", after.all());
-    }
+    let template = Template::node(&[
+        ("docs/all.md", text.as_bytes()),
+        ("lib/acme-widget-core.js", b"// file\n"),
+        ("packages/acme-widget-ui/index.js", b"// folder\n"),
+        ("packages/@acme/acme-widget/index.js", b"// scoped folder\n"),
+    ]);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("lib/acme-widget-core.js", template.repo.join("link.js"))
+        .expect("symlink");
+    template.commit();
+    let case = format!("{package} {repo} {app} {cli}");
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{case}: {}", verify.all());
+    let mut names = answers(package, repo, app);
+    names.push(("cli_name", cli));
+    let out = template.rebrand(&names, &[]);
+    assert_eq!(out.exit, Exit::Success, "{case}: {}", out.all());
+    let after = template.verify_as_new_project("janedev", repo);
+    assert_eq!(after.exit, Exit::Success, "{case}: {}", after.all());
+}
+
+#[test]
+fn one_new_name_works_in_every_place() {
+    check_names_in_every_place("zephyr", "zephyr", "zephyr", "zephyr");
+}
+
+#[test]
+fn a_short_command_name_works_in_every_place() {
+    check_names_in_every_place("orbit_tools", "orbit-tools", "orbit", "orbit");
+}
+
+#[test]
+fn an_app_name_equal_to_the_package_works_in_every_place() {
+    check_names_in_every_place("orbit_tools", "orbit-tools", "orbit_tools", "orbit-tools");
+}
+
+#[test]
+fn a_command_name_longer_than_the_package_works_in_every_place() {
+    check_names_in_every_place("orbit", "orbit", "orbit_tools", "orbit-tools");
+}
+
+#[test]
+fn a_command_name_equal_to_the_repository_works_in_every_place() {
+    check_names_in_every_place("orbit_tools", "tools", "orbit", "tools");
+}
+
+#[test]
+fn unrelated_names_work_in_every_place() {
+    check_names_in_every_place("alpha_beta", "gamma-delta", "epsilon", "zeta");
+}
+
+#[test]
+fn a_repository_name_that_contains_the_package_works_in_every_place() {
+    check_names_in_every_place("orbit", "my-orbit", "orbit_cli", "orbit");
 }
 
 fn utf16(text: &str, unit: fn(u16) -> [u8; 2]) -> Vec<u8> {
@@ -1076,7 +1101,7 @@ fn template_with_used_rules() -> Template {
 #[test]
 fn a_pressed_project_passes_with_working_rules() {
     let template = template_with_used_rules();
-    let out = template.rebrand(&orbit(), &[]);
+    let out = template.rebrand(&orbit(), &["--keep-press"]);
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "orbit-tools");
     assert_eq!(after.exit, Exit::Success, "{}", after.all());
@@ -1090,7 +1115,7 @@ fn a_pressed_project_passes_with_working_rules() {
 fn a_pressed_project_with_a_broken_rule_fails() {
     for file in ["CHANGELOG.md", "press/stubs/log.md", "edited.txt"] {
         let template = template_with_used_rules();
-        let out = template.rebrand(&orbit(), &[]);
+        let out = template.rebrand(&orbit(), &["--keep-press"]);
         assert_eq!(out.exit, Exit::Success, "{}", out.all());
         fs::remove_file(template.repo.join(file)).expect("remove");
         let after = template.verify_as_new_project("janedev", "orbit-tools");
@@ -1103,13 +1128,13 @@ fn a_pressed_project_with_a_broken_rule_fails() {
 #[test]
 fn a_project_can_be_pressed_twice() {
     let template = template_with_used_rules();
-    let out = template.rebrand(&orbit(), &[]);
+    let out = template.rebrand(&orbit(), &["--keep-press"]);
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "orbit-tools");
     assert_eq!(after.exit, Exit::Success, "{}", after.all());
     let out = template.rebrand(
         &answers("comet_tools", "comet-tools", "cometctl"),
-        &["--force"],
+        &["--force", "--keep-press"],
     );
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "comet-tools");
@@ -1130,7 +1155,7 @@ fn a_template_can_run_its_own_script() {
     template.commit();
     let verify = template.verify(&[]);
     assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
-    let out = template.rebrand(&orbit(), &[]);
+    let out = template.rebrand(&orbit(), &["--keep-press"]);
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "orbit-tools");
     assert_eq!(after.exit, Exit::Success, "{}", after.all());
@@ -1140,10 +1165,16 @@ fn a_template_can_run_its_own_script() {
 fn check_rule_path(rule: &str, package: &str, works: bool) {
     let path = format!("src/{package}/version.txt");
     let case = rule.replace("PATH", &path);
-    let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")]).rules(&case);
+    let files: &[(&str, &[u8])] = &[
+        ("src/acme_widget/version.txt", b"x\n"),
+        ("NOTES.md", b"notes\n"),
+    ];
+    let template = Template::python(files).rules(&case);
     template.commit();
     let verify = template.verify(&[]);
-    let out = template.rebrand(&orbit(), &[]);
+    // The check of the new project needs the rules.
+    let keep: &[&str] = if works { &["--keep-press"] } else { &[] };
+    let out = template.rebrand(&orbit(), keep);
     if works {
         assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
         assert!(!verify.stderr.contains("refuses"), "{}", verify.all());
@@ -1174,6 +1205,40 @@ fn a_reset_rule_needs_the_package_placeholder() {
                 [[reset]]\nfile = \"PATH\"\nstub = \"x\"\n";
     check_rule_path(rule, "acme_widget", false);
     check_rule_path(rule, "{package_name}", true);
+}
+
+/// The new text of a reset file can be in a folder that the press renames.
+#[test]
+fn a_stub_file_needs_the_package_placeholder() {
+    let rule = "[rules]\nextra_exclude_files = [\"NOTES.md\"]\n\n\
+                [[reset]]\nfile = \"NOTES.md\"\nstub_file = \"PATH\"\n";
+    check_rule_path(rule, "acme_widget", false);
+    check_rule_path(rule, "{package_name}", true);
+}
+
+/// Self-removal deletes a listed stub after the last press used it.
+#[test]
+fn a_listed_stub_file_can_use_the_package_placeholder() {
+    let rules = "[rules]\nextra_exclude_files = [\"NOTES.md\"]\n\n\
+                 [self_remove]\nfiles = [\"src/acme_widget/stub.md\"]\n\n\
+                 [[reset]]\nfile = \"NOTES.md\"\nstub_file = \"src/{package_name}/stub.md\"\n\n\
+                 [[reset]]\nfile = \"CHANGELOG.md\"\nstub_file = \"press/stubs/{package_name}.md\"\n";
+    let template = Template::python(&[
+        ("NOTES.md", b"old\n"),
+        ("CHANGELOG.md", b"old\n"),
+        ("src/acme_widget/stub.md", b"new\n"),
+        ("press/stubs/acme_widget.md", b"new\n"),
+    ])
+    .rules(rules);
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    assert_eq!(template.read("NOTES.md"), "new\n");
+    assert_eq!(template.read("CHANGELOG.md"), "new\n");
+    assert!(!template.repo.join("src/orbit_tools/stub.md").exists());
+    assert!(!template.repo.join("press/stubs").exists());
 }
 
 #[test]
@@ -1218,7 +1283,9 @@ fn a_rule_with_the_package_folder_works_when_the_package_name_stays() {
     );
     let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")]).rules(&rules);
     template.commit();
-    let out = template.rebrand(&answers("acme_widget", "acme-widget", "orbit"), &[]);
+    // The check of the new project needs the rules.
+    let names = answers("acme_widget", "acme-widget", "orbit");
+    let out = template.rebrand(&names, &["--keep-press"]);
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "acme-widget");
     assert_eq!(after.exit, Exit::Success, "{}", after.all());
@@ -1366,7 +1433,9 @@ fn a_generated_folder_cannot_keep_a_changed_package_name() {
         assert!(out.stderr.contains("nothing written"), "{}", out.all());
         assert_eq!(template.status(), "");
 
-        let same = template.rebrand(&answers("acme_widget", "acme-widget", "orbit"), &[]);
+        // The check of the new project needs the rules.
+        let names = answers("acme_widget", "acme-widget", "orbit");
+        let same = template.rebrand(&names, &["--keep-press"]);
         assert_eq!(same.exit, Exit::Success, "{}", same.all());
         assert_eq!(template.read("generated/acme_widget/v.txt"), "ok\n");
         let after = template.verify_as_new_project("janedev", "acme-widget");
@@ -1388,7 +1457,7 @@ fn a_generated_folder_may_use_the_package_placeholder() {
         template.commit();
         let verify = template.verify(&[]);
         assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
-        let out = template.rebrand(&orbit(), &[]);
+        let out = template.rebrand(&orbit(), &["--keep-press"]);
         assert_eq!(out.exit, Exit::Success, "{}", out.all());
         assert_eq!(template.read("generated/orbit_tools/v.txt"), "ok\n");
         let after = template.verify_as_new_project("janedev", "orbit-tools");
@@ -1627,4 +1696,781 @@ fn verify_json_keeps_its_details_when_it_refuses() {
             assert_eq!(data["rules_checked"], true, "{data}");
         }
     }
+}
+
+/// Run `press verify`, and `press rebrand` with and without `--keep-press`, each on a new template.
+fn run_both(make: impl Fn() -> Template + Sync, check: impl Fn(&str, &Out, &Template) + Sync) {
+    let (make, check) = (&make, &check);
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let template = make();
+            let out = template.verify(&[]);
+            assert_eq!(template.status(), "", "press verify changed files");
+            check("verify", &out, &template);
+        });
+        for extra in [["--keep-press"].as_slice(), &[]] {
+            scope.spawn(move || {
+                let template = make();
+                let out = template.rebrand(&orbit(), extra);
+                check("rebrand", &out, &template);
+            });
+        }
+    });
+}
+
+/// Both commands accept the template, also for the other shapes of names.
+#[cfg(unix)]
+fn check_accepted(make: impl Fn() -> Template + Sync) {
+    run_both(make, |command, out, _| {
+        assert_eq!(out.exit, Exit::Success, "{command}: {}", out.all());
+        assert!(!out.stderr.contains("refuses"), "{command}: {}", out.all());
+    });
+}
+
+/// Both commands refuse the template before writing, and name the cause once.
+fn check_refused(make: impl Fn() -> Template + Sync, cause: &str) {
+    run_both(make, |command, out, template| {
+        assert_eq!(out.exit, Exit::Usage, "{command}: {}", out.all());
+        let found = out.stderr.matches(cause).count();
+        assert_eq!(found, 1, "{command}: {cause}: {}", out.all());
+        assert_eq!(template.status(), "", "{command}");
+    });
+}
+
+/// A generated file, and the start of the rule that builds it.
+#[cfg(unix)]
+const OUT: &str = "[rules]\nextra_exclude_files = [\"out.txt\"]\n\n\
+                   [[regenerate]]\nfile = \"out.txt\"\n";
+
+#[cfg(unix)]
+fn template_with_tool(exclude: bool) -> Template {
+    let rules = format!("{OUT}command = [\".tools/gen\"]\n");
+    let template = Template::python(&[("out.txt", b"old\n")]).rules(&rules);
+    template.commit();
+    if exclude {
+        fs::write(template.repo.join(".git/info/exclude"), "/.tools/\n").expect("write");
+    }
+    template
+}
+
+#[cfg(unix)]
+fn install_tool(repo: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = repo.join(".tools/gen");
+    fs::create_dir_all(repo.join(".tools")).expect("mkdir");
+    fs::write(&program, "#!/bin/sh\necho new > out.txt\n").expect("write");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+/// The private copies have no ignored files, so they must know that Git ignores the program.
+#[cfg(unix)]
+#[test]
+fn a_program_that_only_info_exclude_ignores_works() {
+    check_accepted(|| {
+        let template = template_with_tool(true);
+        install_tool(&template.repo);
+        template
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_that_only_the_configured_excludes_file_ignores_works() {
+    check_accepted(|| {
+        let template = template_with_tool(false);
+        let excludes = template.repo.with_file_name("excludes");
+        fs::write(&excludes, "/.tools/").expect("write");
+        let path = excludes.to_string_lossy();
+        git(&template.repo, &["config", "core.excludesFile", &path]);
+        install_tool(&template.repo);
+        template
+    });
+}
+
+/// A linked worktree uses the `info/exclude` of its main repository.
+#[cfg(unix)]
+#[test]
+fn a_program_that_info_exclude_ignores_works_in_a_linked_worktree() {
+    check_accepted(|| {
+        let mut template = template_with_tool(true);
+        let worktree = template.repo.with_file_name("linked");
+        let path = worktree.to_string_lossy();
+        let args = ["worktree", "add", "-q", "-b", "new", &path];
+        git(&template.repo, &args);
+        install_tool(&worktree);
+        template.repo = worktree;
+        template
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_program_that_nothing_ignores_is_a_mistake_in_the_rule() {
+    check_refused(
+        || template_with_tool(false),
+        "executable '.tools/gen' not found",
+    );
+}
+
+/// A rule that runs `command`, next to a rule that removes `removed`.
+#[cfg(unix)]
+fn template_with_removal(command: &str, removed: &str) -> Template {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let script = b"#!/bin/sh\necho new > out.txt\n".as_slice();
+    let rules = format!(
+        "{OUT}command = {command}\n\n[[remove]]\n{removed}\nreason = \"maintainers only\"\n"
+    );
+    let template = Template::python(&[
+        ("out.txt", b"old\n"),
+        ("tools/t.sh", script),
+        ("packages/web/tools/t.sh", script),
+    ])
+    .rules(&rules);
+    for path in ["tools/t.sh", "packages/web/tools/t.sh"] {
+        let mode = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(template.repo.join(path), mode).expect("chmod");
+    }
+    symlink("tools/t.sh", template.repo.join("rel")).expect("symlink");
+    template.commit();
+    template
+}
+
+#[cfg(unix)]
+const REMOVED_FILE: &str = "file = \"tools/t.sh\"";
+
+#[cfg(unix)]
+const REMOVED_FOLDER: &str = "dir = \"tools\"";
+
+#[cfg(unix)]
+#[test]
+fn a_program_may_not_link_to_a_removed_file() {
+    for (removed, name) in [(REMOVED_FILE, "tools/t.sh,"), (REMOVED_FOLDER, "tools/,")] {
+        let cause = format!("argument './rel' uses {name} which [[remove]] deletes");
+        check_refused(|| template_with_removal("[\"./rel\"]", removed), &cause);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_argument_may_not_reach_a_removed_file() {
+    for (command, argument) in [
+        (r#"["sh", "tools/t.sh"]"#, "tools/t.sh"),
+        (r#"["sh", "rel"]"#, "rel"),
+        (r#"["sh", "-c", "sh tools/t.sh"]"#, "sh tools/t.sh"),
+    ] {
+        let cause = format!("argument '{argument}' uses tools/t.sh, which [[remove]] deletes");
+        check_refused(|| template_with_removal(command, REMOVED_FILE), &cause);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_argument_may_not_reach_a_removed_folder() {
+    let cause = "argument 'sh tools/t.sh' uses tools/, which [[remove]] deletes";
+    let command = r#"["sh", "-c", "sh tools/t.sh"]"#;
+    check_refused(|| template_with_removal(command, REMOVED_FOLDER), cause);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_may_use_a_file_with_the_same_path_in_another_folder() {
+    let command =
+        r#"["sh", "-c", "(cd packages/web && sh tools/t.sh && cp out.txt ../../out.txt)"]"#;
+    check_accepted(|| template_with_removal(command, REMOVED_FILE));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_may_write_a_removed_path_again() {
+    let command =
+        r#"["sh", "-c", "mkdir -p tools && echo new > tools/t.sh && cp tools/t.sh out.txt"]"#;
+    check_accepted(|| template_with_removal(command, REMOVED_FOLDER));
+}
+
+/// The script fails at a path that it builds from a `cd`, or at the removed folder itself.
+#[cfg(unix)]
+#[test]
+fn a_script_may_not_need_a_removed_path() {
+    for (script, removed, name) in [
+        (
+            "cd tools && sh t.sh && cp out.txt ..",
+            REMOVED_FILE,
+            "tools/t.sh,",
+        ),
+        ("ls tools > out.txt", REMOVED_FOLDER, "tools/,"),
+        (
+            "grep [a-z] tools/t.sh > out.txt",
+            REMOVED_FILE,
+            "tools/t.sh,",
+        ),
+    ] {
+        let command = format!(r#"["sh", "-c", "{script}"]"#);
+        let cause = format!("argument '{script}' uses {name} which [[remove]] deletes");
+        check_refused(|| template_with_removal(&command, removed), &cause);
+    }
+}
+
+/// These work without the file, so both commands only warn.
+#[cfg(unix)]
+#[test]
+fn a_script_may_mention_a_removed_path() {
+    for script in [
+        "if test -f tools/t.sh; then sh tools/t.sh; else echo new > out.txt; fi",
+        "cat tools/t.sh > out.txt 2>/dev/null || echo new > out.txt",
+        "ls | grep -v tools/t.sh > out.txt",
+        "git checkout HEAD -- tools && sh tools/t.sh",
+        "exec cp packages/web/tools/t.sh out.txt; cat tools/t.sh",
+    ] {
+        let command = format!(r#"["sh", "-c", "{script}"]"#);
+        run_both(
+            || template_with_removal(&command, REMOVED_FILE),
+            |command, out, _| {
+                assert_eq!(
+                    out.exit,
+                    Exit::Success,
+                    "{command}: {script}: {}",
+                    out.all()
+                );
+                let warning = "may need tools/t.sh, which [[remove]] deletes";
+                assert!(
+                    out.stderr.contains(warning),
+                    "{command}: {script}: {}",
+                    out.all()
+                );
+            },
+        );
+    }
+}
+
+/// The script has another way if the first one fails, so this is not certain.
+#[cfg(unix)]
+#[test]
+fn both_commands_warn_about_the_name_of_a_removed_file() {
+    let command = r#"["sh", "-c", "cd tools && sh t.sh || echo new > ../out.txt"]"#;
+    let template = template_with_removal(command, REMOVED_FILE);
+    let warning = "may need tools/t.sh, which [[remove]] deletes before the command runs.";
+    let outputs = [
+        template.verify(&[]),
+        template.rebrand(&orbit(), &["--dry-run", "--quiet", "--keep-press"]),
+        template.rebrand(&orbit(), &["--dry-run", "--quiet"]),
+    ];
+    for out in outputs {
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        assert_eq!(out.stderr.matches(warning).count(), 1, "{}", out.all());
+    }
+    let json = template.verify(&["--json"]);
+    let data: serde_json::Value = serde_json::from_str(&json.stdout).expect("JSON");
+    let warning = &data["command_warnings"][0];
+    assert_eq!(warning["listed_file"], "tools/t.sh", "{data}");
+    assert_eq!(warning["table"], "[[remove]]", "{data}");
+}
+
+/// A Cargo workspace with the crates `xtask` and `xa`, and a rule that deletes `xtask`.
+fn template_without_crate(workspace: &str, rules: &str, cargo_names: &str) -> Template {
+    let template = template_with_crates(["xtask", "xa"], workspace, rules, cargo_names);
+    template.commit();
+    template
+}
+
+fn template_with_crates(
+    folders: [&str; 2],
+    workspace: &str,
+    rules: &str,
+    cargo_names: &str,
+) -> Template {
+    let template = rust_template("acme_widget", "acme-widget", cargo_names).rules(rules);
+    let manifest = template.read("Cargo.toml");
+    template.write(
+        "Cargo.toml",
+        format!("{manifest}\n[workspace]\n{workspace}\n"),
+    );
+    for folder in folders {
+        let name = folder.rsplit('/').next().expect("name");
+        let manifest =
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
+        template.write(&format!("{folder}/Cargo.toml"), manifest);
+        template.write(&format!("{folder}/src/lib.rs"), "\n");
+    }
+    template
+}
+
+const REMOVED_CRATE: &str = "[[remove]]\ndir = \"xtask\"\nreason = \"template only\"\n";
+const REMOVED_CRATE_FILES: &str = "\
+    [[remove]]\nfile = \"xtask/Cargo.toml\"\nreason = \"template only\"\n\n\
+    [[remove]]\nfile = \"xtask/src/lib.rs\"\nreason = \"template only\"\n";
+const LISTED_CRATE: &str = "[self_remove]\nfiles = [\"xtask/Cargo.toml\", \"xtask/src/lib.rs\"]\n";
+
+/// Cargo can read the manifests of the workspace.
+#[track_caller]
+fn check_cargo_accepts(template: &Template) {
+    let out = Command::new("cargo")
+        .args([
+            "metadata",
+            "--offline",
+            "--no-deps",
+            "--format-version",
+            "1",
+        ])
+        .current_dir(&template.repo)
+        .output()
+        .expect("spawn cargo");
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{text}");
+}
+
+/// A pattern in `members` still matches the other crate. No empty folder may stay, because the
+/// pattern would match it too.
+#[test]
+fn a_crate_that_a_pattern_matches_can_be_removed() {
+    for (workspace, rules) in [
+        ("members = [\"x*\"]", REMOVED_CRATE_FILES),
+        ("members = [\"x*\"]", LISTED_CRATE),
+        ("members = [\"xa\"]\nexclude = [\"xtask\"]", REMOVED_CRATE),
+    ] {
+        run_both(
+            || template_without_crate(workspace, rules, ""),
+            |command, out, template| {
+                assert_eq!(out.exit, Exit::Success, "{command}: {}", out.all());
+                assert!(!out.stderr.contains("Cargo.toml: "), "{}", out.all());
+                check_cargo_accepts(template);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_removed_crate_may_not_be_named_in_the_manifest() {
+    for (workspace, cause) in [
+        ("members = [\"xtask\", \"xa\"]", "members names xtask"),
+        (
+            "members = [\"xt*\", \"xa\"]",
+            "members pattern \"xt*\" matches nothing",
+        ),
+        (
+            "members = [\"x*\"]\ndefault-members = [\"xtask\"]",
+            "default-members names xtask",
+        ),
+        (
+            "members = [\"x*\"]\n[dependencies]\nxtask = { path = \"xtask\" }",
+            "dependency \"xtask\" is in xtask",
+        ),
+    ] {
+        check_refused(
+            || template_without_crate(workspace, REMOVED_CRATE, ""),
+            cause,
+        );
+    }
+}
+
+/// `--keep-press` keeps the crate, so the manifest stays right.
+#[test]
+fn a_crate_that_self_removal_deletes_may_not_be_named() {
+    let cause = "members names xtask, but [self_remove] files deletes that crate";
+    let template = template_without_crate("members = [\"xtask\", \"xa\"]", LISTED_CRATE, "");
+    for out in [template.verify(&[]), template.rebrand(&orbit(), &[])] {
+        assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+        assert_eq!(out.stderr.matches(cause).count(), 1, "{}", out.all());
+        assert_eq!(template.status(), "");
+    }
+    let out = template.rebrand(&orbit(), &["--keep-press"]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+#[test]
+fn a_block_can_hold_the_entry_of_a_crate_that_self_removal_deletes() {
+    let workspace = "members = [\n  \"xa\",\n  # press:template-only start\n  \"xtask\",\n  # press:template-only end\n]";
+    let rules = format!("{LISTED_CRATE}blocks = [\"Cargo.toml\"]\n");
+    run_both(
+        || template_without_crate(workspace, &rules, ""),
+        |command, out, template| {
+            assert_eq!(out.exit, Exit::Success, "{command}: {}", out.all());
+            assert!(!out.stderr.contains("Cargo.toml: "), "{}", out.all());
+            check_cargo_accepts(template);
+        },
+    );
+}
+
+/// The new project keeps the entry, although no manifest has the name any more.
+#[test]
+fn a_removed_crate_may_be_in_the_table_of_crate_names() {
+    let table = format!("{CARGO_NAMES}xtask = \"xtask\"\nxa = \"xa\"\n");
+    let names = "\n[answers.cargo_names]\nacme_widget = \"orbit-tools\"\nacmectl = \"orbit\"\n\
+                 xtask = \"xtask\"\nxa = \"xa\"\n";
+    let check = |rules: &str, extra: &str| {
+        let template = template_without_crate("members = [\"x*\"]", rules, &table);
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+        let file = template.repo.with_file_name("crates.toml");
+        let answers = self::names("answers", &orbit());
+        fs::write(&file, format!("{answers}{names}")).expect("answers");
+        let (target, file) = (template.repo.to_string_lossy(), file.to_string_lossy());
+        let out = press(&["rebrand", "--target", &target, "--config", &file, extra]);
+        assert_eq!(out.exit, Exit::Success, "{extra}: {}", out.all());
+        if extra == "--keep-press" {
+            let after = template.verify_as_new_project("janedev", "orbit-tools");
+            assert_eq!(after.exit, Exit::Success, "{}", after.all());
+            let warning = "warning: cargo_names: source-config declares ['xtask'] but no Cargo \
+                           manifest contains that name.";
+            assert!(after.stderr.contains(warning), "{}", after.all());
+            // A name that is wrong for another reason is in the warning too.
+            let text = template.read("xa/Cargo.toml");
+            template.write("xa/Cargo.toml", text.replace("\"xa\"", "\"acmectl\""));
+            let after = template.verify_as_new_project("janedev", "orbit-tools");
+            let warning = "source-config declares ['xa', 'xtask'] but no Cargo manifest";
+            assert!(after.stderr.contains(warning), "{}", after.all());
+        }
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| check(REMOVED_CRATE, "--keep-press"));
+        scope.spawn(|| check(REMOVED_CRATE, "--remove-press"));
+        scope.spawn(|| check(LISTED_CRATE, "--remove-press"));
+        // The list is off in the rules, but the option uses it.
+        scope.spawn(|| {
+            check(
+                &format!("{LISTED_CRATE}enabled = false\n"),
+                "--remove-press",
+            )
+        });
+    });
+}
+
+/// A list that is not used, because `press` stays, does not hide a wrong name.
+#[test]
+fn a_list_that_is_off_does_not_hide_a_wrong_crate_name() {
+    let table = format!("{CARGO_NAMES}xtask = \"xtask\"\n");
+    let cause = "declares ['xtask'] but no Cargo manifest contains that name";
+    let rules = format!("{LISTED_CRATE}enabled = false\n");
+    let template = rust_template("acme_widget", "acme-widget", &table).rules(&rules);
+    template.commit();
+    for out in [template.verify(&[]), template.rebrand(&orbit(), &[])] {
+        assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+        assert!(out.all().contains(cause), "{}", out.all());
+    }
+}
+
+/// Another removed folder does not hide a name that no manifest has.
+#[test]
+fn a_removed_folder_without_a_crate_does_not_hide_a_wrong_crate_name() {
+    let rules = "[[remove]]\ndir = \"notes\"\nreason = \"template only\"\n";
+    let template = rust_template("acme_widget", "acme-widget", CARGO_NAMES).rules(rules);
+    template.write("notes/a.md", "a\n");
+    template.commit();
+    let file = template.repo.with_file_name("crates.toml");
+    let answers = self::names("answers", &orbit());
+    let table = "\n[answers.cargo_names]\nacme_widget = \"orbit-tools\"\nacmectl = \"orbit\"\n";
+    fs::write(&file, format!("{answers}{table}")).expect("answers");
+    let (target, file) = (template.repo.to_string_lossy(), file.to_string_lossy());
+    let out = press(&[
+        "rebrand",
+        "--target",
+        &target,
+        "--config",
+        &file,
+        "--keep-press",
+    ]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+
+    let text = template.read("Cargo.toml");
+    let changed = text.replace("name = \"orbit\"", "name = \"other\"");
+    assert_ne!(changed, text);
+    template.write("Cargo.toml", changed);
+    let after = template.verify_as_new_project("janedev", "orbit-tools");
+    assert_eq!(after.exit, Exit::Usage, "{}", after.all());
+    let cause = "declares ['orbit'] but no Cargo manifest contains that name";
+    assert!(after.stderr.contains(cause), "{}", after.all());
+}
+
+/// The refusal recommends such a command. `press verify` does not run it, so both commands warn.
+#[cfg(unix)]
+#[test]
+fn a_command_can_remove_the_entry_of_a_removed_crate() {
+    const SED: &str = r#"sed 's|, "crates/xtask"||' Cargo.toml > t && cat t > Cargo.toml && rm t"#;
+    let generated = "[rules]\nextra_exclude_files = [\"gen.txt\"]\n\n\
+                     [[regenerate]]\nfile = \"gen.txt\"\ncommand = [\"cp\", \"made.txt\", \"gen.txt\"]\n\n\
+                     [[verify.ignore]]\nfield = \"app_name\"\nfile = \"gen.txt\"\n\
+                     reason = \"built by a command\"\n\n\
+                     [[remove]]\ndir = \"crates/xtask\"\nreason = \"template only\"\n\n\
+                     [self_remove]\nfiles = [\"notes.md\"]\n\n";
+    for (command, other_rules) in [
+        (
+            "['sh', 'fix.sh', '--drop=crates/xtask']".to_owned(),
+            "[self_remove]\nfiles = [\"crates/xtask/Cargo.toml\", \"crates/xtask/src/lib.rs\"]\n\n",
+        ),
+        // The check of the name in `gen.txt` also reads the manifest.
+        (format!("['sh', '-c', \"\"\"{SED}\"\"\"]"), generated),
+    ] {
+        let rules = format!(
+            "{other_rules}\
+             [[edit]]\nfile = \"Cargo.toml\"\nexpect = \"crates/xa\"\ncommand = {command}\n"
+        );
+        let warning = "Cargo.toml: workspace members names crates/xtask";
+        let make = || {
+            let members = "members = [\"crates/xa\", \"crates/xtask\"]";
+            let folders = ["crates/xtask", "crates/xa"];
+            let template = template_with_crates(folders, members, &rules, "");
+            template.write("fix.sh", SED);
+            template.write("made.txt", "nothing\n");
+            template.write("notes.md", "nothing\n");
+            if rules.contains("gen.txt") {
+                template.write("gen.txt", "acmectl\n");
+            }
+            template.commit();
+            template
+        };
+        run_both(make, |name, out, template| {
+            assert_eq!(out.exit, Exit::Success, "{name}: {command}: {}", out.all());
+            if name == "verify" {
+                let warning = format!("warning: {warning}");
+                assert!(out.stderr.contains(&warning), "{}", out.all());
+            } else {
+                check_cargo_accepts(template);
+            }
+        });
+        let json = make().verify(&["--json"]);
+        let data: serde_json::Value = serde_json::from_str(&json.stdout).expect("JSON");
+        let found = data["warnings"][0].as_str().unwrap_or_default();
+        assert!(found.starts_with(warning), "{data}");
+    }
+}
+
+/// The command changes the manifest, but leaves the entry. Cargo cannot load the project.
+#[test]
+fn a_command_that_leaves_the_entry_of_a_removed_crate_fails() {
+    let command = if cfg!(windows) {
+        r#"["cmd", "/c", "echo # done>> Cargo.toml"]"#
+    } else {
+        r##"["sh", "-c", "echo '# done' >> Cargo.toml"]"##
+    };
+    let edit =
+        format!("[[edit]]\nfile = \"Cargo.toml\"\nexpect = \"# done\"\ncommand = {command}\n\n");
+    let inherited = "members = [\"x*\"]\n[workspace.dependencies]\n\
+                     helper = { package = \"xtask\", path = \"xtask\" }";
+    for (workspace, dependency, text) in [
+        (
+            "members = [\"x*\"]\ndefault-members = [\"xtask\"]",
+            "",
+            "Cargo.toml: workspace default-members names xtask",
+        ),
+        (
+            inherited,
+            "\n[dependencies]\nhelper.workspace = true\n",
+            "xa/Cargo.toml: dependency \"helper\" is in xtask",
+        ),
+    ] {
+        let rules = format!("{edit}{REMOVED_CRATE}");
+        let make = || {
+            let template = template_with_crates(["xtask", "xa"], workspace, &rules, "");
+            let manifest = template.read("xa/Cargo.toml");
+            template.write("xa/Cargo.toml", format!("{manifest}{dependency}"));
+            template.commit();
+            template
+        };
+        run_both(make, |command, out, template| {
+            assert!(out.stderr.contains(text), "{command}: {}", out.all());
+            if command == "verify" {
+                assert_eq!(out.exit, Exit::Success, "{}", out.all());
+                return;
+            }
+            assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+            assert!(out.stderr.contains("no receipt written"), "{}", out.all());
+            assert!(out.stderr.contains("restore with `git"), "{}", out.all());
+            assert!(!template.repo.join("press/press-receipt.toml").exists());
+        });
+    }
+}
+
+/// The check writes small manifests for deleted crates into its private copy. A file that this press
+/// does not delete gets none, and no link leads out of the copy.
+#[cfg(unix)]
+#[test]
+fn verify_writes_nothing_through_a_link() {
+    let rules = "[rules]\nextra_exclude_files = [\"gen.txt\"]\n\n\
+                 [[regenerate]]\nfile = \"gen.txt\"\ncommand = [\"cp\", \"made.txt\", \"gen.txt\"]\n\n\
+                 [[verify.ignore]]\nfield = \"app_name\"\nfile = \"gen.txt\"\n\
+                 reason = \"built by a command\"\n\n\
+                 [[remove]]\ndir = \"xtask\"\nreason = \"template only\"\n\n\
+                 [[edit]]\nfile = \"Cargo.toml\"\nexpect = \"xa\"\ncommand = [\"sh\", \"fix.sh\"]\n\n\
+                 [self_remove]\nenabled = false\nfiles = [\"linked/Cargo.toml\"]\n";
+    let members = "members = [\"xa\", \"xtask\"]";
+    let template = template_with_crates(["xtask", "xa"], members, rules, "");
+    let outside = template.repo.with_file_name("outside");
+    fs::create_dir(&outside).expect("mkdir");
+    std::os::unix::fs::symlink(&outside, template.repo.join("linked")).expect("symlink");
+    template.write("fix.sh", "true\n");
+    template.write("made.txt", "nothing\n");
+    template.write("gen.txt", "acmectl\n");
+    template.commit();
+    let out = template.verify(&[]);
+    let written: Vec<_> = fs::read_dir(&outside).expect("read dir").collect();
+    assert!(written.is_empty(), "{written:?}: {}", out.all());
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+/// A rule whose command writes these bytes.
+#[cfg(unix)]
+fn rule_that_writes(data: &[u8]) -> String {
+    let octal: String = data.iter().map(|byte| format!("\\{byte:03o}")).collect();
+    format!(
+        "{OUT}command = ['sh', '-c', \"printf '{}' > out.txt\"]\n",
+        octal.replace('\\', "\\\\")
+    )
+}
+
+/// The new project may also have such a file as its committed text.
+#[cfg(unix)]
+#[test]
+fn a_command_can_write_utf16_text() {
+    let check = |committed: &[u8], data: &[u8]| {
+        let template = Template::python(&[("out.txt", committed)]).rules(&rule_that_writes(data));
+        template.commit();
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+        let out = template.rebrand(&orbit(), &["--keep-press"]);
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        assert_eq!(fs::read(template.repo.join("out.txt")).expect("read"), data);
+        let after = template.verify_as_new_project("janedev", "orbit-tools");
+        assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    };
+    let little = utf16("made\n", u16::to_le_bytes);
+    let big = utf16("made\n", u16::to_be_bytes);
+    std::thread::scope(|scope| {
+        scope.spawn(|| check(b"old\n", &little));
+        scope.spawn(|| check(b"old\n", &big));
+        scope.spawn(|| check(&little, &little));
+    });
+}
+
+/// `press verify` does not run the command, so only `press rebrand` can find the old name.
+#[cfg(unix)]
+#[test]
+fn rebrand_finds_an_old_name_that_a_command_writes() {
+    let text = "Run acmectl\n";
+    std::thread::scope(|scope| {
+        for data in [
+            text.as_bytes().to_vec(),
+            utf16(text, u16::to_le_bytes),
+            utf16(text, u16::to_be_bytes),
+        ] {
+            scope.spawn(move || {
+                let template =
+                    Template::python(&[("out.txt", b"old\n")]).rules(&rule_that_writes(&data));
+                template.commit();
+                let verify = template.verify(&[]);
+                assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+                assert!(verify.stdout.contains("out.txt"), "{}", verify.all());
+                let out = template.rebrand(&orbit(), &[]);
+                assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+                let cause = "output still carries source app_name 'acmectl'";
+                assert!(out.all().contains(cause), "{}", out.all());
+            });
+        }
+    });
+}
+
+/// The name `acmectl` is only in `tool.txt`, unless a rule deletes that, and in a generated file.
+fn template_with_generated_name(rules: &str) -> Template {
+    let template = Template::python(&[
+        ("gen/app.txt", b"acmectl\n"),
+        ("tool.txt", b"Run acmectl\n"),
+        ("tool.new", b"clean\n"),
+        ("gen.sh", b"cp made.txt gen/app.txt\n"),
+        ("made.txt", b"nothing\n"),
+    ])
+    .rules(&format!(
+        "[rules]\nextra_exclude_files = [\"gen/app.txt\"{}]\n\n\
+         [[regenerate]]\nfile = \"gen/app.txt\"\ncommand = [\"sh\", \"gen.sh\"]\n\n\
+         [[verify.ignore]]\nfield = \"app_name\"\nfile = \"gen/app.txt\"\n\
+         reason = \"built by a command\"\n\n{rules}",
+        if rules.contains("[[reset]]") {
+            ", \"tool.txt\""
+        } else {
+            ""
+        }
+    ));
+    template.write(
+        "pyproject.toml",
+        "[project]\nname = \"acme-widget\"\n\
+         authors = [{ name = \"Ann Smith\", email = \"ann@example.com\" }]\n",
+    );
+    template.commit();
+    template
+}
+
+/// `press verify` cannot know what the command writes, so it accepts the template.
+#[test]
+fn verify_warns_about_a_name_that_only_a_command_can_write() {
+    let warning = "warning: the new project will have app_name only if a command writes it";
+    let names = answers("orbit_tools", "orbit-tools", "quartzctl");
+    let check = |rules: &str| {
+        let template = template_with_generated_name(rules);
+        let out = template.verify(&[]);
+        assert_eq!(out.exit, Exit::Success, "{rules}: {}", out.all());
+        assert_eq!(out.stderr.matches(warning).count(), 1, "{}", out.all());
+        let json = template.verify(&["--json"]);
+        assert_eq!(json.exit, Exit::Success, "{rules}: {}", json.all());
+        let data: serde_json::Value = serde_json::from_str(&json.stdout).expect("JSON");
+        let expected = serde_json::json!([
+            {"field": "app_name", "value": "acmectl", "files": ["gen/app.txt"]}
+        ]);
+        assert_eq!(data["name_warnings"], expected, "{data}");
+
+        let out = template.rebrand(&names, &[]);
+        assert_eq!(out.exit, Exit::Runtime, "{rules}: {}", out.all());
+    };
+    let check = &check;
+    std::thread::scope(|scope| {
+        for rules in [
+            "[self_remove]\nfiles = [\"tool.txt\"]\n",
+            "[[remove]]\nfile = \"tool.txt\"\nreason = \"template only\"\n",
+            "[[reset]]\nfile = \"tool.txt\"\nstub_file = \"tool.new\"\n",
+        ] {
+            scope.spawn(move || check(rules));
+        }
+    });
+}
+
+#[test]
+fn verify_does_not_warn_about_a_name_that_stays() {
+    let template = template_with_generated_name("");
+    let out = template.verify(&["--json"]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    assert!(!out.stderr.contains("only if a command"), "{}", out.all());
+    assert!(!out.stdout.contains("name_warnings"), "{}", out.all());
+}
+
+/// `press verify` cannot know the new names, so only `press rebrand` can refuse this path.
+#[test]
+fn a_listed_path_may_not_be_in_the_generated_folder_of_the_new_name() {
+    let path = "generated/orbit_tools/notes.md";
+    let folder = "[[regenerate]]\ndir = \"generated/{package_name}\"\n\
+                  command = [\"git\", \"version\"]\n\
+                  verify_exempt = true\nreason = \"built by a command\"\n\n";
+    let check = |rule: &str| {
+        let template = Template::python(&[(path, b"notes\n")]).rules(&format!("{folder}{rule}"));
+        template.commit();
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{rule}: {}", verify.all());
+        for extra in [["--keep-press"].as_slice(), &[]] {
+            let out = template.rebrand(&orbit(), extra);
+            assert_eq!(out.exit, Exit::Usage, "{rule}: {}", out.all());
+            for text in [
+                path,
+                "nothing written",
+                "the new package name orbit_tools",
+                "choose another package name, or change one of these paths in press/press-rules.toml",
+            ] {
+                assert!(out.stderr.contains(text), "{rule}: {text}: {}", out.all());
+            }
+            assert_eq!(template.status(), "", "{rule}");
+        }
+    };
+    let check = &check;
+    std::thread::scope(|scope| {
+        for rule in [
+            format!("[self_remove]\nfiles = [\"{path}\"]\n"),
+            format!("[[remove]]\nfile = \"{path}\"\nreason = \"template only\"\n"),
+        ] {
+            scope.spawn(move || check(&rule));
+        }
+    });
 }

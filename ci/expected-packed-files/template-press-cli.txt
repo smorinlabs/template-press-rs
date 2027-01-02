@@ -13,6 +13,7 @@ src/clean_cmd.rs
 src/color.rs
 src/crash_sink.rs
 src/exit.rs
+src/generated_names.rs
 src/lib.rs
 src/main.rs
 src/old_names.rs
@@ -20,5 +21,6 @@ src/output.rs
 src/paths.rs
 src/rebrand_cmd.rs
 src/rehearsal.rs
+src/self_removal.rs
 src/telemetry.rs
 src/verify_cmd.rs

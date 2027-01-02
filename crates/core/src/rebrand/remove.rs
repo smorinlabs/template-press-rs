@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::cargo_removal::remove_empty_crate_folders;
 use super::clean::py_repr;
 use super::identity::Identity;
 use super::inventory::{IndexKind, SurfaceSnapshot, capture_surface_snapshot, rule_file_paths};
@@ -17,7 +18,9 @@ use super::receipt::{
 };
 use super::regen::is_clean_tracked_file;
 use super::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
-use super::rules::{RemoveDirRule, RemoveRule, Rules, control_alias_key, reject_reserved};
+use super::rules::{
+    RemoveDirRule, RemoveRule, Rules, SELF_REMOVE_REASON, control_alias_key, reject_reserved,
+};
 use super::safety::{
     SafetyError, assert_ancestors_real, assert_under_root, file_identity_follow,
     file_identity_nofollow, git_hardening_args, is_regular_lstat, is_reparse_or_symlink, lstat_io,
@@ -1148,7 +1151,9 @@ pub fn preflight_remove_targets_with_snapshot(
     check_remove_targets(target, rules, previously_removed, snapshot, true)
 }
 
-pub(super) fn check_remove_targets(
+/// Check the `[[remove]]` file targets. Only if `committed`, they must be tracked and have no
+/// uncommitted changes. Otherwise, Git must only not ignore them.
+pub fn check_remove_targets(
     target: &Path,
     rules: &Rules,
     previously_removed: &BTreeSet<String>,
@@ -1161,16 +1166,40 @@ pub(super) fn check_remove_targets(
     let mut problems = Vec::new();
     let tracked = rule_file_paths(target, snapshot, committed)?;
     for rule in &rules.remove {
-        let prefix = format!("remove target {}: ", rule.file);
+        let by_press = rule.reason == SELF_REMOVE_REASON;
+        let table = if by_press {
+            "[self_remove] files:"
+        } else {
+            "remove target"
+        };
+        let prefix = format!("{table} {}: ", rule.file);
         let path = target.join(&rule.file);
+        let is_missing = fs::symlink_metadata(&path).is_err();
+        // Before the other checks, because some systems refuse to look for such a name.
+        if by_press
+            && is_missing
+            && rule.file.contains(['*', '?', '['])
+            && !previously_removed.contains(&rule.file)
+        {
+            problems.push(format!(
+                "{prefix}does not exist. A pattern does not work here, so list each file"
+            ));
+            continue;
+        }
         if let Err(err) =
             assert_under_root(&path, target).and_then(|()| assert_ancestors_real(&path, target))
         {
             problems.push(format!("{prefix}{err}"));
             continue;
         }
-        if fs::symlink_metadata(&path).is_err() {
+        if is_missing {
             if previously_removed.contains(&rule.file) {
+                continue;
+            }
+            if by_press {
+                problems.push(format!(
+                    "{prefix}does not exist. Delete the entry or restore the file"
+                ));
                 continue;
             }
             problems.push(format!(
@@ -1180,6 +1209,22 @@ pub(super) fn check_remove_targets(
             continue;
         }
         if !tracked.contains(&rule.file) {
+            if path.is_dir() {
+                let advice = if by_press {
+                    "List each file in it".to_owned()
+                } else {
+                    format!("Write dir = \"{}\" instead of file", rule.file)
+                };
+                problems.push(format!("{prefix}is a folder. {advice}"));
+                continue;
+            }
+            let mut folders = path.ancestors().skip(1).take_while(|dir| *dir != target);
+            if folders.any(|dir| dir.join(".git").exists()) {
+                problems.push(format!(
+                    "{prefix}is in another Git repository (a submodule), so press cannot delete it"
+                ));
+                continue;
+            }
             problems.push(format!(
                 "{prefix}not git-tracked (targets must be committed so git provides the undo path)"
             ));
@@ -1447,6 +1492,8 @@ pub fn apply_removal_plan(
             }
         }
     }
+    let files = translated.members().into_iter();
+    remove_empty_crate_folders(target, files.map(|member| &*member.current_file))?;
     Ok(removed)
 }
 

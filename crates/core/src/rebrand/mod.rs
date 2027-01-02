@@ -6,6 +6,8 @@
 #[cfg(feature = "config")]
 pub(crate) mod cargo_manifest;
 #[cfg(feature = "config")]
+pub(crate) mod cargo_removal;
+#[cfg(feature = "config")]
 pub(crate) mod check_tools;
 #[cfg(feature = "config")]
 pub(crate) mod clean;
@@ -22,6 +24,8 @@ pub(crate) mod inventory;
 pub(crate) mod keep_names;
 #[cfg(feature = "config")]
 pub(crate) mod languages;
+#[cfg(feature = "config")]
+pub(crate) mod listed_commands;
 pub(crate) mod matcher;
 #[cfg(feature = "config")]
 pub(crate) mod node_manifest;
@@ -46,6 +50,10 @@ pub(crate) mod rust_text;
 pub(crate) mod safety;
 #[cfg(feature = "config")]
 pub(crate) mod sandbox;
+#[cfg(feature = "config")]
+pub(crate) mod self_remove;
+#[cfg(feature = "config")]
+mod shell_script;
 #[cfg(feature = "config")]
 pub(crate) mod substitutions;
 #[cfg(feature = "config")]

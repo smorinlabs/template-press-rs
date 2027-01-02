@@ -206,6 +206,14 @@ pub enum Command {
         /// Emit a structured JSON diagnostic on rename-closure refusal instead of prose.
         #[arg(long = "diagnostics-json")]
         diagnostics_json: bool,
+
+        /// Keep press in the new project.
+        #[arg(long = "keep-press", conflicts_with = "remove_press")]
+        keep_press: bool,
+
+        /// Remove press from the new project, even if the template keeps it.
+        #[arg(long = "remove-press")]
+        remove_press: bool,
     },
 
     /// Verify that a template repository self-presses cleanly in an isolated sandbox.

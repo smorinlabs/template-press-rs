@@ -198,6 +198,8 @@ fn dispatch(
             force,
             allow_dirty,
             diagnostics_json,
+            keep_press,
+            remove_press,
         } => {
             let opts = RebrandOptions {
                 target: &target,
@@ -209,6 +211,8 @@ fn dispatch(
                 force,
                 allow_dirty,
                 diagnostics_json,
+                keep_press,
+                remove_press,
                 verbose: global.verbose > 0,
                 quiet: global.quiet,
                 rule_mode: RuleCheckMode::Press,

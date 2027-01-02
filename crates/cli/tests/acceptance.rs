@@ -304,6 +304,7 @@ display_name = "Acme Tool"
             &repo.to_string_lossy(),
             "--config",
             &answers.to_string_lossy(),
+            "--keep-press",
         ],
     );
     assert_eq!(
@@ -490,6 +491,7 @@ core = "acme-tool-core"
             &repo.to_string_lossy(),
             "--config",
             &answers.to_string_lossy(),
+            "--keep-press",
         ],
     );
     assert_eq!(
@@ -611,6 +613,7 @@ cli_name = "bp"
             &repo.to_string_lossy(),
             "--config",
             &ans1.to_string_lossy(),
+            "--keep-press",
         ],
     );
     assert_eq!(p1.exit, Exit::Success, "stderr:\n{}", p1.stderr);
@@ -655,6 +658,7 @@ cli_name = "gp"
             "--config",
             &ans2.to_string_lossy(),
             "--force",
+            "--keep-press",
         ],
     );
     assert_eq!(

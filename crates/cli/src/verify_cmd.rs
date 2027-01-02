@@ -14,32 +14,35 @@ use std::process::Command;
 use anyhow::{Context as _, Result, bail};
 use serde::Serialize;
 use template_press::{
-    ApplyOptions, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy, HardlinkPolicy,
-    Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, OwnedSandbox, RULES_REL,
-    RemoveMode, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath, ScanContext, ScanOptions,
-    SurfaceSnapshot, UndeclaredName, VerifyConfig, WorktreeKind, accepted_origin_from_receipt,
-    apply_ignores, apply_removal_plan, apply_with_options, attach_ignore_hints, build_forward_map,
-    build_plan_with_snapshot, capture_surface_snapshot, cargo_ident, cargo_identity_problem,
-    cargo_problems_with_snapshot, cargo_warnings, check_rules,
-    check_target_keep_names_with_snapshot, check_target_languages, core_excludes_from_snapshot,
-    decode_text, discover, exempt_regenerated_paths, find_absent_values_with_snapshot,
-    git_hardening_args, gitlink_path_strings, is_regular_lstat, load_selected_rules,
-    load_source_config, load_stub_content, load_verify_config, make_sandbox_with_options,
-    manifest_warnings, mismatches, plan_removals_with_snapshot, py_repr, receipt_binding_problem,
-    receipt_present, removal_receipt_text, removal_rules_view, removed_files_from_receipt,
-    render_ignored_languages, render_stale, render_undeclared, resolve_target_path,
-    safe_write_with_sync, scan, scrubbed_git_env, sibling_guidance, synthesize_dest,
-    synthesize_shapes, translate_path, validate_keep_names, validate_removal_conflicts,
+    ApplyOptions, CommandWarning, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy,
+    HardlinkPolicy, Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, OwnedSandbox,
+    RULES_REL, RemoveMode, ResetRule, ResetStub, RuleCheckMode, Rules, SOURCE_CONFIG_REL,
+    SafeRelPath, ScanContext, ScanOptions, SurfaceSnapshot, UndeclaredName, VerifyConfig,
+    WorktreeKind, accepted_origin_from_receipt, apply_ignores, apply_removal_plan,
+    apply_with_options, attach_ignore_hints, build_forward_map, build_plan_with_snapshot,
+    capture_surface_snapshot, cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot,
+    cargo_warnings, check_rules, check_target_keep_names_with_snapshot, check_target_languages,
+    core_excludes_from_snapshot, decode_text, discover, exempt_regenerated_paths,
+    find_absent_values_with_snapshot, git_hardening_args, gitlink_path_strings, is_regular_lstat,
+    load_selected_rules, load_source_config, load_stub_content, load_verify_config,
+    make_sandbox_with_options, manifest_warnings, mismatches, plan_removals_with_snapshot, py_repr,
+    receipt_binding_problem, receipt_present, removal_receipt_text, removal_rules_view,
+    removed_crate_problems, removed_files_from_receipt, render_ignored_languages, render_stale,
+    render_undeclared, resolve_target_path, safe_write_with_sync, scan, scrubbed_git_env,
+    self_removed_problem, sibling_guidance, synthesize_dest, synthesize_shapes, translate_path,
+    validate_keep_names, validate_removal_conflicts,
 };
 use tracing::subscriber::{NoSubscriber, with_default};
 
 use crate::exit::Exit;
+use crate::generated_names::{self, FindError, LostName, LostNames, NameWarning};
 use crate::old_names::{
     OldNames, files_that_commands_change, find_moved_submodules, find_unreplaced, is_unfinished,
     stale_generated_folders,
 };
 use crate::rebrand_cmd::preflight_directory_receipt;
 use crate::rehearsal::dry_run_problem;
+use crate::self_removal::{LeftoverJson, RemovalCheck, warn_about_commands};
 
 /// Start of the message for a file that cannot be read, such as a manifest.
 pub(crate) const PREFLIGHT_FAILED: &str = "preflight failed: ";
@@ -136,6 +139,10 @@ fn honor_accepted_origin(
     (problems, honored)
 }
 
+/// The problems with the names, the names that the receipt accepts, and the fields whose name is
+/// nowhere.
+type NameCheck = (Vec<String>, BTreeMap<String, String>, Vec<String>);
+
 #[expect(
     clippy::too_many_arguments,
     reason = "mirrors Python verify_cli._preflight parameters directly"
@@ -150,7 +157,7 @@ fn preflight(
     languages: &LanguageDecision,
     target_snapshot: Option<&SurfaceSnapshot>,
     stderr: &mut dyn Write,
-) -> Result<(Vec<String>, BTreeMap<String, String>)> {
+) -> Result<NameCheck> {
     let ignored: BTreeSet<Language> = languages.ignored.iter().map(|d| d.language).collect();
     let found = discover(target, Some(&languages.checked), &ignored)?;
     for warning in manifest_warnings(source, &found) {
@@ -199,8 +206,9 @@ fn preflight(
         .collect();
     let check_display_name =
         source.display_name.is_some() && scan_fields.iter().any(|f| f == "display_name");
+    let mut missing = Vec::new();
     if undiscoverable.is_empty() && !check_display_name {
-        return Ok((problems, honored));
+        return Ok((problems, honored, missing));
     }
     let mut needles: Vec<(&str, &str)> = Vec::new();
     let pascal = source.field_value("display_name_pascal");
@@ -236,15 +244,17 @@ fn preflight(
             "declared display_name {} {DISPLAY_NAME_ABSENT}",
             py_repr(display)
         ));
+        missing.push("display_name".to_owned());
     }
     if undiscoverable.is_empty() {
-        return Ok((problems, honored));
+        return Ok((problems, honored, missing));
     }
     let absent: Vec<&str> = undiscoverable
         .iter()
         .copied()
         .filter(|f| !declared.contains_key(f) || absent_set.contains(*f))
         .collect();
+    missing.extend(absent.iter().map(|&field| field.to_owned()));
     if undiscoverable.len() == scanned.len() && absent.len() == undiscoverable.len() {
         problems.push(
             "unverifiable: the declared identity is WHOLLY undiscoverable and \
@@ -261,7 +271,7 @@ fn preflight(
             ));
         }
     }
-    Ok((problems, honored))
+    Ok((problems, honored, missing))
 }
 
 /// Rules whose path the press changes, although the new project needs the same rules to work.
@@ -275,8 +285,13 @@ fn outdated_rule_paths(
     fn paths(rules: &Rules) -> impl Iterator<Item = (&'static str, &String)> {
         let edits = rules.edit.iter().map(|r| ("edit", &r.file));
         let resets = rules.reset.iter().map(|r| ("reset", &r.file));
+        let stubs = rules.reset.iter().filter_map(|r| match &r.stub_source {
+            ResetStub::File(path) => Some(("reset stub_file", path)),
+            ResetStub::Inline(_) => None,
+        });
+        // The outputs come last.
         let outputs = rules.regenerate.iter().map(|r| ("regenerate", &r.file));
-        edits.chain(resets).chain(outputs)
+        edits.chain(resets).chain(stubs).chain(outputs)
     }
     const PACKAGE: &str = "{package_name}";
     let mut new_paths = Vec::new();
@@ -305,6 +320,43 @@ fn outdated_rule_paths(
         ));
     }
     Ok(problems)
+}
+
+/// What is wrong with the names in a private copy, such as a name that is nowhere.
+pub(crate) fn identity_problems(
+    copy: &Path,
+    source: &Identity,
+    rules: &Rules,
+) -> Result<Vec<String>> {
+    Ok(check_names(copy, source, rules)?.0)
+}
+
+/// The fields whose name is nowhere in a private copy.
+pub(crate) fn absent_names(copy: &Path, source: &Identity, rules: &Rules) -> Result<Vec<String>> {
+    Ok(check_names(copy, source, rules)?.1)
+}
+
+/// The problems with the names, and the fields whose name is nowhere.
+fn check_names(
+    copy: &Path,
+    source: &Identity,
+    rules: &Rules,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let languages = check_target_languages(copy, rules.languages.as_deref(), &[])?;
+    let (fields, substring) = scan_scope(&load_verify_config(copy)?, source, rules);
+    let snapshot = capture_surface_snapshot(copy)?;
+    let (problems, _, missing) = preflight(
+        copy,
+        source,
+        rules,
+        &fields,
+        &substring,
+        &BTreeMap::new(),
+        &languages,
+        Some(&snapshot),
+        &mut std::io::sink(),
+    )?;
+    Ok((problems, missing))
 }
 
 fn equal_pair(source: &Identity) -> Option<(String, String)> {
@@ -517,6 +569,18 @@ struct VerifyJson<'a> {
     missing_programs: &'a BTreeSet<String>,
     rules_checked: bool,
     name_shapes: &'a [NameShape],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    leftover_calls: Vec<LeftoverJson<'a>>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    command_warnings: &'a [CommandWarning],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    name_warnings: &'a [NameWarning],
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    warnings: &'a BTreeSet<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after_removal: Option<&'a str>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    lost_names: &'a [LostName],
 }
 
 fn char_span_to_byte_span(text: &str, col: usize, val_char_len: usize) -> Option<(usize, usize)> {
@@ -527,6 +591,36 @@ fn char_span_to_byte_span(text: &str, col: usize, val_char_len: usize) -> Option
         .map_or(text.len(), |(idx, _)| idx);
     (byte_start <= byte_end && text.is_char_boundary(byte_start) && text.is_char_boundary(byte_end))
         .then_some((byte_start, byte_end))
+}
+
+fn write_lost_names(names: &[LostName], stderr: &mut dyn Write) {
+    let names: Vec<String> = names.iter().map(ToString::to_string).collect();
+    let _ = writeln!(
+        stderr,
+        "verify FAILED \u{2014} press rebrand refuses new names, because these rules take names \
+         away:\n  {}\n\
+         Keep each name in a file that stays, or correct it in {SOURCE_CONFIG_REL}.",
+        names.join("\n  ")
+    );
+}
+
+/// Say which new names `press rebrand` refuses because of a lost name.
+fn warn_about_lost_name(name: &LostName, may_come_back: bool, stderr: &mut dyn Write) {
+    let effect = if may_come_back {
+        "If no command writes the new name, press rebrand can fail after it has changed files"
+            .to_owned()
+    } else {
+        format!(
+            "press rebrand refuses a new {} that is not like another new name. 'Acme Tool' is \
+             like 'acme-tool'",
+            name.field
+        )
+    };
+    let _ = writeln!(
+        stderr,
+        "warning: {name} {effect}. Keep the name in a file that stays, or correct it in \
+         {SOURCE_CONFIG_REL}."
+    );
 }
 
 fn write_report(
@@ -621,6 +715,16 @@ pub fn run_verify_with_sync(
     verify(cwd, target_arg, as_json, false, fsync, stdout, stderr)
 }
 
+/// Check a private copy of a template from which `press` is already removed.
+pub(crate) fn verify_after_removal(
+    copy: &Path,
+    fsync: FsyncPolicy,
+    stderr: &mut dyn Write,
+) -> Exit {
+    let stdout = &mut std::io::sink();
+    check(copy, copy, false, false, true, fsync, stdout, stderr)
+}
+
 /// Run the check, and print an error as JSON when `as_json` asks for it.
 fn verify(
     cwd: &Path,
@@ -632,10 +736,14 @@ fn verify(
     stderr: &mut dyn Write,
 ) -> Exit {
     if !as_json {
-        return check(cwd, target_arg, as_json, quiet, fsync, stdout, stderr);
+        return check(
+            cwd, target_arg, as_json, quiet, false, fsync, stdout, stderr,
+        );
     }
     let (mut json, mut text) = (Vec::new(), Vec::new());
-    let exit = check(cwd, target_arg, as_json, quiet, fsync, &mut json, &mut text);
+    let exit = check(
+        cwd, target_arg, as_json, quiet, false, fsync, &mut json, &mut text,
+    );
     if json.is_empty() {
         let text = String::from_utf8_lossy(&text);
         let start = text.find("error: ").unwrap_or_default();
@@ -650,16 +758,30 @@ fn verify(
 }
 
 /// `quiet` sends the list of unchecked files to `stderr`, because the caller drops `stdout`.
+///
+/// `after_removal` turns off the checks that only the whole template needs: its self-removal and the
+/// name shapes. The rules are checked again, because `press rebrand` also checks them in the new
+/// project before it deletes them.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one flag more than the public entry points"
+)]
 fn check(
     cwd: &Path,
     target_arg: &Path,
     as_json: bool,
     quiet: bool,
+    after_removal: bool,
     fsync: FsyncPolicy,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Exit {
     let target = resolve_target(cwd, target_arg);
+    match self_removed_problem(&target) {
+        Ok(None) => {}
+        Ok(Some(problem)) => return fail(stderr, &problem),
+        Err(err) => return fail(stderr, &format!("{PREFLIGHT_FAILED}{err}")),
+    }
 
     let source = match load_source_config(&target, None) {
         Ok(Some(id)) => id,
@@ -704,7 +826,7 @@ fn check(
             recorded.clone()
         };
         let recorded_but_unbound = unbound.is_some() && !recorded.is_empty();
-        let (problems, honored_origin) = preflight(
+        let (problems, honored_origin, _) = preflight(
             &target,
             &source,
             &rules,
@@ -861,6 +983,11 @@ fn check(
     let pressed = unbound.is_none();
     let mut rule_problems = Vec::new();
     let mut missing_programs = BTreeSet::new();
+    let mut command_warnings = Vec::new();
+    let mut warnings = BTreeSet::new();
+    let removes_press = !after_removal && rules.self_remove.enabled && !receipt_present(&target);
+    let mut removal = RemovalCheck::default();
+    let mut resets: Vec<(ResetRule, String)> = Vec::new();
 
     let press_result = (|| -> Result<_> {
         let mut reset_stubs = Vec::with_capacity(rules.reset.len());
@@ -896,8 +1023,12 @@ fn check(
         )?;
         rule_problems = rules.baml_problems(&source, &target_snapshot);
         rule_problems.extend(checks.problems);
+        let crates = removed_crate_problems(&target, &rules, &removal_plan, false)?;
+        rule_problems.extend(crates.problems);
+        warnings.extend(crates.warnings);
         // A project that `press` made keeps its names, and a press that keeps them works.
-        if !pressed {
+        // The check of the template covers the copy without `press`, which has the same rules.
+        if !pressed && !after_removal {
             rule_problems.extend(stale_generated_folders(&scan_ctx)?);
             rule_problems.extend(outdated_rule_paths(
                 &load_selected_rules(&target, None)?.rules,
@@ -907,10 +1038,29 @@ fn check(
                 &sandbox_plan.renames,
             )?);
         }
+        if removes_press {
+            removal = RemovalCheck::run(
+                &target,
+                &source,
+                &rules,
+                &sandbox_plan.renames,
+                sandbox_plan.table.as_ref(),
+                &checks.resets,
+                &target_snapshot,
+            )?;
+            removal.problems.retain(|p| !rule_problems.contains(p));
+            rule_problems.append(&mut removal.problems);
+            warnings.extend(removal.crate_warnings.iter().cloned());
+        }
         if !rule_problems.is_empty() {
             bail!("press rebrand would refuse these rules");
         }
-        let resets: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
+        resets = checks
+            .resets
+            .iter()
+            .map(|p| (p.rule.clone(), p.stub_text.clone()))
+            .collect();
+        let reset_files: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
         preflight_directory_receipt(
             &source,
             &synth,
@@ -920,11 +1070,14 @@ fn check(
             &sandbox_plan.renames,
             &checks.edits,
             &checks.regenerations,
-            &resets,
+            &reset_files,
+            None,
             None,
             None,
         )?;
         missing_programs = checks.missing_programs;
+        command_warnings = checks.command_warnings;
+        command_warnings.append(&mut removal.commands);
         let report = apply_with_options(
             &sandbox.path,
             &source,
@@ -1123,14 +1276,78 @@ fn check(
     let failed =
         !surviving.is_empty() || (!pressed && !stale.is_empty()) || equal_collision.is_some();
 
+    if removes_press
+        && !failed
+        && let Err(err) = removal.rehearse(
+            &target,
+            &source,
+            &rules,
+            &removal_plan,
+            &target_snapshot,
+            fsync,
+        )
+    {
+        return fail(stderr, &format!("cannot check without press: {err}"));
+    }
+
+    let mut lost = LostNames::default();
+    if !failed && !after_removal && !receipt_present(&target) {
+        lost = match generated_names::find_lost(
+            &target,
+            &source,
+            &rules,
+            &removal_plan,
+            &resets,
+            &target_snapshot,
+        ) {
+            Ok(found) => found,
+            Err(err) => return fail(stderr, &format!("cannot check the names: {err}")),
+        };
+    }
+
+    let mut name_warnings = Vec::new();
+    if !failed && !removal.failed() && !after_removal && !receipt_present(&target) {
+        match generated_names::find(
+            &target,
+            &source,
+            &rules,
+            &removal_plan,
+            &resets,
+            removes_press,
+            // So far, each warning is about a manifest that a command may change.
+            !warnings.is_empty(),
+            &target_snapshot,
+        ) {
+            Ok(found) => name_warnings = found,
+            Err(FindError::Unreadable(err)) => {
+                warnings.insert(format!(
+                    "cannot check the names in generated files, because a command may still \
+                     change a Cargo.toml: {err}"
+                ));
+            }
+            Err(FindError::Other(err)) => {
+                return fail(stderr, &format!("cannot check generated names: {err}"));
+            }
+        }
+    }
+
     // `press` refuses a target that has a receipt, whatever the new names are.
     let mut name_shapes = Vec::new();
-    if !failed && !receipt_present(&target) {
+    if !failed && !removal.failed() && !after_removal && !receipt_present(&target) {
         match try_name_shapes(&target, &source) {
             Ok(shapes) => name_shapes = shapes,
             Err(err) => return fail(stderr, &format!("cannot try other names: {err}")),
         }
     }
+    // If names that are all alike are refused too, no ordinary name is accepted.
+    let loses_every_name = !lost.names.is_empty()
+        && !lost.may_come_back
+        && name_shapes.iter().any(|shape| {
+            let problem = shape.problem.as_deref().unwrap_or_default();
+            shape.shape == "one word"
+                && (problem.contains(ABSENT) || problem.contains(DISPLAY_NAME_ABSENT))
+        });
+    let removal_failed = removal.failed() || loses_every_name;
     // The shapes have no name in common, so one message for all of them is not about the names.
     let folder_problem = match name_shapes.as_slice() {
         [first, rest @ ..] if rest.iter().all(|s| s.problem == first.problem) => {
@@ -1144,7 +1361,7 @@ fn check(
 
     if as_json {
         let payload = VerifyJson {
-            verified: !failed,
+            verified: !failed && !removal_failed,
             surviving: &surviving,
             stale_ignores: &stale,
             unavailable_submodules: &submodules,
@@ -1164,6 +1381,12 @@ fn check(
             missing_programs: &missing_programs,
             rules_checked: true,
             name_shapes: &name_shapes,
+            leftover_calls: removal.calls_json(),
+            command_warnings: &command_warnings,
+            name_warnings: &name_warnings,
+            warnings: &warnings,
+            after_removal: removal.after_removal.as_deref(),
+            lost_names: &lost.names,
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {
             let _ = writeln!(stdout, "{rendered}");
@@ -1206,6 +1429,19 @@ fn check(
             warn(&text, problem);
         }
     }
+    removal.warn(stderr);
+    warn_about_commands(&command_warnings, stderr);
+    for warning in &name_warnings {
+        let _ = writeln!(stderr, "warning: {warning}");
+    }
+    if !loses_every_name {
+        for name in &lost.names {
+            warn_about_lost_name(name, lost.may_come_back, stderr);
+        }
+    }
+    for warning in &warnings {
+        let _ = writeln!(stderr, "warning: {warning}");
+    }
     for program in &missing_programs {
         let _ = writeln!(
             stderr,
@@ -1231,6 +1467,16 @@ fn check(
                 &source,
                 stderr,
             );
+            removal.write_failure(stderr);
+        }
+        return Exit::Runtime;
+    }
+    if removal_failed {
+        if !as_json {
+            removal.write_failure(stderr);
+            if loses_every_name {
+                write_lost_names(&lost.names, stderr);
+            }
         }
         return Exit::Runtime;
     }

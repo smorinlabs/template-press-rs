@@ -27,11 +27,13 @@ mod clean_cmd;
 mod color;
 mod crash_sink;
 mod exit;
+mod generated_names;
 mod old_names;
 mod output;
 mod paths;
 mod rebrand_cmd;
 mod rehearsal;
+mod self_removal;
 mod telemetry;
 mod verify_cmd;
 

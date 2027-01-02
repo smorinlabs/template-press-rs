@@ -25,8 +25,10 @@ use super::inventory::{
 };
 use super::languages::Language;
 use super::node_manifest::{NodeManifest, read_node_manifest, unscoped};
-use super::pathing::ROOT_CONTROL;
+use super::pathing::{ROOT_CONTROL, posix_basename};
 use super::press_config::toml_string;
+use super::receipt::{directory_history_from_receipt, self_remove_from_receipt};
+use super::remove::removal_receipt_text;
 use super::rules::{Rules, regenerate_suggestion};
 use super::safety::{git_hardening_args, scrubbed_git_env};
 use super::substitutions::{
@@ -631,6 +633,28 @@ pub fn cargo_problems(
     cargo_problems_with_snapshot(target, source, dest, rules, None)
 }
 
+/// Whether a rule deletes a crate that is already gone.
+///
+/// A rule for a folder does not name the crate, so the receipt must show that it was there. The
+/// list of `[self_remove]` counts only if `press` removes itself, or has done so.
+fn a_crate_was_removed(target: &Path, source: &Identity, rules: &Rules) -> bool {
+    let is_gone = |file: &str| posix_basename(file) == "Cargo.toml" && !target.join(file).exists();
+    if rules.remove.iter().any(|rule| is_gone(&rule.file)) {
+        return true;
+    }
+    let receipt = removal_receipt_text(target, rules).ok().flatten();
+    let is_used = rules.self_remove.enabled || self_remove_from_receipt(receipt.as_deref()).removed;
+    if is_used && rules.self_remove.files.iter().any(|file| is_gone(file)) {
+        return true;
+    }
+    let history = directory_history_from_receipt(receipt.as_deref(), source).unwrap_or_default();
+    history
+        .iter()
+        .filter(|old| rules.remove_dirs.iter().any(|rule| rule.dir == old.dir))
+        .flat_map(|old| &old.members)
+        .any(|member| is_gone(&member.current_file))
+}
+
 /// Fatal Cargo manifest and `cargo_names` consistency checks, optionally reusing a verified [`SurfaceSnapshot`].
 pub fn cargo_problems_with_snapshot(
     target: &Path,
@@ -712,7 +736,6 @@ pub fn cargo_problems_with_snapshot(
     if let Some(lock_problem) = undeclared_lock_problem(target, rules, snapshot)? {
         out.push(lock_problem);
     }
-    let discovered: BTreeSet<String> = facts.names.iter().map(|n| cargo_ident(n)).collect();
     let undeclared: Vec<String> = facts
         .names
         .iter()
@@ -756,13 +779,9 @@ pub fn cargo_problems_with_snapshot(
             ));
         }
     }
-    let missing: Vec<String> = source
-        .cargo_names
-        .values()
-        .filter(|n| !discovered.contains(&cargo_ident(n)))
-        .cloned()
-        .collect();
-    if !missing.is_empty() {
+    let missing = missing_cargo_names(source, &facts);
+    // The press keeps the names of the crates that it deletes, so this is then only a warning.
+    if !missing.is_empty() && !a_crate_was_removed(target, source, rules) {
         out.push(format!(
             "cargo_names: source-config declares {} but no Cargo manifest contains that name",
             format_py_list(&missing)
@@ -808,17 +827,36 @@ pub fn cargo_problems_with_snapshot(
     Ok(out)
 }
 
-/// Non-fatal warnings for Cargo names left unchanged by a table-less press.
+/// The declared Cargo names that no manifest has.
+fn missing_cargo_names(source: &Identity, facts: &CargoFacts) -> Vec<String> {
+    let discovered: BTreeSet<String> = facts.names.iter().map(|n| cargo_ident(n)).collect();
+    let declared = source.cargo_names.values();
+    declared
+        .filter(|n| !discovered.contains(&cargo_ident(n)))
+        .cloned()
+        .collect()
+}
+
+/// Non-fatal warnings for Cargo names left unchanged by a table-less press, and for declared names
+/// that may belong to a removed crate.
 pub fn cargo_warnings(
     target: &Path,
     source: &Identity,
     rules: &Rules,
     dest: Option<&Identity>,
 ) -> Result<Vec<String>, SubstitutionError> {
-    if !source.cargo_names.is_empty() {
-        return Ok(Vec::new());
-    }
     let facts = read_cargo_facts(target)?;
+    if !source.cargo_names.is_empty() {
+        let missing = missing_cargo_names(source, &facts);
+        if missing.is_empty() || !a_crate_was_removed(target, source, rules) {
+            return Ok(Vec::new());
+        }
+        return Ok(vec![format!(
+            "warning: cargo_names: source-config declares {} but no Cargo manifest contains that \
+             name. This is right only for a crate that press deleted",
+            format_py_list(&missing)
+        )]);
+    }
     let values = changing_values(source, dest);
     let mut warnings = Vec::new();
     for name in &facts.names {

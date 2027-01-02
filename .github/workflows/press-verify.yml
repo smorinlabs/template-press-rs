@@ -155,6 +155,21 @@ jobs:
           ref: dee7d106c46975556785a7d47d4844d2d420bbd2
           path: .blueprints/rs-launch-blueprint
           persist-credentials: false
+      # These pinned commits have no `[self_remove]` table, so their projects still call `press`.
+      # When a pin moves to a commit with the table, take that blueprint out of this step. Delete
+      # the step when none is left.
+      - name: Turn off self-removal in the pinned blueprints
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in py-launch-blueprint ts-launch-blueprint rs-launch-blueprint; do
+            printf '\n[self_remove]\nenabled = false\n' >> ".blueprints/${target}/press/press-rules.toml"
+            # The next steps clone the blueprints, and a clone has only commits.
+            git -C ".blueprints/${target}" \
+              -c user.name=press-verify -c user.email=press-verify@localhost \
+              commit --quiet --message "Turn off self-removal" press/press-rules.toml
+          done
       - name: Run Rust press verify across Python, TypeScript, and Rust blueprints
         if: ${{ steps.gate.outputs.run == 'true' }}
         shell: bash
