@@ -2122,6 +2122,13 @@ fn a_removed_crate_may_be_in_the_table_of_crate_names() {
         scope.spawn(|| check(REMOVED_CRATE, "--keep-press"));
         scope.spawn(|| check(REMOVED_CRATE, "--remove-press"));
         scope.spawn(|| check(LISTED_CRATE, "--remove-press"));
+        // The list is off in the rules, but the option uses it.
+        scope.spawn(|| {
+            check(
+                &format!("{LISTED_CRATE}enabled = false\n"),
+                "--remove-press",
+            )
+        });
     });
 }
 

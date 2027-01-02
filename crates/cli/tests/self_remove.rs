@@ -2027,6 +2027,27 @@ fn verify_reports_a_stale_removal() {
     );
 }
 
+/// The rule of another platform names the same stub with `{package_name}`.
+#[test]
+fn a_listed_stub_of_another_platform_is_deleted_once() {
+    const STUB: &str = "press/stubs/demo_widget.md";
+    let platform = if cfg!(windows) { "linux" } else { "win32" };
+    let project = Project::plain();
+    project.write(STUB, "# Notes\n");
+    project.write("CHANGELOG.md", "template notes\n");
+    project.rules(&format!(
+        "[rules]\nextra_exclude_files = [\"CHANGELOG.md\"]\n\
+         verify_ignore = [\"CHANGELOG.md\"]\n\n\
+         [self_remove]\nfiles = [\"{STUB}\"]\n\n\
+         [[reset]]\nfile = \"CHANGELOG.md\"\n\
+         stub_file = \"press/stubs/{{package_name}}.md\"\nplatforms = [\"{platform}\"]\n"
+    ));
+    project.commit();
+    check(&project.run("verify", &[]), Exit::Success);
+    check(&project.press(&[]), Exit::Success);
+    assert!(!project.has(STUB) && !project.has(RULES));
+}
+
 /// Needs a case-sensitive file system, as on Linux. The rules tests cover the other systems.
 #[test]
 fn a_file_with_the_spelling_of_a_stub_is_never_deleted_instead() {
