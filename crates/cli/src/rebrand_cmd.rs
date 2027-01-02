@@ -1316,14 +1316,8 @@ fn run_press_apply(
             .chain(phases.regenerations.iter().map(|(file, _)| file))
             .collect();
         let folders: Vec<&String> = phases.regenerate_dirs.iter().map(|d| &d.0).collect();
-        let problems = self_removal::problems_after_commands(
-            target,
-            rules,
-            &renamed_map,
-            &translated_rem,
-            &files,
-            &folders,
-        )?;
+        let problems =
+            self_removal::problems_after_commands(target, rules, &renamed_map, &files, &folders)?;
         if !problems.is_empty() {
             let _ = writeln!(
                 stderr,

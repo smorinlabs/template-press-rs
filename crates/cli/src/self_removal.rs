@@ -3,7 +3,7 @@
 //! After [`choose`], `rules.self_remove.enabled` says whether this run removes `press`. Every other
 //! step does nothing if it is `false`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -145,25 +145,29 @@ pub(crate) fn render_plan(rules: &Rules) -> Option<String> {
     })
 }
 
-/// Find what the commands of the rules brought back: a removed file, or a call to `press`.
+/// Find what the commands of the rules brought back: a listed file, or a call to `press`.
 ///
-/// `removed` has current paths. `files` are source paths, and `folders` are current paths.
+/// A command may write a file of an ordinary `[[remove]]` rule again. `files` are source paths, and
+/// `folders` are current paths.
 pub(crate) fn problems_after_commands(
     target: &Path,
     rules: &Rules,
     renamed: &BTreeMap<String, String>,
-    removed: &RemovalPlan,
     files: &[&String],
     folders: &[&String],
 ) -> Result<Vec<String>> {
     if !rules.self_remove.enabled {
         return Ok(Vec::new());
     }
-    let mut problems: Vec<String> = removed
-        .members()
-        .into_iter()
-        .filter(|m| std::fs::symlink_metadata(target.join(&m.current_file)).is_ok())
-        .map(|m| format!("  {}: was removed, but exists again", m.current_file))
+    let mut listed = BTreeSet::new();
+    for file in &rules.self_remove.files {
+        listed.insert(file.clone());
+        listed.insert(translate_path(file, renamed)?);
+    }
+    let mut problems: Vec<String> = listed
+        .iter()
+        .filter(|file| std::fs::symlink_metadata(target.join(file)).is_ok())
+        .map(|file| format!("  {file}: was removed, but exists again"))
         .collect();
     let mut written = Vec::new();
     for file in files {

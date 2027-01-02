@@ -621,8 +621,56 @@ fn command_that_restores_a_removed_file_fails() {
     project.commit();
     let out = project.press(&[]);
     check(&out, Exit::Runtime);
-    assert!(out.stderr.contains("gate.txt"), "stderr:\n{}", out.stderr);
+    assert!(
+        out.stderr
+            .lines()
+            .any(|line| line.trim() == "gate.txt: was removed, but exists again"),
+        "stderr:\n{}",
+        out.stderr
+    );
     assert!(!project.has(RECEIPT));
+}
+
+#[test]
+fn command_that_restores_a_removed_file_at_its_new_path_fails() {
+    let project = Project::full();
+    project.write("src/demo_widget/hook.py", "HOOK = 1\n");
+    let lock = shell_cmd_toml(
+        "cp pyproject.toml uv.lock && echo new > src/acme_tool/hook.py",
+        "copy /y pyproject.toml uv.lock && echo new> src\\acme_tool\\hook.py",
+    );
+    project.rules(&full_rules(&lock, ", \"src/demo_widget/hook.py\""));
+    project.commit();
+    let out = project.press(&[]);
+    check(&out, Exit::Runtime);
+    assert!(
+        out.stderr
+            .lines()
+            .any(|line| line.trim() == "src/acme_tool/hook.py: was removed, but exists again"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(!project.has(RECEIPT));
+}
+
+#[test]
+fn command_that_recreates_an_ordinary_removed_file_passes() {
+    let project = Project::plain();
+    project.write("extra.txt", "old\n");
+    project.write("uv.lock", "old lock\n");
+    let lock = shell_cmd_toml(
+        "cp pyproject.toml uv.lock && echo new > extra.txt",
+        "copy /y pyproject.toml uv.lock && echo new> extra.txt",
+    );
+    project.rules(&format!(
+        "[[remove]]\nfile = \"extra.txt\"\nreason = \"template only\"\n\n\
+         [[regenerate]]\nfile = \"uv.lock\"\ncommand = {lock}\n"
+    ));
+    project.commit();
+    check(&project.run("verify", &[]), Exit::Success);
+    check(&project.press(&[]), Exit::Success);
+    assert!(project.has(RECEIPT) && project.has("extra.txt"));
+    assert!(!project.has(RULES));
 }
 
 #[test]
