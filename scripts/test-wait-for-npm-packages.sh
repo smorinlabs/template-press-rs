@@ -45,7 +45,7 @@ check() {
 
 A="view a@1.0.0,pack a@1.0.0"
 B="view b@1.0.0,pack b@1.0.0"
-check 0 "$A,$B" "ready: b@1.0.0" "checks both version lists for every package" 1.0.0 a b
+check 0 "$A,$B" "All 2 packages are ready." "checks both version lists for every package" 1.0.0 a b
 FAKE_SLOW="view b@1.0.0" FAKE_MISSES=2 \
   check 0 "$A,view b@1.0.0,view b@1.0.0,$B" "waiting for b@1.0.0" "waits for the full version list" 1.0.0 a b
 FAKE_SLOW="pack b@1.0.0" FAKE_MISSES=1 \

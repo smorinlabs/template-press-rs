@@ -186,8 +186,8 @@ both glibc and musl Linux.
   tarballs with `npm pack --dry-run`. Before any upload, it checks that npm serves the
   current `latest` version of each platform package. If that check fails, nothing has been
   published to npm, and the job can be rerun. It then publishes the five platform packages,
-  waits up to about 10 minutes until npm serves all of them, and then waits 5 more minutes
-  for cached version lists to expire. Only then does it publish the `template-press`
+  waits up to about 10 minutes until npm serves all of them, and continues as soon as they
+  are ready. Only then does it publish the `template-press`
   wrapper. Without the wait, npm can install the wrapper without its platform package. If
   the wait times out, rerun the job. It skips versions already on the registry.
 

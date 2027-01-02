@@ -971,16 +971,14 @@ fn release_and_publish_workflows_and_docs_match_p11_contract() {
     assert_eq!(
         npm_steps[wrapper - 1],
         r#"name: Wait until every platform package is downloadable
-        timeout-minutes: 17
+        timeout-minutes: 12
         shell: bash
         env:
           GIT_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           bash scripts/wait-for-npm-packages.sh "${GIT_TAG#v}" \
-            @smorinlabs/template-press-{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64}
-          # npm lets caches keep an old version list for 300 seconds.
-          sleep 300"#,
+            @smorinlabs/template-press-{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64}"#,
         "publish.yml must wait for every platform package just before it publishes the npm wrapper"
     );
     assert!(

@@ -48,3 +48,5 @@ for package in "$@"; do
   done
   echo "ready: ${package}@${version} (${SECONDS}s)"
 done
+
+echo "All $# packages are ready."
