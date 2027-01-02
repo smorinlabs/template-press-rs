@@ -205,7 +205,8 @@ struct ConfigSourceState {
     effective_sha256: String,
     include_parents: Vec<NodeStamp>,
     condition_inputs: Vec<NodeStamp>,
-    index_inputs: Vec<NodeStamp>,
+    head: Option<Vec<u8>>,
+    index_kind: WorktreeKind,
     shared_indexes: Vec<SharedIndexStamp>,
     include_paths: Vec<PathBuf>,
     info_exclude: PathBuf,
@@ -540,6 +541,19 @@ fn node_stamp(path: &Path) -> NodeStamp {
         mtime_ns: Some(mtime_ns),
         ctime_ns: Some(id.ctime_ns),
     }
+}
+
+/// The state of a Git path. For a folder, this is only which folder it is, without its size and times.
+///
+/// Any file that another program creates in `.git`, such as `index.lock`, changes the times of the folder.
+fn git_path_stamp(path: &Path) -> NodeStamp {
+    let mut stamp = node_stamp(path);
+    if stamp.kind == WorktreeKind::Directory {
+        stamp.size = None;
+        stamp.mtime_ns = None;
+        stamp.ctime_ns = None;
+    }
+    stamp
 }
 
 fn real_directory_chain(target: &Path, rel_dir: &Path) -> Result<Vec<NodeStamp>, SafetyError> {
@@ -1224,22 +1238,20 @@ fn config_source_state(target: &Path) -> Result<ConfigSourceState, SafetyError> 
         target.join(".git"),
         repo.git_dir.clone(),
         repo.common_dir.clone(),
-        repo.head.clone(),
     ]);
     for p in [&repo.git_dir, &repo.common_dir, &repo.head] {
         if let Some(parent) = p.parent() {
             condition_paths.insert(parent.to_path_buf());
         }
     }
-    let mut index_paths = BTreeSet::from([repo.index.clone()]);
     if let Some(parent) = repo.index.parent() {
-        index_paths.insert(parent.to_path_buf());
+        condition_paths.insert(parent.to_path_buf());
     }
     let mut shared_paths = BTreeSet::new();
     if let Some(ref shared) = repo.shared_index {
         shared_paths.insert(shared.clone());
         if let Some(parent) = shared.parent() {
-            index_paths.insert(parent.to_path_buf());
+            condition_paths.insert(parent.to_path_buf());
         }
     }
 
@@ -1255,9 +1267,11 @@ fn config_source_state(target: &Path) -> Result<ConfigSourceState, SafetyError> 
     Ok(ConfigSourceState {
         sources: source_stamps,
         effective_sha256,
-        include_parents: parents.iter().map(|p| node_stamp(p)).collect(),
-        condition_inputs: condition_paths.iter().map(|p| node_stamp(p)).collect(),
-        index_inputs: index_paths.iter().map(|p| node_stamp(p)).collect(),
+        include_parents: parents.iter().map(|p| git_path_stamp(p)).collect(),
+        condition_inputs: condition_paths.iter().map(|p| git_path_stamp(p)).collect(),
+        head: fs::read(&repo.head).ok(),
+        // Git replaces the index even if only its cached file times change. The caller compares what it lists.
+        index_kind: node_stamp(&repo.index).kind,
         shared_indexes: shared_stamps,
         include_paths: includes,
         info_exclude: repo.info_exclude,
@@ -1449,11 +1463,14 @@ fn visibility_inputs(
     items.sort_by(|a, b| a.origin.cmp(&b.origin).then_with(|| a.path.cmp(&b.path)));
 
     let mut stamp_paths: BTreeSet<PathBuf> = active_dirs;
-    stamp_paths.extend(repo_markers.iter().cloned());
     for item in &items {
         stamp_paths.insert(item.path.clone());
     }
-    let stamps = stamp_paths.iter().map(|p| node_stamp(p)).collect();
+    let stamps = stamp_paths
+        .iter()
+        .map(|p| node_stamp(p))
+        .chain(repo_markers.iter().map(|p| git_path_stamp(p)))
+        .collect();
     Ok(VisibilityState {
         inputs: items,
         stamps,
@@ -1583,7 +1600,14 @@ fn enumerate_entries(
         .collect())
 }
 
-fn capture_candidate(target: &Path) -> Result<SurfaceSnapshot, SafetyError> {
+/// How often to read a repository that another program changes at the same time.
+const CAPTURE_ATTEMPTS: usize = 3;
+
+/// Read the repository twice. The inner `Err` names what changed between the two reads.
+fn capture_candidate(
+    target: &Path,
+    between_reads: &mut dyn FnMut(),
+) -> Result<Result<SurfaceSnapshot, &'static str>, SafetyError> {
     let config_before = config_source_state(target)?;
     let core_excludes_before = if config_before.has_core_excludes {
         core_excludes_path(target)?
@@ -1597,6 +1621,7 @@ fn capture_candidate(target: &Path) -> Result<SurfaceSnapshot, SafetyError> {
         core_excludes_before.as_deref(),
         &config_before.info_exclude,
     )?;
+    between_reads();
     let entries = enumerate_entries(target, core_excludes_before.as_deref())?;
     let core_excludes_after = if config_before.has_core_excludes {
         core_excludes_path(target)?
@@ -1613,19 +1638,13 @@ fn capture_candidate(target: &Path) -> Result<SurfaceSnapshot, SafetyError> {
     let config_after = config_source_state(target)?;
 
     if config_before != config_after || core_excludes_before != core_excludes_after {
-        return Err(SafetyError::Violation {
-            detail: "Git config or index inputs changed during capture".to_owned(),
-        });
+        return Ok(Err("the Git settings or HEAD"));
     }
     if entries_before != entries {
-        return Err(SafetyError::Violation {
-            detail: "Git surface changed during capture".to_owned(),
-        });
+        return Ok(Err("the list of files"));
     }
     if visibility_before != visibility_after {
-        return Err(SafetyError::Violation {
-            detail: "Git visibility changed during capture".to_owned(),
-        });
+        return Ok(Err("the ignore rules or the folders they apply to"));
     }
 
     let config_inputs = config_after
@@ -1637,19 +1656,44 @@ fn capture_candidate(target: &Path) -> Result<SurfaceSnapshot, SafetyError> {
             sha256: s.sha256,
         })
         .collect();
-    Ok(SurfaceSnapshot {
+    Ok(Ok(SurfaceSnapshot {
         entries,
         visibility_inputs: visibility_after.inputs,
         git_config_inputs: config_inputs,
         git_config_effective_sha256: config_after.effective_sha256,
         git_config_include_paths: config_after.include_paths,
-    })
+    }))
 }
 
-/// Capture two equal surface snapshots back-to-back or refuse a mutating target.
+/// Capture two equal surface snapshots back-to-back or refuse a target that keeps changing.
 pub fn capture_surface_snapshot(target: &Path) -> Result<SurfaceSnapshot, SafetyError> {
+    capture_with(target, &mut || {})
+}
+
+fn capture_with(
+    target: &Path,
+    between_reads: &mut dyn FnMut(),
+) -> Result<SurfaceSnapshot, SafetyError> {
     let abs = resolve_path_non_strict(target)?;
-    let snapshot = capture_candidate(&abs)?;
+    let mut attempt = 1;
+    let snapshot = loop {
+        match capture_candidate(&abs, between_reads)? {
+            Ok(snapshot) => break snapshot,
+            Err(changed) if attempt == CAPTURE_ATTEMPTS => {
+                return Err(SafetyError::Violation {
+                    detail: format!(
+                        "{changed} changed each of the {CAPTURE_ATTEMPTS} times that press read the \
+                         repository. Another program may be using it, such as a Git hook; try again \
+                         when it has finished"
+                    ),
+                });
+            }
+            Err(changed) => {
+                tracing::debug!(attempt, changed, "the repository changed; reading it again");
+                attempt += 1;
+            }
+        }
+    };
     tracing::debug!(
         target_dir = %abs.display(),
         entries = snapshot.entries.len(),
@@ -2496,5 +2540,139 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// Capture `repo` while `change` runs between the two reads, and count the attempts.
+    fn capture_during(
+        repo: &Path,
+        mut change: impl FnMut(usize),
+    ) -> (Result<super::SurfaceSnapshot, String>, usize) {
+        let mut attempts = 0;
+        let result = super::capture_with(repo, &mut || {
+            attempts += 1;
+            change(attempts);
+        });
+        (result.map_err(|err| err.to_string()), attempts)
+    }
+
+    /// A Git command in another hook does all of this without changing what Git lists (#68).
+    #[test]
+    fn capture_ignores_git_activity_that_changes_nothing() {
+        let (_td, base) = canonical_tempdir();
+        let repo = base.join("repo");
+        init_repo(&repo);
+        fs::write(repo.join(".git/extra.cfg"), "[demo]\n\ta = 1\n").expect("write include");
+        git(&repo, &["config", "include.path", "extra.cfg"]);
+        let linked = base.join("linked");
+        let linked_arg = linked.to_string_lossy().into_owned();
+        git(&repo, &["worktree", "add", "-q", &linked_arg]);
+
+        for target in [&repo, &linked] {
+            let (result, attempts) = capture_during(target, |_| {
+                fs::write(repo.join(".git/probe.tmp"), "x").expect("write probe");
+            });
+            assert!(result.is_ok(), "new file in .git: {result:?}");
+            assert_eq!(attempts, 1);
+
+            let (result, attempts) = capture_during(target, |_| {
+                let index = git(target, &["rev-parse", "--git-path", "index"]);
+                let index = target.join(index.trim());
+                let bytes = fs::read(&index).expect("read index");
+                let copy = index.with_file_name("index.lock");
+                fs::write(&copy, bytes).expect("write index.lock");
+                fs::rename(&copy, &index).expect("replace index");
+            });
+            assert!(result.is_ok(), "index written again: {result:?}");
+            assert_eq!(attempts, 1);
+        }
+    }
+
+    #[test]
+    fn capture_tries_again_after_one_real_change() {
+        let (_td, base) = canonical_tempdir();
+        let repo = base.join("repo");
+        init_repo(&repo);
+        let (result, attempts) = capture_during(&repo, |attempt| {
+            if attempt == 1 {
+                fs::write(repo.join("new.txt"), "new\n").expect("write new");
+                git(&repo, &["add", "new.txt"]);
+            }
+        });
+        let snapshot = result.expect("stable on the second attempt");
+        assert!(listed_paths(&snapshot).contains(&PathBuf::from("new.txt")));
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn capture_refuses_a_repository_that_keeps_changing() {
+        let (_td, base) = canonical_tempdir();
+        let repo = base.join("repo");
+        init_repo(&repo);
+        git(&repo, &["branch", "other"]);
+
+        let (result, attempts) = capture_during(&repo, |attempt| {
+            let name = format!("new-{attempt}.txt");
+            fs::write(repo.join(&name), "new\n").expect("write new");
+            git(&repo, &["add", &name]);
+        });
+        let message = result.expect_err("the list of files keeps changing");
+        assert!(message.contains("list of files"), "{message}");
+        assert!(message.contains("try again"), "{message}");
+        assert_eq!(attempts, 3);
+
+        let (result, attempts) = capture_during(&repo, |attempt| {
+            let branch = if attempt % 2 == 1 { "other" } else { "main" };
+            git(
+                &repo,
+                &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+            );
+        });
+        let message = result.expect_err("HEAD keeps changing");
+        assert!(message.contains("HEAD"), "{message}");
+        assert_eq!(attempts, 3);
+
+        let (result, attempts) = capture_during(&repo, |attempt| {
+            git(&repo, &["config", "demo.value", &attempt.to_string()]);
+        });
+        let message = result.expect_err("the settings keep changing");
+        assert!(message.contains("settings"), "{message}");
+        assert_eq!(attempts, 3);
+    }
+
+    /// Old Git versions could write `HEAD` as a symlink to the branch.
+    #[cfg(unix)]
+    #[test]
+    fn capture_notices_a_head_that_becomes_a_symlink() {
+        let (_td, base) = canonical_tempdir();
+        let repo = base.join("repo");
+        init_repo(&repo);
+        git(&repo, &["checkout", "-q", "--detach"]);
+        let (result, attempts) = capture_during(&repo, |attempt| {
+            if attempt == 1 {
+                fs::remove_file(repo.join(".git/HEAD")).expect("remove HEAD");
+                create_symlink_auto("refs/heads/main", &repo.join(".git/HEAD"), false)
+                    .expect("symlink HEAD");
+            }
+        });
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn capture_notices_a_replaced_git_folder() {
+        let (_td, base) = canonical_tempdir();
+        let repo = base.join("repo");
+        init_repo(&repo);
+        let spare = base.join("spare");
+        git(&base, &["clone", "-q", "--no-hardlinks", "repo", "spare"]);
+        fs::copy(repo.join(".git/config"), spare.join(".git/config")).expect("same config");
+        let (result, attempts) = capture_during(&repo, |attempt| {
+            if attempt == 1 {
+                fs::rename(repo.join(".git"), base.join("old-git")).expect("move .git away");
+                fs::rename(spare.join(".git"), repo.join(".git")).expect("move other .git in");
+            }
+        });
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(attempts, 2);
     }
 }
