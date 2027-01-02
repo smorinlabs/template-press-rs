@@ -13,7 +13,7 @@ use template_press::{
 
 use crate::rebrand_cmd::add_origin;
 use crate::self_removal::{remove_listed_text, stand_in_for_removed_crates};
-use crate::verify_cmd::{absent_names, restage_sandbox, scan_scope};
+use crate::verify_cmd::{absent_name_problems, absent_names, restage_sandbox, scan_scope};
 
 /// One entry of `name_warnings` in the JSON output of `press verify`.
 #[derive(Serialize)]
@@ -61,6 +61,58 @@ pub(crate) fn outputs_that_may_hold_names<'a>(
             })
     });
     Ok(outputs.map(|rule| &*rule.file).collect())
+}
+
+/// The names that the new project loses with the files of `[[remove]]` and `[[reset]]`, whether or
+/// not it keeps `press`.
+#[derive(Default)]
+pub(crate) struct LostNames {
+    /// One message for each name.
+    pub(crate) problems: Vec<String>,
+    /// A command may write the names again.
+    pub(crate) may_come_back: bool,
+}
+
+/// Find the names that are nowhere after the `[[remove]]` and `[[reset]]` rules are applied.
+/// `plan` has only the `[[remove]]` rules.
+pub(crate) fn find_lost(
+    target: &Path,
+    source: &Identity,
+    rules: &Rules,
+    plan: &RemovalPlan,
+    resets: &[(ResetRule, String)],
+    snapshot: &SurfaceSnapshot,
+) -> Result<LostNames> {
+    if plan.members().is_empty() && resets.is_empty() {
+        return Ok(LostNames::default());
+    }
+    let accepted = load_verify_config(target)?.ignores;
+    let writes_manifest = rules.regenerate.iter().any(|rule| is_manifest(&rule.file));
+    let may_come_back = !rules.edit.is_empty()
+        || writes_manifest
+        || !outputs_that_may_hold_names(rules, &accepted)?.is_empty();
+
+    let owned = OwnedSandbox::new(Some(target))?;
+    let fsync = FsyncPolicy::SkipSync;
+    let copy = make_sandbox_with_options(target, owned.path(), fsync, Some(snapshot))?.path;
+    let _ = apply_resets(&copy, resets)?;
+    let _ = apply_removal_plan(&copy, plan, &BTreeMap::new())?;
+    restage_sandbox(&copy)?;
+    add_origin(&copy, source)?;
+    let problems = match absent_name_problems(&copy, source, rules) {
+        // A manifest that a command still changes may be unreadable before.
+        Err(_) if may_come_back => Vec::new(),
+        found => found?,
+    };
+    Ok(LostNames {
+        problems,
+        may_come_back,
+    })
+}
+
+/// Whether `path` is a manifest, which also says what the project is.
+fn is_manifest(path: &str) -> bool {
+    matches!(path, "pyproject.toml" | "package.json") || path.ends_with("Cargo.toml")
 }
 
 /// Why [`find`] has no result.
@@ -143,8 +195,8 @@ pub(crate) fn find(
     };
     let before = absent()?;
     for output in outputs {
-        // A manifest also says what the project is, so the check needs it.
-        if matches!(output, "pyproject.toml" | "package.json") || output.ends_with("Cargo.toml") {
+        // The check needs the manifests.
+        if is_manifest(output) {
             continue;
         }
         let path = copy.join(output);

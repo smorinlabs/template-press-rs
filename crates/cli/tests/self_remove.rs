@@ -1901,15 +1901,58 @@ fn verify_and_rebrand_agree_about_a_name_that_stays() {
 }
 
 /// Self-removal is not the reason for this problem, so the check after removal does not report it.
+/// `press rebrand` refuses such a template with every flag, so `press verify` does too.
 #[test]
-fn verify_after_removal_ignores_a_name_that_is_lost_anyway() {
-    let project = name_only_in_lost_text(CUT, REMOVE_FILE);
-    project.write("Justfile", &format!("test:\n{}", block("# a tool\n")));
+fn verify_refuses_a_name_that_other_rules_take_away() {
+    let check_lost = |own: &str, other: &str, flags: &[&str]| {
+        let project = name_only_in_lost_text(own, other);
+        let text = format!("test:\n{}", block("# a tool\n"));
+        project.write("Justfile", &text);
+        if project.has("ci/check.txt") {
+            project.write("ci/check.txt", "a tool\n");
+        }
+        project.commit();
+        let out = project.run("verify", &[]);
+        project.refuses_without_writing(&out, Exit::Runtime, "'Copper Board' not found");
+        assert!(
+            !out.stderr.contains("after removing press"),
+            "{}",
+            out.stderr
+        );
+        let data = verify_json(&project, Exit::Runtime);
+        assert!(data.get("after_removal").is_none(), "{data}");
+        let lost = data["lost_names"][0].as_str().expect("lost_names");
+        assert!(lost.contains("'Copper Board' not found"), "{data}");
+        for extra in flags {
+            let out = project.press_as(UNRELATED, &[extra]);
+            project.refuses_without_writing(&out, Exit::Runtime, "'Quartz Lantern' not found");
+        }
+    };
+    let flags = ["--keep-press", "--remove-press"];
+    check_lost(CUT, REMOVE_FILE, &flags);
+    check_lost(LISTED, REMOVE_DIR, &flags);
+    check_lost("[self_remove]\nenabled = false\n", RESET, &flags[..1]);
+}
+
+/// The name is lost, but a command may write it again, so `press verify` only warns.
+#[test]
+fn verify_warns_about_a_lost_name_that_a_command_can_write() {
+    let edit = shell_cmd_toml(
+        "echo Quartz Lantern > tool.txt",
+        "echo Quartz Lantern> tool.txt",
+    );
+    let own = format!(
+        "[self_remove]\nenabled = false\n\n\
+         [[edit]]\nfile = \"tool.txt\"\ncommand = {edit}\nexpect = \"Quartz\"\n"
+    );
+    let project = name_only_in_lost_text(&own, REMOVE_FILE);
+    project.write("ci/check.txt", "a tool\n");
+    project.write("tool.txt", "a tool\n");
     project.commit();
     let data = verify_json(&project, Exit::Success);
-    assert!(data.get("after_removal").is_none(), "{data}");
-    let out = project.press_as(UNRELATED, &["--keep-press", "--dry-run"]);
-    check(&out, Exit::Runtime);
+    let warning = data["warnings"][0].as_str().unwrap_or_default();
+    assert!(warning.contains("'Copper Board' not found"), "{data}");
+    check(&project.press_as(UNRELATED, &[]), Exit::Success);
 }
 
 #[test]
