@@ -491,6 +491,7 @@ core = "acme-tool-core"
             &repo.to_string_lossy(),
             "--config",
             &answers.to_string_lossy(),
+            "--keep-press",
         ],
     );
     assert_eq!(

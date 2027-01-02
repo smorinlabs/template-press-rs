@@ -973,6 +973,11 @@ pub(crate) fn prepare_pressed_copy(
     let src_rel = SafeRelPath::new(SOURCE_CONFIG_REL)?;
     let _ = write_control(copy, &src_rel, &render_source_config(dest))?;
     let _ = write_press_receipt(copy)?;
+    add_origin(copy, dest)
+}
+
+/// Give a private copy the remote of the project that `names` describes.
+pub(crate) fn add_origin(copy: &Path, names: &Identity) -> Result<()> {
     let output = Command::new("git")
         .arg("-C")
         .arg(copy)
@@ -981,7 +986,7 @@ pub(crate) fn prepare_pressed_copy(
             "remote",
             "add",
             "origin",
-            &format!("https://github.com/{}/{}.git", dest.owner, dest.repo_name),
+            &format!("https://github.com/{}/{}.git", names.owner, names.repo_name),
         ])
         .env_clear()
         .envs(scrubbed_git_env(None, None))

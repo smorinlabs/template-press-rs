@@ -28,8 +28,9 @@ use template_press::{
     manifest_warnings, mismatches, plan_removals_with_snapshot, py_repr, receipt_binding_problem,
     receipt_present, removal_receipt_text, removal_rules_view, removed_files_from_receipt,
     render_ignored_languages, render_stale, render_undeclared, resolve_target_path,
-    safe_write_with_sync, scan, scrubbed_git_env, sibling_guidance, synthesize_dest,
-    synthesize_shapes, translate_path, validate_keep_names, validate_removal_conflicts,
+    safe_write_with_sync, scan, scrubbed_git_env, self_removed_problem, sibling_guidance,
+    synthesize_dest, synthesize_shapes, translate_path, validate_keep_names,
+    validate_removal_conflicts,
 };
 use tracing::subscriber::{NoSubscriber, with_default};
 
@@ -40,6 +41,7 @@ use crate::old_names::{
 };
 use crate::rebrand_cmd::preflight_directory_receipt;
 use crate::rehearsal::dry_run_problem;
+use crate::self_removal::{LeftoverJson, RemovalCheck};
 
 /// Start of the message for a file that cannot be read, such as a manifest.
 pub(crate) const PREFLIGHT_FAILED: &str = "preflight failed: ";
@@ -517,6 +519,10 @@ struct VerifyJson<'a> {
     missing_programs: &'a BTreeSet<String>,
     rules_checked: bool,
     name_shapes: &'a [NameShape],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    leftover_calls: Vec<LeftoverJson<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after_removal: Option<&'a str>,
 }
 
 fn char_span_to_byte_span(text: &str, col: usize, val_char_len: usize) -> Option<(usize, usize)> {
@@ -621,6 +627,16 @@ pub fn run_verify_with_sync(
     verify(cwd, target_arg, as_json, false, fsync, stdout, stderr)
 }
 
+/// Check a private copy of a template from which `press` is already removed.
+pub(crate) fn verify_after_removal(
+    copy: &Path,
+    fsync: FsyncPolicy,
+    stderr: &mut dyn Write,
+) -> Exit {
+    let stdout = &mut std::io::sink();
+    check(copy, copy, false, false, true, fsync, stdout, stderr)
+}
+
 /// Run the check, and print an error as JSON when `as_json` asks for it.
 fn verify(
     cwd: &Path,
@@ -632,10 +648,14 @@ fn verify(
     stderr: &mut dyn Write,
 ) -> Exit {
     if !as_json {
-        return check(cwd, target_arg, as_json, quiet, fsync, stdout, stderr);
+        return check(
+            cwd, target_arg, as_json, quiet, false, fsync, stdout, stderr,
+        );
     }
     let (mut json, mut text) = (Vec::new(), Vec::new());
-    let exit = check(cwd, target_arg, as_json, quiet, fsync, &mut json, &mut text);
+    let exit = check(
+        cwd, target_arg, as_json, quiet, false, fsync, &mut json, &mut text,
+    );
     if json.is_empty() {
         let text = String::from_utf8_lossy(&text);
         let start = text.find("error: ").unwrap_or_default();
@@ -650,16 +670,30 @@ fn verify(
 }
 
 /// `quiet` sends the list of unchecked files to `stderr`, because the caller drops `stdout`.
+///
+/// `after_removal` turns off the checks that only the whole template needs: its rules, its
+/// self-removal, and the name shapes. Programs that Git ignores are not in a private copy, so the
+/// rules cannot be checked there.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one flag more than the public entry points"
+)]
 fn check(
     cwd: &Path,
     target_arg: &Path,
     as_json: bool,
     quiet: bool,
+    after_removal: bool,
     fsync: FsyncPolicy,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Exit {
     let target = resolve_target(cwd, target_arg);
+    match self_removed_problem(&target) {
+        Ok(None) => {}
+        Ok(Some(problem)) => return fail(stderr, &problem),
+        Err(err) => return fail(stderr, &format!("{PREFLIGHT_FAILED}{err}")),
+    }
 
     let source = match load_source_config(&target, None) {
         Ok(Some(id)) => id,
@@ -861,6 +895,8 @@ fn check(
     let pressed = unbound.is_none();
     let mut rule_problems = Vec::new();
     let mut missing_programs = BTreeSet::new();
+    let removes_press = !after_removal && rules.self_remove.enabled && !receipt_present(&target);
+    let mut removal = RemovalCheck::default();
 
     let press_result = (|| -> Result<_> {
         let mut reset_stubs = Vec::with_capacity(rules.reset.len());
@@ -877,55 +913,69 @@ fn check(
             Some(&source_snapshot),
         )?;
         validate_removal_conflicts(&rules, &removal_plan, &sandbox_plan.renames)?;
-        let scan_ctx = ScanContext {
-            source: &source,
-            dest: &synth,
-            rules: &rules,
-            renames: &sandbox_plan.renames,
-            rendered_rules: Some(&sandbox_plan.rendered_rules),
-            table: sandbox_plan.table.as_ref(),
-        };
-        let checks = check_rules(
-            &target,
-            &scan_ctx,
-            &effective_rules,
-            &removal_plan,
-            &prior_removed.keys().cloned().collect(),
-            &target_snapshot,
-            RuleCheckMode::Verify,
-        )?;
-        rule_problems = rules.baml_problems(&source, &target_snapshot);
-        rule_problems.extend(checks.problems);
-        // A project that `press` made keeps its names, and a press that keeps them works.
-        if !pressed {
-            rule_problems.extend(stale_generated_folders(&scan_ctx)?);
-            rule_problems.extend(outdated_rule_paths(
-                &load_selected_rules(&target, None)?.rules,
-                &rules,
+        if !after_removal {
+            let scan_ctx = ScanContext {
+                source: &source,
+                dest: &synth,
+                rules: &rules,
+                renames: &sandbox_plan.renames,
+                rendered_rules: Some(&sandbox_plan.rendered_rules),
+                table: sandbox_plan.table.as_ref(),
+            };
+            let checks = check_rules(
+                &target,
+                &scan_ctx,
+                &effective_rules,
+                &removal_plan,
+                &prior_removed.keys().cloned().collect(),
+                &target_snapshot,
+                RuleCheckMode::Verify,
+            )?;
+            rule_problems = rules.baml_problems(&source, &target_snapshot);
+            rule_problems.extend(checks.problems);
+            // A project that `press` made keeps its names, and a press that keeps them works.
+            if !pressed {
+                rule_problems.extend(stale_generated_folders(&scan_ctx)?);
+                rule_problems.extend(outdated_rule_paths(
+                    &load_selected_rules(&target, None)?.rules,
+                    &rules,
+                    &source,
+                    &synth,
+                    &sandbox_plan.renames,
+                )?);
+            }
+            if removes_press {
+                removal = RemovalCheck::run(
+                    &target,
+                    &source,
+                    &rules,
+                    &sandbox_plan.renames,
+                    sandbox_plan.table.as_ref(),
+                    &checks.resets,
+                    &target_snapshot,
+                )?;
+                rule_problems.append(&mut removal.problems);
+            }
+            if !rule_problems.is_empty() {
+                bail!("press rebrand would refuse these rules");
+            }
+            let resets: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
+            preflight_directory_receipt(
                 &source,
                 &synth,
+                &rules,
+                &removal_plan,
+                &prior_removed,
                 &sandbox_plan.renames,
-            )?);
+                &checks.edits,
+                &checks.regenerations,
+                &resets,
+                None,
+                None,
+                None,
+            )?;
+            missing_programs = checks.missing_programs;
         }
-        if !rule_problems.is_empty() {
-            bail!("press rebrand would refuse these rules");
-        }
-        let resets: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
-        preflight_directory_receipt(
-            &source,
-            &synth,
-            &rules,
-            &removal_plan,
-            &prior_removed,
-            &sandbox_plan.renames,
-            &checks.edits,
-            &checks.regenerations,
-            &resets,
-            None,
-            None,
-            None,
-        )?;
-        missing_programs = checks.missing_programs;
         let report = apply_with_options(
             &sandbox.path,
             &source,
@@ -1124,9 +1174,16 @@ fn check(
     let failed =
         !surviving.is_empty() || (!pressed && !stale.is_empty()) || equal_collision.is_some();
 
+    if removes_press
+        && !failed
+        && let Err(err) = removal.rehearse(&target, &source, &rules, &target_snapshot, fsync)
+    {
+        return fail(stderr, &format!("cannot check without press: {err}"));
+    }
+
     // `press` refuses a target that has a receipt, whatever the new names are.
     let mut name_shapes = Vec::new();
-    if !failed && !receipt_present(&target) {
+    if !failed && !removal.failed() && !after_removal && !receipt_present(&target) {
         match try_name_shapes(&target, &source) {
             Ok(shapes) => name_shapes = shapes,
             Err(err) => return fail(stderr, &format!("cannot try other names: {err}")),
@@ -1145,7 +1202,7 @@ fn check(
 
     if as_json {
         let payload = VerifyJson {
-            verified: !failed,
+            verified: !failed && !removal.failed(),
             surviving: &surviving,
             stale_ignores: &stale,
             unavailable_submodules: &submodules,
@@ -1165,6 +1222,8 @@ fn check(
             missing_programs: &missing_programs,
             rules_checked: true,
             name_shapes: &name_shapes,
+            leftover_calls: removal.calls_json(),
+            after_removal: removal.after_removal.as_deref(),
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {
             let _ = writeln!(stdout, "{rendered}");
@@ -1207,6 +1266,7 @@ fn check(
             warn(&text, problem);
         }
     }
+    removal.warn(stderr);
     for program in &missing_programs {
         let _ = writeln!(
             stderr,
@@ -1232,6 +1292,13 @@ fn check(
                 &source,
                 stderr,
             );
+            removal.write_failure(stderr);
+        }
+        return Exit::Runtime;
+    }
+    if removal.failed() {
+        if !as_json {
+            removal.write_failure(stderr);
         }
         return Exit::Runtime;
     }

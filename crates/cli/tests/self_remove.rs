@@ -847,8 +847,8 @@ fn keep_press_then_stale_path_is_named() {
     project.refuses_without_writing(&out, Exit::Usage, "src/demo_widget/hook.py");
 }
 
-#[test]
-fn name_only_in_a_block_writes_nothing() {
+/// A template whose display name is only in a template-only block.
+fn name_only_in_a_block() -> Project {
     let project = Project::plain();
     // The package name also matches a display name with the same words, so this one has others.
     for file in ["README.md", "src/demo_widget/__init__.py"] {
@@ -860,6 +860,12 @@ fn name_only_in_a_block_writes_nothing() {
     project.write("Justfile", &block("# Copper Board\n"));
     project.rules("[self_remove]\nblocks = [\"Justfile\"]\n");
     project.commit();
+    project
+}
+
+#[test]
+fn name_only_in_a_block_writes_nothing() {
+    let project = name_only_in_a_block();
     let names = ["Acme", "Tool", "acmectl", "acmelabs", "Quartz Lantern"];
     let out = project.press_as(names, &[]);
     project.refuses_without_writing(&out, Exit::Runtime, "nothing written");
@@ -886,4 +892,317 @@ fn dry_run_shows_the_plan_before_leftover_calls() {
     let out = project.press(&["--dry-run"]);
     project.refuses_without_writing(&out, Exit::Usage, "Makefile:2: press verify");
     assert!(out.stdout.contains(STUB), "stdout:\n{}", out.stdout);
+}
+
+/// The last line of `press verify` for a template with a leftover call.
+const WILL_REFUSE: &str = "press rebrand will refuse this template until [self_remove] is \
+                           complete, or enabled = false is set.";
+
+/// Run `press verify --json`, and parse everything that it prints to stdout.
+#[track_caller]
+fn verify_json(project: &Project, exit: Exit) -> serde_json::Value {
+    let out = project.run("verify", &["--json"]);
+    check(&out, exit);
+    serde_json::from_str(&out.stdout).unwrap_or_else(|err| panic!("{err}:\n{}", out.stdout))
+}
+
+#[test]
+fn verify_passes_complete_template() {
+    let project = Project::full();
+    project.commit();
+    let out = project.run("verify", &[]);
+    check(&out, Exit::Success);
+    assert!(!out.stderr.contains("warning: "), "{}", out.stderr);
+    let data = verify_json(&project, Exit::Success);
+    assert_eq!(data["verified"], true);
+    for field in ["leftover_calls", "after_removal"] {
+        assert!(data.get(field).is_none(), "{field}: {data}");
+    }
+}
+
+#[test]
+fn verify_passes_opted_out_template() {
+    let project = Project::plain();
+    project.write("Makefile", "check:\n\tpress verify\n");
+    project.rules("[self_remove]\nenabled = false\n");
+    project.commit();
+    check(&project.run("verify", &[]), Exit::Success);
+}
+
+#[track_caller]
+fn check_verify_leftover(project: &Project) {
+    project.write("Makefile", "check:\n\tpress verify\n");
+    project.commit();
+    let out = project.run("verify", &[]);
+    project.refuses_without_writing(&out, Exit::Runtime, "Makefile:2: press verify");
+    let last = out.stderr.trim_end().lines().last();
+    assert_eq!(last, Some(WILL_REFUSE), "{}", out.stderr);
+    assert!(
+        !out.stderr.contains("source identity survived"),
+        "{}",
+        out.stderr
+    );
+    assert!(!out.stdout.contains("verified: "), "{}", out.stdout);
+
+    let data = verify_json(project, Exit::Runtime);
+    assert_eq!(data["verified"], false, "{data}");
+    assert_eq!(
+        data["leftover_calls"],
+        serde_json::json!([
+            { "path": "Makefile", "line": 2, "text": "press verify", "kind": "blocking" }
+        ]),
+        "{data}"
+    );
+}
+
+#[test]
+fn verify_fails_on_leftover_with_table() {
+    check_verify_leftover(&Project::full());
+}
+
+#[test]
+fn verify_fails_on_leftover_without_table() {
+    let project = Project::plain();
+    project.rules("[rules]\nlanguages = [\"python\"]\n");
+    check_verify_leftover(&project);
+}
+
+#[test]
+fn verify_reports_leftover_and_surviving_name() {
+    let project = Project::full();
+    project.write("vendor/v.txt", "upstream demo-widget\n");
+    let rules = full_rules(&copy_lock(), "");
+    project.rules(&rules.replace("[rules]", "[rules]\nextra_exclude_dirs = [\"vendor\"]"));
+    check_leftover_and_name(&project);
+}
+
+#[track_caller]
+fn check_leftover_and_name(project: &Project) {
+    project.write("Makefile", "check:\n\tpress verify\n");
+    project.commit();
+    let out = project.run("verify", &[]);
+    check(&out, Exit::Runtime);
+    for expected in [
+        "source identity survived",
+        "vendor/v.txt",
+        "Makefile:2: press verify",
+        WILL_REFUSE,
+    ] {
+        assert!(out.stderr.contains(expected), "{expected}:\n{}", out.stderr);
+    }
+}
+
+#[test]
+fn verify_only_warns_about_harmless_mentions() {
+    let project = Project::full();
+    project.write("docs/SETUP.md", "# Setup\n\nRun press verify first.\n");
+    project.write("setup.sh", "press rebrand --config answers.toml\n");
+    project.commit();
+    let out = project.run("verify", &[]);
+    check(&out, Exit::Success);
+    assert!(
+        out.stderr.contains("docs/SETUP.md: 1 lines"),
+        "{}",
+        out.stderr
+    );
+    let data = verify_json(&project, Exit::Success);
+    assert_eq!(data["verified"], true);
+    let kinds: Vec<_> = data["leftover_calls"]
+        .as_array()
+        .expect("calls")
+        .iter()
+        .map(|call| &call["kind"])
+        .collect();
+    assert_eq!(kinds, ["warning", "warning"]);
+}
+
+/// Change a template, and check that both commands give the same answer about it.
+#[track_caller]
+fn check_agreement(change: impl Fn(&Project), accepted: bool) {
+    let project = Project::full();
+    change(&project);
+    project.commit();
+    let verify = project.run("verify", &[]);
+    assert_eq!(
+        verify.exit == Exit::Success,
+        accepted,
+        "verify:\n{}",
+        verify.stderr
+    );
+    assert_eq!(project.status(), "", "press verify changed files");
+    let rebrand = project.press(&[]);
+    assert_eq!(
+        rebrand.exit == Exit::Success,
+        accepted,
+        "rebrand:\n{}",
+        rebrand.stderr
+    );
+}
+
+fn leave_a_call(project: &Project) {
+    project.write("Makefile", "check:\n\tpress verify\n");
+}
+
+#[test]
+fn verify_and_rebrand_agree() {
+    check_agreement(|_| {}, true);
+    check_agreement(leave_a_call, false);
+    check_agreement(|p| p.write("Justfile", "test:\n    pytest\n"), false);
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_the_table() {
+    check_agreement(
+        |p| p.rules(&full_rules(&copy_lock(), ", \"missing.txt\"")),
+        false,
+    );
+    check_agreement(
+        |p| {
+            leave_a_call(p);
+            let rules = p.read(RULES);
+            p.rules(&rules.replace("[self_remove]", "[self_remove]\nenabled = false"));
+        },
+        true,
+    );
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_commands() {
+    // The command names a file that is deleted before the command runs.
+    check_agreement(
+        |p| {
+            p.write("gate.txt", "old\n");
+            let lock = r#"["git", "hash-object", "gate.txt"]"#;
+            p.rules(&full_rules(lock, ", \"gate.txt\""));
+        },
+        false,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_and_rebrand_agree_about_a_script() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    check_agreement(
+        |p| {
+            p.write("tools/lock.sh", "#!/bin/sh\ncp pyproject.toml uv.lock\n");
+            let script = p.repo.join("tools/lock.sh");
+            fs::set_permissions(script, fs::Permissions::from_mode(0o755)).expect("chmod");
+            p.rules(&full_rules(r#"["tools/lock.sh"]"#, ""));
+        },
+        true,
+    );
+}
+
+#[test]
+fn verify_catches_a_name_only_in_a_block() {
+    let project = name_only_in_a_block();
+    let out = project.run("verify", &[]);
+    project.refuses_without_writing(&out, Exit::Runtime, "after removing press:\n");
+    let (_, after) = out
+        .stderr
+        .split_once("after removing press:\n")
+        .expect("heading");
+    assert!(after.contains("Copper Board"), "{after}");
+    assert!(!out.stderr.contains(WILL_REFUSE), "{}", out.stderr);
+
+    let table = project.read(RULES);
+    project.rules(&format!("{table}enabled = false\n"));
+    project.commit();
+    check(&project.run("verify", &[]), Exit::Success);
+}
+
+#[test]
+fn verify_prints_one_json_document() {
+    let data = verify_json(&name_only_in_a_block(), Exit::Runtime);
+    assert_eq!(data["verified"], false);
+    assert_eq!(data["surviving"], serde_json::json!([]));
+    assert_eq!(data["name_shapes"], serde_json::json!([]));
+    let after = data["after_removal"].as_str().expect("after_removal");
+    assert!(after.contains("Copper Board"), "{after}");
+}
+
+#[test]
+fn verify_reports_bad_markers() {
+    let project = Project::full();
+    project.write("Justfile", "# press:template-only start\ntest:\n");
+    project.commit();
+    let problem = "has no `press:template-only end`";
+    let out = project.run("verify", &[]);
+    project.refuses_without_writing(&out, Exit::Usage, problem);
+    let data = verify_json(&project, Exit::Usage);
+    let problems = data["rule_problems"].as_array().expect("problems");
+    assert_eq!(problems.len(), 1, "{data}");
+    assert!(data.to_string().contains(problem), "{data}");
+}
+
+#[test]
+fn verify_accepts_uncommitted_template_changes() {
+    let project = Project::full();
+    project.commit();
+    for file in [RULES, "Justfile"] {
+        project.write(file, &format!("{}# my edit\n", project.read(file)));
+    }
+    project.write(STUB, "# Changelog\n\nNothing yet.\n");
+    let out = project.run("verify", &[]);
+    check(&out, Exit::Success);
+    assert!(!out.stderr.contains("press rebrand"), "{}", out.stderr);
+}
+
+#[test]
+fn verify_in_self_removed_project_explains() {
+    let project = Project::full();
+    let template = project.commit();
+    check(&project.press(&[]), Exit::Success);
+    project.adopt();
+    let out = project.run("verify", &[]);
+    project.refuses_without_writing(&out, Exit::Usage, "press removed itself from this project");
+    git(
+        &project.repo,
+        &["checkout", &template, "--", RULES, "press/stubs"],
+    );
+    project.commit();
+    check(&project.run("verify", &[]), Exit::Success);
+}
+
+#[test]
+fn verify_ignore_in_a_block_needs_force() {
+    let project = Project::full();
+    project.write(
+        "vendor/v.txt",
+        &format!("first\n{}", block("upstream demo-widget\n")),
+    );
+    let rules = full_rules(&copy_lock(), "")
+        .replace("[rules]", "[rules]\nextra_exclude_dirs = [\"vendor\"]")
+        .replace("blocks = [", "blocks = [\"vendor/v.txt\", ");
+    let with_ignores = |more: &str| {
+        let mut text = rules.clone();
+        for field in ["repo_name", "package_name", "display_name"] {
+            text.push_str(&format!(
+                "\n[[verify.ignore]]\nfield = \"{field}\"\nfile = \"vendor/v.txt\"\n\
+                 anchor = \"upstream\"\n{more}"
+            ));
+        }
+        project.rules(&text);
+        project.commit();
+        project.run("verify", &[])
+    };
+    let out = with_ignores("");
+    check(&out, Exit::Runtime);
+    let (_, after) = out
+        .stderr
+        .split_once("after removing press:\n")
+        .unwrap_or_else(|| panic!("no heading:\n{}", out.stderr));
+    assert!(after.contains("stale ignore"), "{after}");
+    check(&with_ignores("force = true\n"), Exit::Success);
+}
+
+#[test]
+fn verify_does_not_change_the_target() {
+    let project = Project::full();
+    let before = project.commit();
+    check(&project.run("verify", &[]), Exit::Success);
+    assert_eq!(project.status(), "");
+    assert_eq!(git(&project.repo, &["rev-parse", "HEAD"]).trim(), before);
 }

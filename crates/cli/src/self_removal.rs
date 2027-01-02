@@ -1,4 +1,5 @@
-//! The steps of `press rebrand` that remove `press` from the new project.
+//! The steps of `press rebrand` that remove `press` from the new project, and the checks of them in
+//! `press verify`.
 //!
 //! After [`choose`], `rules.self_remove.enabled` says whether this run removes `press`. Every other
 //! step does nothing if it is `false`.
@@ -7,15 +8,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
+use serde::Serialize;
 use template_press::{
-    LeftoverCall, LeftoverKind, RECEIPT_REL, RULES_REL, RemovalPlan, ResetPreview, Rules,
-    SOURCE_CONFIG_REL, SelfRemoveRecord, SurfaceSnapshot, delete_press_files,
-    find_planned_leftovers, find_written_leftovers, render_leftover_counts, render_leftovers,
-    translate_path,
+    FsyncPolicy, Identity, LeftoverCall, LeftoverKind, OwnedSandbox, RECEIPT_REL, RULES_REL,
+    RemovalPlan, RemoveMode, ResetPreview, Rules, SOURCE_CONFIG_REL, SelfRemoveRecord,
+    SubstitutionTable, SurfaceSnapshot, apply_block_cuts, check_remove_targets, delete_press_files,
+    find_planned_leftovers, find_written_leftovers, make_sandbox_with_options,
+    plan_removals_with_snapshot, preflight_self_removal, remove_command_conflicts,
+    render_leftover_counts, render_leftovers, translate_path, validate_removal_conflicts,
 };
 
 use crate::exit::Exit;
+use crate::rebrand_cmd::add_origin;
+use crate::verify_cmd::{restage_sandbox, verify_after_removal};
 
 /// Decide whether this run removes `press`, and if so, add the listed files to the removal rules.
 pub(crate) fn choose(mut rules: Rules, keep_press: bool, remove_press: bool) -> Rules {
@@ -76,11 +82,29 @@ pub(crate) fn planned_leftovers(
     if !rules.self_remove.enabled {
         return Ok(Vec::new());
     }
+    let calls = all_leftovers(target, rules, plan, resets, snapshot)?;
+    warn_about_leftovers(&calls, verbose, stderr);
+    Ok(of_kind(&calls, LeftoverKind::Blocking))
+}
+
+fn all_leftovers(
+    target: &Path,
+    rules: &Rules,
+    plan: &RemovalPlan,
+    resets: &[ResetPreview],
+    snapshot: &SurfaceSnapshot,
+) -> Result<Vec<LeftoverCall>> {
     let resets: Vec<(String, String)> = resets
         .iter()
         .map(|p| (p.rule.file.clone(), p.stub_text.clone()))
         .collect();
-    let calls = find_planned_leftovers(target, rules, plan, &resets, snapshot)?;
+    Ok(find_planned_leftovers(
+        target, rules, plan, &resets, snapshot,
+    )?)
+}
+
+/// Warn about the calls that do not stop a press.
+fn warn_about_leftovers(calls: &[LeftoverCall], verbose: bool, stderr: &mut dyn Write) {
     for (kind, heading) in [
         (
             LeftoverKind::Warning,
@@ -91,7 +115,7 @@ pub(crate) fn planned_leftovers(
             "these calls to press may remain after [[edit]]:",
         ),
     ] {
-        let found = of_kind(&calls, kind);
+        let found = of_kind(calls, kind);
         if !found.is_empty() {
             let lines = if verbose {
                 render_leftovers(&found)
@@ -101,7 +125,6 @@ pub(crate) fn planned_leftovers(
             let _ = writeln!(stderr, "warning: {heading}\n{lines}");
         }
     }
-    Ok(of_kind(&calls, LeftoverKind::Blocking))
 }
 
 fn of_kind(calls: &[LeftoverCall], kind: LeftoverKind) -> Vec<LeftoverCall> {
@@ -275,4 +298,140 @@ fn mentions_check(target: &Path, file: &str) -> bool {
     markdown
         && std::fs::read_to_string(target.join(file))
             .is_ok_and(|text| text.contains("press-verify"))
+}
+
+/// What `press verify` found out about removing `press` from a template.
+#[derive(Default)]
+pub(crate) struct RemovalCheck {
+    /// Why `press rebrand` would refuse the rules.
+    pub(crate) problems: Vec<String>,
+    calls: Vec<LeftoverCall>,
+    /// What the check of the template without `press` printed, if it failed.
+    pub(crate) after_removal: Option<String>,
+}
+
+/// One entry of `leftover_calls` in the JSON output of `press verify`.
+#[derive(Serialize)]
+pub(crate) struct LeftoverJson<'a> {
+    path: &'a str,
+    line: usize,
+    text: &'a str,
+    kind: &'static str,
+}
+
+impl RemovalCheck {
+    /// Check the `[self_remove]` table as `press rebrand` does, and search for leftover calls.
+    ///
+    /// `rules` are the rules of the template as it is, without the listed files as removals.
+    pub(crate) fn run(
+        target: &Path,
+        source: &Identity,
+        rules: &Rules,
+        renames: &BTreeMap<String, String>,
+        table: Option<&SubstitutionTable>,
+        resets: &[ResetPreview],
+        snapshot: &SurfaceSnapshot,
+    ) -> Result<Self> {
+        let removing = rules.with_self_removal();
+        // The caller already checked the ordinary `[[remove]]` rules.
+        let listed = Rules {
+            remove: removing.remove[rules.remove.len()..].to_vec(),
+            ..rules.clone()
+        };
+        let mut problems =
+            check_remove_targets(target, &listed, &BTreeSet::new(), Some(snapshot), false)?;
+        problems.extend(remove_command_conflicts(&listed, renames)?);
+        let table = table.context("the trial press has no substitution table")?;
+        problems.extend(preflight_self_removal(target, rules, table, false, false)?);
+        let plan = plan_removals_with_snapshot(
+            target,
+            &removing,
+            source,
+            None,
+            RemoveMode::Verify,
+            None,
+            Some(snapshot),
+        )?;
+        if let Err(err) = validate_removal_conflicts(&removing, &plan, renames) {
+            problems.push(err.to_string());
+        }
+        Ok(Self {
+            problems,
+            calls: all_leftovers(target, &removing, &plan, resets, snapshot)?,
+            after_removal: None,
+        })
+    }
+
+    /// Check a private copy of the template without the listed files and blocks.
+    ///
+    /// The rules, the stubs, and the `[[remove]]` files stay, because the check needs them.
+    pub(crate) fn rehearse(
+        &mut self,
+        target: &Path,
+        source: &Identity,
+        rules: &Rules,
+        snapshot: &SurfaceSnapshot,
+        fsync: FsyncPolicy,
+    ) -> Result<()> {
+        let own = &rules.self_remove;
+        if self.failed() || (own.files.is_empty() && own.blocks.is_empty()) {
+            return Ok(());
+        }
+        let owned = OwnedSandbox::new(Some(target))?;
+        let copy = make_sandbox_with_options(target, owned.path(), fsync, Some(snapshot))?.path;
+        for file in &own.files {
+            std::fs::remove_file(copy.join(file))?;
+        }
+        let _ = apply_block_cuts(&copy, rules, &BTreeMap::new(), fsync)?;
+        restage_sandbox(&copy)?;
+        add_origin(&copy, source)?;
+        let mut text = Vec::new();
+        if verify_after_removal(&copy, fsync, &mut text) != Exit::Success {
+            self.after_removal = Some(String::from_utf8_lossy(&text).trim_end().to_owned());
+        }
+        Ok(())
+    }
+
+    /// Whether `press rebrand` would refuse the template because of what was found.
+    pub(crate) fn failed(&self) -> bool {
+        self.after_removal.is_some() || self.calls.iter().any(|c| c.kind == LeftoverKind::Blocking)
+    }
+
+    pub(crate) fn calls_json(&self) -> Vec<LeftoverJson<'_>> {
+        self.calls
+            .iter()
+            .map(|call| LeftoverJson {
+                path: &call.path,
+                line: call.line,
+                text: &call.text,
+                kind: match call.kind {
+                    LeftoverKind::Blocking => "blocking",
+                    LeftoverKind::Warning => "warning",
+                    LeftoverKind::MayRemain => "may_remain",
+                },
+            })
+            .collect()
+    }
+
+    pub(crate) fn warn(&self, stderr: &mut dyn Write) {
+        warn_about_leftovers(&self.calls, false, stderr);
+    }
+
+    /// Print why the check failed, if it did.
+    pub(crate) fn write_failure(&self, stderr: &mut dyn Write) {
+        if let Some(text) = &self.after_removal {
+            let _ = writeln!(stderr, "after removing press:\n{text}");
+        }
+        let blocking = of_kind(&self.calls, LeftoverKind::Blocking);
+        if !blocking.is_empty() {
+            let _ = writeln!(
+                stderr,
+                "verify FAILED \u{2014} the new project would still call press, which removes \
+                 itself:\n{}\n\
+                 press rebrand will refuse this template until [self_remove] is complete, or \
+                 enabled = false is set.",
+                render_leftovers(&blocking)
+            );
+        }
+    }
 }

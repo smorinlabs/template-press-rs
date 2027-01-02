@@ -399,7 +399,7 @@ fn rebrand_honors_every_way_to_accept_an_old_name() {
     template.commit();
     let verify = template.verify(&[]);
     assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
-    let out = template.rebrand(&orbit(), &[]);
+    let out = template.rebrand(&orbit(), &["--keep-press"]);
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "orbit-tools");
     assert_eq!(after.exit, Exit::Success, "{}", after.all());
