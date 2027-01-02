@@ -47,6 +47,8 @@ pub(crate) mod safety;
 #[cfg(feature = "config")]
 pub(crate) mod sandbox;
 #[cfg(feature = "config")]
+pub(crate) mod self_remove;
+#[cfg(feature = "config")]
 pub(crate) mod substitutions;
 #[cfg(feature = "config")]
 pub(crate) mod synthesize;

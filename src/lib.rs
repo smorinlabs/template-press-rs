@@ -37,7 +37,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(feature = "config")]
 pub use template_press_core::{
     ALLOWED_PLACEHOLDERS, ApplyOptions, ApplyReport, COMMAND_ENV_BASE, CONTROL_MARKERS, CargoFacts,
-    CargoSplit, CheckToolsReport, CleanOutput, CleanRule, DEFAULT_EXCLUDE_DIRS,
+    CargoSplit, CheckToolsReport, CleanOutput, CleanRule, CutText, DEFAULT_EXCLUDE_DIRS,
     DEFAULT_EXCLUDE_FILES, DEFAULT_FIELDS, DeclaredPath, DeclaredPathKind, DetectedLanguage,
     Discovered, EditPlan, EditRule, EqualFieldsPolicy, FindLeaksOptions, Finding,
     GitVisibilityState, HuntConsumer, HuntPolicy, Ignore, KNOWN_FIELDS, Language, LanguageDecision,
@@ -120,7 +120,7 @@ pub use template_press_core::{
     build_plan_with_snapshot, cargo_path_splits, cargo_problems, cargo_problems_with_snapshot,
     cargo_split_target_problems, cargo_split_target_problems_with_snapshot, cargo_warnings,
     check_rules, check_target_keep_names, check_target_keep_names_with_snapshot, copy_paths,
-    decode_text, discover, execute_edits, execute_regenerations, find_absent_values,
+    cut_blocks, decode_text, discover, execute_edits, execute_regenerations, find_absent_values,
     find_absent_values_with_snapshot, find_leaks, find_leaks_with_snapshot,
     git_visibility_state_from_snapshot, ignore_near_miss, iter_target_files, make_sandbox,
     make_sandbox_with_options, make_sandbox_with_sync, plan_removals, plan_removals_with_snapshot,

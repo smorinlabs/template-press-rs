@@ -186,6 +186,8 @@ pub use rebrand::sandbox::{
     Sandbox, make_sandbox, make_sandbox_with_options, make_sandbox_with_sync,
 };
 #[cfg(feature = "config")]
+pub use rebrand::self_remove::{CutText, cut_blocks};
+#[cfg(feature = "config")]
 pub use rebrand::substitutions::{
     HuntConsumer, HuntPolicy, Provenance, ProvenanceKind, RenamePlan, RenameStep,
     RenderedSubstitution, SPLIT_PATH_ROW_SUFFIX, SPLIT_RUST_ROW_SUFFIX, Scope, ScopeCoordinates,
