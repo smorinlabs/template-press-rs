@@ -23,6 +23,11 @@ Both commands give the same answer with and without `--keep-press`.
     (case 8).
   - `press verify` passes if Git tracks a file that an ignore rule matches and that the press renames, but
     `press rebrand` does not see the renamed file and fails.
+  - `press verify` says nothing about these cases, by decision, because it allows uncommitted changes and does not know
+    the options of the next `press rebrand`. `press rebrand` refuses them before it writes:
+    - a file in `files` or `blocks` that Git does not track, or that has uncommitted changes
+    - a rules file or stub with uncommitted changes, with `--allow-dirty`
+    - a call to `press` in a template with `enabled = false`, with `--remove-press`
 
 ### Tests & Tasks
 

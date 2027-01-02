@@ -2142,3 +2142,30 @@ fn an_excluded_listed_file_is_a_problem_of_a_project_that_keeps_press() {
     project.refuses_without_writing(&out, Exit::Usage, "excluded file vendor.txt");
     assert!(out.stderr.contains("with --keep-press"), "{}", out.stderr);
 }
+
+/// The rules reference lists these cases: `press verify` passes, and `press rebrand` writes nothing.
+#[test]
+fn verify_says_nothing_about_changed_rules_or_the_remove_option() {
+    let project = Project::full();
+    project.commit();
+    let rules = project.read(RULES);
+    project.write(RULES, &format!("{rules}# changed\n"));
+    check(&project.run("verify", &[]), Exit::Success);
+    let before = project.status();
+    let out = project.press(&["--allow-dirty"]);
+    check(&out, Exit::Usage);
+    assert!(
+        out.stderr.contains("has uncommitted changes"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(project.status(), before);
+
+    let project = Project::plain();
+    project.write("Makefile", "check:\n\tpress verify\n");
+    project.rules("[self_remove]\nenabled = false\n");
+    project.commit();
+    check(&project.run("verify", &[]), Exit::Success);
+    let out = project.press(&["--remove-press"]);
+    project.refuses_without_writing(&out, Exit::Usage, "Makefile:2: press verify");
+}

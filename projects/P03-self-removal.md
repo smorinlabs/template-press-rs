@@ -101,7 +101,7 @@ The complete tables:
 - Each blueprint adopts 8.0.0 in its own pull request after the release. That pull request removes the limit, adds the
   `[self_remove]` table and the edits above, and raises every version that the blueprint names.
 - The commits tried are older than these changes. The prepared changes need a refresh before they become pull requests.
-- **Open decision:** `press verify` can pass where `press rebrand` fails. The rules reference lists the
-  [known cases](../docs/reference/rules-reference.md#when-press-verify-passes-and-press-rebrand-fails). In the trials, a copy of
-  `py-launch-blueprint` with one comment that calls `press` in `pyproject.toml`, an `[[edit]]` target, showed the first case. This
-  follows the design, but not the rule that `press rebrand` must work whenever `press verify` passes.
+- **Decided:** If an `[[edit]]` target still calls `press`, `press verify` warns and passes. It runs no commands, so it cannot
+  know whether the command removes the call. If the call stays, `press rebrand` fails after it has changed files. In the
+  trials, one comment in `pyproject.toml` of a copy of `py-launch-blueprint` showed this. The rules reference lists it with
+  the other [known cases](../docs/reference/rules-reference.md#when-press-verify-passes-and-press-rebrand-fails).

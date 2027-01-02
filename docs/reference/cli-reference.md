@@ -54,7 +54,8 @@ In a project that `press` has removed itself from, `press rebrand`, `press verif
 | `-o, --output <FORMAT>` | `text` (default) or `json`.                        |
 | `--json`                | Short for `--output json`.                         |
 
-`press verify` fails with code `1` if a new project would still call a `press` that was removed.
+`press verify` fails with code `1` if a new project would still call a `press` that was removed. It also fails if `[[remove]]` or
+`[[reset]]` rules delete or replace the only files with a name of the template, and no command can write it again.
 
 ### `press check-tools` and `press clean`
 
