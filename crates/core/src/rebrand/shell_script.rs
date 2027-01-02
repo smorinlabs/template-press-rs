@@ -308,12 +308,14 @@ impl Script {
                 self.need(folder);
             }
             "set" => {
-                let is_off = words.iter().any(|word| word.text.starts_with('+'));
                 // The words after `--`, or after another word, are not options.
-                let is_option =
-                    |word: &&Word| is_flags(&word.text) && word.text != "-" && !word.is_open;
-                let mut flags = words.iter().take_while(is_option);
-                let is_on = flags.any(|word| word.text.contains('e'));
+                let is_option = |word: &&Word| {
+                    let text = &word.text;
+                    (is_flags(text) && text != "-" || text.starts_with('+')) && !word.is_open
+                };
+                let options: Vec<_> = words.iter().take_while(is_option).collect();
+                let is_off = options.iter().any(|word| word.text.starts_with('+'));
+                let is_on = options.iter().any(|word| word.text.contains('e'));
                 self.is_strict = !is_off && (self.is_strict || is_on);
             }
             "echo" | "printf" | "true" | ":" | "pwd" => {}

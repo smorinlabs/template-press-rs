@@ -898,8 +898,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        Rules, follow_links, listed_command_problems, listed_command_warnings,
-        removed_command_problems, removed_command_warnings,
+        Rules, listed_command_problems, listed_command_warnings, removed_command_problems,
+        removed_command_warnings,
     };
     use crate::rebrand::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
     use crate::rebrand::rules::EditRule;
@@ -983,6 +983,8 @@ mod tests {
         for script in [
             "sh scripts/gen.sh",
             "./scripts/gen.sh",
+            "set -e; set -- +argument; cat notes.txt; true",
+            "set -e -- +e; cat notes.txt; true",
             "cat < notes.txt",
             "cp notes.txt other.txt",
             "cp -r old/a.txt other",
@@ -1322,7 +1324,10 @@ mod tests {
         fs::write(root.join(r"a\b.txt"), "x\n").expect("write");
         std::os::unix::fs::symlink(r"a\b.txt", root.join("link")).expect("link");
         for path in ["link", "../repo/link"] {
-            assert_eq!(follow_links(&root, path).as_deref(), Some(r"a\b.txt"));
+            assert_eq!(
+                super::follow_links(&root, path).as_deref(),
+                Some(r"a\b.txt")
+            );
         }
     }
 

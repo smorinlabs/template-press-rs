@@ -1719,6 +1719,7 @@ fn run_both(make: impl Fn() -> Template + Sync, check: impl Fn(&str, &Out, &Temp
 }
 
 /// Both commands accept the template, also for the other shapes of names.
+#[cfg(unix)]
 fn check_accepted(make: impl Fn() -> Template + Sync) {
     run_both(make, |command, out, _| {
         assert_eq!(out.exit, Exit::Success, "{command}: {}", out.all());
@@ -1737,6 +1738,7 @@ fn check_refused(make: impl Fn() -> Template + Sync, cause: &str) {
 }
 
 /// A generated file, and the start of the rule that builds it.
+#[cfg(unix)]
 const OUT: &str = "[rules]\nextra_exclude_files = [\"out.txt\"]\n\n\
                    [[regenerate]]\nfile = \"out.txt\"\n";
 
