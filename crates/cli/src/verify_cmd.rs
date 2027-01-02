@@ -278,9 +278,17 @@ fn outdated_rule_paths(
         edits.chain(resets).chain(outputs)
     }
     const PACKAGE: &str = "{package_name}";
+    let mut new_paths = Vec::new();
+    for (_, path) in paths(rules) {
+        new_paths.push(translate_path(path, renames)?);
+    }
+    // A press writes the new package name into the folder of a rule, even if no file moves.
+    let outputs = new_paths.len() - rules.regenerate.len();
+    for (rule, path) in rules.regenerate.iter().zip(&mut new_paths[outputs..]) {
+        *path = rule.destination(path, synth)?;
+    }
     let mut problems = Vec::new();
-    for ((kind, written), (_, path)) in paths(written).zip(paths(rules)) {
-        let new_path = translate_path(path, renames)?;
+    for ((kind, written), new_path) in paths(written).zip(new_paths) {
         if written.replace(PACKAGE, &synth.package_name) == new_path {
             continue;
         }
