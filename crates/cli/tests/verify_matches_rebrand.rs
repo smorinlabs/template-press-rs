@@ -397,6 +397,22 @@ fn a_replaced_text_is_accepted_only_where_its_rule_writes() {
 
 #[cfg(unix)]
 #[test]
+fn a_replaced_text_is_accepted_only_in_links_that_its_rule_covers() {
+    let template = Template::python(&[("docs/a.md", b"plain\n")]).rules(
+        "[[replace]]\npattern = \"AcmeWidget {author}\"\nreason = \"test\"\n\
+         files = [\"docs/**\"]\npaths = true\n",
+    );
+    std::os::unix::fs::symlink("/absent/AcmeWidget Jane Dev", template.repo.join("link"))
+        .expect("symlink");
+    template.commit();
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("old names remain"), "{}", out.all());
+    assert!(!template.has_receipt());
+}
+
+#[cfg(unix)]
+#[test]
 fn a_link_to_a_file_with_a_related_name_can_be_pressed() {
     let template = Template::node(&[("src/acme-widget-core.js", b"// core\n")]);
     std::os::unix::fs::symlink("src/acme-widget-core.js", template.repo.join("core.js"))
