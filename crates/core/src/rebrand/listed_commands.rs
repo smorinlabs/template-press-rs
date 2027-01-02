@@ -1049,7 +1049,6 @@ mod tests {
             "cat other/*.sh",
             "rm -f notes.txt; echo n > out.txt",
             "rm -rf old && echo n > out.txt",
-            "echo n > out.txt # from notes.txt",
             "touch -c notes.txt && echo n > out.txt",
         ] {
             assert_eq!(found(dir.path(), &["sh", "-c", script]), (0, 0), "{script}");
@@ -1116,7 +1115,8 @@ mod tests {
             "rm -f notes.txt; cat notes.txt || true",
             "touch -c notes.txt; cat notes.txt || true",
             "echo \"# notes.txt\"",
-            "echo 'it' \"isn't\" # old\ncat notes.txt || true",
+            "echo n > out.txt # from notes.txt",
+            "echo 'it' \"isn't\" # a\ncat notes.txt || true",
             "cat other.txt#x; cat notes.txt || true",
             "cat note\\s.txt || true",
         ] {
@@ -1223,7 +1223,7 @@ mod tests {
         }
     }
 
-    /// A `#` is only the start of a comment if it is surely outside quotes.
+    /// Text after a `#` counts, because only a complete shell parser can find the comments.
     #[test]
     fn a_quoted_backslash_does_not_hide_a_removed_file() {
         let dir = project();
@@ -1237,7 +1237,9 @@ mod tests {
             r"echo \\ notes.txt || true",
             r"echo a \\# notes.txt || true",
             r"echo a\ # notes.txt || true",
-            // These cannot be read with certainty, so their comments count.
+            r"F='a #'; echo ${F% #} > uv.lock; cat notes.txt >> uv.lock || exit 1",
+            "echo a\u{a0}# > uv.lock; cat notes.txt >> uv.lock || exit 1",
+            r"tr -d '\\' < other.txt > uv.lock # notes.txt",
             r#"echo "$(echo " # ")" notes.txt || true"#,
             r"echo $'\' # ' notes.txt || true",
             "echo `echo ' # '` notes.txt || true",
@@ -1246,8 +1248,6 @@ mod tests {
             assert_eq!(found_listed(dir.path(), &command), (0, 1), "{script}");
             assert_eq!(found(dir.path(), &command), (0, 1), "{script}");
         }
-        let script = r"tr -d '\\' < other.txt > uv.lock # notes.txt";
-        assert_eq!(found(dir.path(), &["sh", "-c", script]), (0, 0));
     }
 
     /// Neither command needs or makes the file.

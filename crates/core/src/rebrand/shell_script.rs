@@ -440,27 +440,13 @@ pub(super) fn with_hidden(text: &str) -> String {
     text.chars().map(shown).collect()
 }
 
-/// A script without comments, and with each escaped character as [`items`] reads it. A character
-/// that would end a word is hidden until [`with_hidden`].
-///
-/// The comments stay if it is not certain which quotes belong together.
+/// A script with each escaped character as [`items`] reads it. A character that would end a word is
+/// hidden until [`with_hidden`]. Comments stay, because finding them needs a complete shell parser.
 pub(super) fn readable_script(script: &str) -> String {
-    let (text, is_closed) = read_script(script, false);
-    let is_certain = is_closed && !["$'", "$(", "`", "<<"].iter().any(|s| script.contains(s));
-    if is_certain {
-        text
-    } else {
-        read_script(script, true).0
-    }
-}
-
-/// The text of `script`, and whether its last quote is closed.
-fn read_script(script: &str, keep_comments: bool) -> (String, bool) {
     let mut text = String::new();
     let mut quote = None;
     let mut chars = script.chars().peekable();
     while let Some(c) = chars.next() {
-        let is_start = |before: char| before.is_whitespace() || ";&|".contains(before);
         match c {
             '\\' => {
                 let mut count = 1;
@@ -475,12 +461,6 @@ fn read_script(script: &str, keep_comments: bool) -> (String, bool) {
                     text.push('\\');
                 }
             }
-            '#' if !keep_comments
-                && quote.is_none()
-                && text.chars().next_back().is_none_or(is_start) =>
-            {
-                while chars.next_if(|c| *c != '\n').is_some() {}
-            }
             '\'' | '"' => {
                 if quote.is_none() {
                     quote = Some(c);
@@ -492,7 +472,7 @@ fn read_script(script: &str, keep_comments: bool) -> (String, bool) {
             _ => text.push(c),
         }
     }
-    (text, quote.is_none())
+    text
 }
 
 /// The position of the shell in `command` if the argument at `index` is the script of its `-c`.
