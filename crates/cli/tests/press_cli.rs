@@ -571,6 +571,7 @@ command = {gen2_cmd}
             "--config",
             &answers.to_string_lossy(),
             "--accept-origin-mismatch",
+            "--keep-press",
         ],
     );
     assert_eq!(

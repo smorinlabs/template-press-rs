@@ -34,5 +34,11 @@ Options:
       --diagnostics-json
           Emit a structured JSON diagnostic on rename-closure refusal instead of prose
 
+      --keep-press
+          Keep press in the new project
+
+      --remove-press
+          Remove press from the new project, even if the template keeps it
+
   -h, --help
           Print help

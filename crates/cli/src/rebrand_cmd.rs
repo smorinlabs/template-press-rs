@@ -17,21 +17,22 @@ use template_press::{
     Language, LanguageDecision, NodeManifest, OriginDecision, OwnedSandbox, PressHistoryState,
     RECEIPT_REL, RULES_REL, ReceiptData, RegenerationPlan, RemovalPlan, RemoveMode,
     RenamePreflight, ReplaceRule, ResetRule, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath,
-    SafetyError, ScanContext, SelectedRules, SubstitutionError, SubstitutionTable, SurfaceSnapshot,
-    apply_removal_plan, apply_resets, apply_with_options, build_plan_with_snapshot,
-    capture_surface_snapshot, cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot,
-    cargo_proposal, cargo_role_table, cargo_split_problems, cargo_split_roles,
-    cargo_split_target_problems_with_snapshot, cargo_warnings, check_rules,
-    check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv, discover,
-    execute_edits, execute_regenerations, final_validation_pass, frozen_remove_command_conflicts,
-    git_hardening_args, invalidate_receipt, load_answers, load_selected_rules, load_source_config,
-    make_sandbox_with_sync, manifest_warnings, mismatches, node_proposal,
-    plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace, py_repr,
-    receipt_present, removal_receipt_metadata, removal_receipt_text, removal_rules_view,
-    removed_files_from_receipt, render_edit_plan, render_frozen_remove_plan,
-    render_ignored_languages, render_leak_report, render_regenerate_plan, render_reset_plan,
-    render_source_config, render_stale, render_undeclared, resolve_target_path,
-    restore_control_files, revalidate_substitution_table, scrubbed_git_env, shell_join,
+    SafetyError, ScanContext, SelectedRules, SelfRemoveRecord, SubstitutionError,
+    SubstitutionTable, SurfaceSnapshot, apply_block_cuts, apply_removal_plan, apply_resets,
+    apply_with_options, build_plan_with_snapshot, capture_surface_snapshot, cargo_ident,
+    cargo_identity_problem, cargo_problems_with_snapshot, cargo_proposal, cargo_role_table,
+    cargo_split_problems, cargo_split_roles, cargo_split_target_problems_with_snapshot,
+    cargo_warnings, check_rules, check_target_keep_names_with_snapshot, check_target_languages,
+    closure_remedy_argv, discover, execute_edits, execute_regenerations, final_validation_pass,
+    frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt, load_answers,
+    load_selected_rules, load_source_config, make_sandbox_with_sync, manifest_warnings, mismatches,
+    node_proposal, plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace,
+    preflight_self_removal, py_repr, receipt_binding_problem, receipt_present,
+    removal_receipt_metadata, removal_receipt_text, removal_rules_view, removed_files_from_receipt,
+    render_edit_plan, render_frozen_remove_plan, render_ignored_languages, render_leak_report,
+    render_regenerate_plan, render_reset_plan, render_source_config, render_stale,
+    render_undeclared, resolve_target_path, restore_control_files, revalidate_substitution_table,
+    scrubbed_git_env, self_remove_from_receipt, self_removed_problem, shell_join,
     snapshot_control_files, snapshot_visibility_state, translate_removal_plan,
     validate_control_files, validate_keep_names, validate_removal_conflicts, validate_removal_plan,
     validate_reset_visibility, validate_visibility_state_with_snapshot, write_control,
@@ -41,6 +42,7 @@ use template_press::{
 use crate::exit::Exit;
 use crate::old_names::{OldNameSearch, find_unreplaced, stale_generated_folders};
 use crate::rehearsal::Rehearsal;
+use crate::self_removal;
 use crate::verify_cmd::{ignored_paths, run_verify, write_ignored_paths};
 
 const EXISTING_RECEIPT_PROBLEM: &str =
@@ -62,6 +64,10 @@ pub(crate) struct RebrandOptions<'a> {
     pub force: bool,
     pub allow_dirty: bool,
     pub diagnostics_json: bool,
+    /// Do not remove `press` from the new project.
+    pub keep_press: bool,
+    /// Remove `press` even if the template keeps it.
+    pub remove_press: bool,
     pub verbose: bool,
     /// Send warnings to `stderr`, because `stdout` is hidden.
     pub quiet: bool,
@@ -255,6 +261,9 @@ fn check_preconditions(
             "target is not a git repository: {}",
             target.display()
         )));
+    }
+    if let Some(problem) = self_removed_problem(target).map_err(|err| err.to_string())? {
+        return Ok(Some(problem));
     }
     if receipt_present(target) && !force {
         return Ok(Some(EXISTING_RECEIPT_PROBLEM.to_owned()));
@@ -912,6 +921,7 @@ pub(crate) fn preflight_directory_receipt(
     resets: &[String],
     platform: Option<&str>,
     origin: Option<&OriginDecision>,
+    self_remove: Option<&SelfRemoveRecord>,
 ) -> Result<()> {
     if removal_plan.directories.is_empty() && removal_plan.retained_history.is_empty() {
         return Ok(());
@@ -939,7 +949,7 @@ pub(crate) fn preflight_directory_receipt(
         clean: &clean_paths,
         remove_dirs: &directories,
         keep_names: &rules.keep_names,
-        self_remove: None,
+        self_remove,
     };
     let _ = preflight_receipt(source, dest, &data, Some(renames))?;
     Ok(())
@@ -1054,6 +1064,7 @@ fn run_press_apply(
     rendered_rules: &[(ReplaceRule, String, String)],
     active_table: &SubstitutionTable,
     origin: &OriginDecision,
+    self_remove: Option<&SelfRemoveRecord>,
     quiet: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -1081,6 +1092,7 @@ fn run_press_apply(
             &reset_files,
             Some(platform),
             Some(origin),
+            self_remove,
         )?;
         Ok(())
     })();
@@ -1124,6 +1136,9 @@ fn run_press_apply(
         let renamed_map: BTreeMap<String, String> = report.renamed.iter().cloned().collect();
         let removed_rels = apply_removal_plan(target, removal_plan, &renamed_map)?;
         report.removed.extend(removed_rels);
+        if rules.self_remove.enabled {
+            let _ = apply_block_cuts(target, rules, &renamed_map, FsyncPolicy::Sync)?;
+        }
 
         let any_command = !edit_plans.is_empty() || !regen_plans.is_empty();
         if any_command {
@@ -1280,7 +1295,7 @@ fn run_press_apply(
                 clean: &clean_paths,
                 remove_dirs: &all_directories,
                 keep_names: &rules.keep_names,
-                self_remove: None,
+                self_remove,
             };
             write_receipt(root, source, dest, &report, &data)
         };
@@ -1291,12 +1306,34 @@ fn run_press_apply(
             return Ok(Exit::Runtime);
         }
 
-        let not_searched = ignored_paths(
+        let final_snapshot = capture_surface_snapshot(target)?;
+        let not_searched = ignored_paths(target, rules, &final_snapshot, &renamed_map)?;
+
+        let files: Vec<&String> = phases
+            .edits
+            .iter()
+            .map(|(file, ..)| file)
+            .chain(phases.regenerations.iter().map(|(file, _)| file))
+            .collect();
+        let folders: Vec<&String> = phases.regenerate_dirs.iter().map(|d| &d.0).collect();
+        let problems = self_removal::problems_after_commands(
             target,
             rules,
-            &capture_surface_snapshot(target)?,
             &renamed_map,
+            &translated_rem,
+            &files,
+            &folders,
         )?;
+        if !problems.is_empty() {
+            let _ = writeln!(
+                stderr,
+                "error: a command in {RULES_REL} brought press back \u{2014} no receipt written:\n{}",
+                problems.join("\n")
+            );
+            let _ = writeln!(stderr, "{}", partial_rewrite_restore_hint(target));
+            let _ = writeln!(stderr, "{}", report.render());
+            return Ok(Exit::Runtime);
+        }
 
         let src_rel = SafeRelPath::new(SOURCE_CONFIG_REL)?;
         let _ = write_control(target, &src_rel, &render_source_config(dest))?;
@@ -1313,7 +1350,15 @@ fn run_press_apply(
             receipt_path.display()
         );
         let _ = writeln!(stdout, "updated {SOURCE_CONFIG_REL} to the new identity");
-        Ok(Exit::Success)
+        Ok(self_removal::finish(
+            target,
+            rules,
+            &renamed_map,
+            &final_snapshot,
+            quiet,
+            stdout,
+            stderr,
+        ))
     };
 
     match run_body() {
@@ -1374,7 +1419,7 @@ pub(crate) fn run_rebrand(
         }
 
         let (selected, receipt_text) = load_rules_and_removal_receipt(&target)?;
-        let rules = selected.rules;
+        let rules = self_removal::choose(selected.rules, opts.keep_press, opts.remove_press);
 
         let remove_files: Vec<&str> = rules.remove.iter().map(|r| r.file.as_str()).collect();
         let languages = check_target_languages(&target, rules.languages.as_deref(), &remove_files)?;
@@ -1413,7 +1458,14 @@ pub(crate) fn run_rebrand(
         {
             rules.clone().render_package_paths(dest)?;
         }
-        let rules = rules.render_package_paths(&source)?;
+        let mut rules = rules.render_package_paths(&source)?;
+        let earlier = self_remove_from_receipt(receipt_text.as_deref());
+        let already_removed =
+            earlier.removed && receipt_binding_problem(receipt_text.as_deref(), &source).is_none();
+        if already_removed {
+            self_removal::skip_earlier_cuts(&target, &mut rules, &earlier);
+        }
+        let self_remove = self_removal::record(&rules, &earlier);
         active_rules = rules.clone();
         for warning in manifest_warnings(&source, &found) {
             let _ = writeln!(stderr, "{warning}");
@@ -1559,6 +1611,60 @@ pub(crate) fn run_rebrand(
         let translated_rem = translate_removal_plan(&removal_plan, &plan.renames)?;
         let _ = removal_receipt_metadata(&translated_rem, &prior_removed, None)?;
 
+        let scan_ctx = ScanContext {
+            source: &source,
+            dest: &dest,
+            rules: &rules,
+            renames: &plan.renames,
+            rendered_rules: Some(&plan.rendered_rules),
+            table: plan.table.as_ref(),
+        };
+        let checks = check_rules(
+            &target,
+            &scan_ctx,
+            &effective_rules,
+            &removal_plan,
+            &prior_removed.keys().cloned().collect(),
+            &plan_snapshot,
+            opts.rule_mode,
+        )?;
+        let (edit_plans, regen_plans, reset_previews) =
+            (checks.edits, checks.regenerations, checks.resets);
+        let mut gate_problems = checks.problems;
+        gate_problems.extend(stale_generated_folders(&scan_ctx)?);
+        if rules.self_remove.enabled {
+            gate_problems.extend(preflight_self_removal(
+                &target,
+                &rules,
+                active_table,
+                already_removed,
+                opts.rule_mode == RuleCheckMode::Press,
+            )?);
+        }
+        if !gate_problems.is_empty() {
+            let _ = writeln!(
+                stderr,
+                "error: declared edit/regeneration/reset/removal cannot run \u{2014} nothing written:"
+            );
+            for problem in gate_problems {
+                let _ = writeln!(stderr, "  {problem}");
+            }
+            return Ok(Exit::Usage);
+        }
+
+        let leftovers = self_removal::planned_leftovers(
+            &target,
+            &rules,
+            &removal_plan,
+            &reset_previews,
+            &plan_snapshot,
+            opts.verbose,
+            stderr,
+        )?;
+        if !leftovers.is_empty() && !opts.dry_run {
+            return Ok(self_removal::refuse(&leftovers, stderr));
+        }
+
         let rename_preflight =
             preflight_rename_noreplace(&target, &active_table.rename_plan, true, !opts.dry_run)?;
         if !rename_preflight.atomic() {
@@ -1590,38 +1696,6 @@ pub(crate) fn run_rebrand(
             }
         }
 
-        let scan_ctx = ScanContext {
-            source: &source,
-            dest: &dest,
-            rules: &rules,
-            renames: &plan.renames,
-            rendered_rules: Some(&plan.rendered_rules),
-            table: plan.table.as_ref(),
-        };
-        let checks = check_rules(
-            &target,
-            &scan_ctx,
-            &effective_rules,
-            &removal_plan,
-            &prior_removed.keys().cloned().collect(),
-            &plan_snapshot,
-            opts.rule_mode,
-        )?;
-        let (edit_plans, regen_plans, reset_previews) =
-            (checks.edits, checks.regenerations, checks.resets);
-        let mut gate_problems = checks.problems;
-        gate_problems.extend(stale_generated_folders(&scan_ctx)?);
-        if !gate_problems.is_empty() {
-            let _ = writeln!(
-                stderr,
-                "error: declared edit/regeneration/reset/removal cannot run \u{2014} nothing written:"
-            );
-            for problem in gate_problems {
-                let _ = writeln!(stderr, "  {problem}");
-            }
-            return Ok(Exit::Usage);
-        }
-
         let reset_files: Vec<String> = reset_previews.iter().map(|p| p.rule.file.clone()).collect();
         preflight_directory_receipt(
             &source,
@@ -1635,6 +1709,7 @@ pub(crate) fn run_rebrand(
             &reset_files,
             Some(selected.platform.as_str()),
             Some(&origin),
+            self_remove.as_ref(),
         )?;
 
         let resets: Vec<(ResetRule, String)> = reset_previews
@@ -1652,8 +1727,12 @@ pub(crate) fn run_rebrand(
             previously_removed: &prior_removed,
             resets: &resets,
             origin: &origin,
+            self_remove: self_remove.as_ref(),
         };
-        if let Some(problem) = rehearsal.problem()? {
+        // With leftover calls, this dry run ends in a refusal, like the real run.
+        if leftovers.is_empty()
+            && let Some(problem) = rehearsal.problem()?
+        {
             let message = problem.message.trim_end();
             if !problem.may_be_fixed {
                 let _ = writeln!(
@@ -1715,6 +1794,9 @@ pub(crate) fn run_rebrand(
         if !removal_plan.members().is_empty() || !removal_plan.directories.is_empty() {
             let _ = writeln!(stdout, "{}", render_frozen_remove_plan(&removal_plan));
         }
+        if let Some(text) = self_removal::render_plan(&rules) {
+            let _ = writeln!(stdout, "{text}");
+        }
         for warning in &plan.removal_warnings {
             let out: &mut dyn Write = if opts.quiet {
                 &mut *stderr
@@ -1765,6 +1847,9 @@ pub(crate) fn run_rebrand(
                 );
             }
             let _ = writeln!(stdout, "(dry run \u{2014} nothing applied)");
+            if !leftovers.is_empty() {
+                return Ok(self_removal::refuse(&leftovers, stderr));
+            }
             return Ok(Exit::Success);
         }
 
@@ -1793,6 +1878,7 @@ pub(crate) fn run_rebrand(
             &plan.rendered_rules,
             active_table,
             &origin,
+            self_remove.as_ref(),
             opts.quiet,
             stdout,
             stderr,
@@ -2050,6 +2136,8 @@ mod tests {
                 force: false,
                 allow_dirty: false,
                 diagnostics_json: false,
+                keep_press: false,
+                remove_press: false,
                 verbose: false,
                 quiet: false,
                 rule_mode: RuleCheckMode::Press,
@@ -2148,6 +2236,8 @@ mod tests {
                 force: false,
                 allow_dirty: false,
                 diagnostics_json: false,
+                keep_press: false,
+                remove_press: false,
                 verbose: false,
                 quiet: false,
                 rule_mode: RuleCheckMode::Press,

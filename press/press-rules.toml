@@ -25,6 +25,10 @@ extra_exclude_files = [
     ".github/SECURITY.md",
 ]
 
+# A project made from this workspace keeps the tool: its code and tests name these files.
+[self_remove]
+enabled = false
+
 [[clean]]
 paths = ["src", "crates", "tests"]
 

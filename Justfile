@@ -526,7 +526,7 @@ test-prepush:
 
 # Code-surface test targets (excludes the 9 feature-invariant repo-contract binaries so
 # cross-OS legs and the default-feature pass avoid compiling and linking skipped binaries).
-code_test_targets := "--lib --bins --test properties --test acceptance --test cli --test contracts --test help_snapshots --test options --test press_cli --test telemetry_contract"
+code_test_targets := "--lib --bins --test properties --test acceptance --test cli --test contracts --test help_snapshots --test options --test press_cli --test self_remove --test telemetry_contract"
 
 # Run CI nextest suites across default code and all-features workspace including 1x repo contracts (ubuntu-latest)
 [group('test')]

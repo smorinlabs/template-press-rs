@@ -923,6 +923,7 @@ fn check(
             &resets,
             None,
             None,
+            None,
         )?;
         missing_programs = checks.missing_programs;
         let report = apply_with_options(

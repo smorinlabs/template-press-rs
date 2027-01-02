@@ -32,6 +32,7 @@ mod output;
 mod paths;
 mod rebrand_cmd;
 mod rehearsal;
+mod self_removal;
 mod telemetry;
 mod verify_cmd;
 
