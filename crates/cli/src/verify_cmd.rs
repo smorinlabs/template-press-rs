@@ -694,9 +694,9 @@ fn verify(
 
 /// `quiet` sends the list of unchecked files to `stderr`, because the caller drops `stdout`.
 ///
-/// `after_removal` turns off the checks that only the whole template needs: its rules, its
-/// self-removal, and the name shapes. Programs that Git ignores are not in a private copy, so the
-/// rules cannot be checked there.
+/// `after_removal` turns off the checks that only the whole template needs: its self-removal and the
+/// name shapes. The rules are checked again, because `press rebrand` also checks them in the new
+/// project before it deletes them.
 #[expect(
     clippy::too_many_arguments,
     reason = "one flag more than the public entry points"
@@ -936,69 +936,68 @@ fn check(
             Some(&source_snapshot),
         )?;
         validate_removal_conflicts(&rules, &removal_plan, &sandbox_plan.renames)?;
-        if !after_removal {
-            let scan_ctx = ScanContext {
-                source: &source,
-                dest: &synth,
-                rules: &rules,
-                renames: &sandbox_plan.renames,
-                rendered_rules: Some(&sandbox_plan.rendered_rules),
-                table: sandbox_plan.table.as_ref(),
-            };
-            let checks = check_rules(
-                &target,
-                &scan_ctx,
-                &effective_rules,
-                &removal_plan,
-                &prior_removed.keys().cloned().collect(),
-                &target_snapshot,
-                RuleCheckMode::Verify,
-            )?;
-            rule_problems = rules.baml_problems(&source, &target_snapshot);
-            rule_problems.extend(checks.problems);
-            // A project that `press` made keeps its names, and a press that keeps them works.
-            if !pressed {
-                rule_problems.extend(stale_generated_folders(&scan_ctx)?);
-                rule_problems.extend(outdated_rule_paths(
-                    &load_selected_rules(&target, None)?.rules,
-                    &rules,
-                    &source,
-                    &synth,
-                    &sandbox_plan.renames,
-                )?);
-            }
-            if removes_press {
-                removal = RemovalCheck::run(
-                    &target,
-                    &source,
-                    &rules,
-                    &sandbox_plan.renames,
-                    sandbox_plan.table.as_ref(),
-                    &checks.resets,
-                    &target_snapshot,
-                )?;
-                rule_problems.append(&mut removal.problems);
-            }
-            if !rule_problems.is_empty() {
-                bail!("press rebrand would refuse these rules");
-            }
-            let resets: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
-            preflight_directory_receipt(
+        let scan_ctx = ScanContext {
+            source: &source,
+            dest: &synth,
+            rules: &rules,
+            renames: &sandbox_plan.renames,
+            rendered_rules: Some(&sandbox_plan.rendered_rules),
+            table: sandbox_plan.table.as_ref(),
+        };
+        let checks = check_rules(
+            &target,
+            &scan_ctx,
+            &effective_rules,
+            &removal_plan,
+            &prior_removed.keys().cloned().collect(),
+            &target_snapshot,
+            RuleCheckMode::Verify,
+        )?;
+        rule_problems = rules.baml_problems(&source, &target_snapshot);
+        rule_problems.extend(checks.problems);
+        // A project that `press` made keeps its names, and a press that keeps them works.
+        // The check of the template covers the copy without `press`, which has the same rules.
+        if !pressed && !after_removal {
+            rule_problems.extend(stale_generated_folders(&scan_ctx)?);
+            rule_problems.extend(outdated_rule_paths(
+                &load_selected_rules(&target, None)?.rules,
+                &rules,
                 &source,
                 &synth,
-                &rules,
-                &removal_plan,
-                &prior_removed,
                 &sandbox_plan.renames,
-                &checks.edits,
-                &checks.regenerations,
-                &resets,
-                None,
-                None,
-                None,
-            )?;
-            missing_programs = checks.missing_programs;
+            )?);
         }
+        if removes_press {
+            removal = RemovalCheck::run(
+                &target,
+                &source,
+                &rules,
+                &sandbox_plan.renames,
+                sandbox_plan.table.as_ref(),
+                &checks.resets,
+                &target_snapshot,
+            )?;
+            rule_problems.append(&mut removal.problems);
+        }
+        if !rule_problems.is_empty() {
+            bail!("press rebrand would refuse these rules");
+        }
+        let resets: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
+        preflight_directory_receipt(
+            &source,
+            &synth,
+            &rules,
+            &removal_plan,
+            &prior_removed,
+            &sandbox_plan.renames,
+            &checks.edits,
+            &checks.regenerations,
+            &resets,
+            None,
+            None,
+            None,
+        )?;
+        missing_programs = checks.missing_programs;
         let report = apply_with_options(
             &sandbox.path,
             &source,

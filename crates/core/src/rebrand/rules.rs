@@ -1168,9 +1168,9 @@ impl Rules {
             .chain(self.remove_dirs.iter().cloned().map(RemoveKind::Dir))
             .map(|r| (r, platforms.clone()))
             .collect();
+        // `[[remove]]` paths do not change here, and `remove` may already hold the listed files.
+        validate_self_remove(&self.self_remove, &regen, &resets, &[], &edits, &[])?;
         validate_writer_overlaps(&regen, &resets, &remove, &edits)?;
-        // Only regeneration paths change here. `remove` may already hold the listed files.
-        validate_self_remove(&self.self_remove, &regen, &[], &[], &[], &[])?;
         validate_exclude_membership(
             &regen,
             &resets,

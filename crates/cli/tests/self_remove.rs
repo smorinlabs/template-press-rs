@@ -1103,6 +1103,127 @@ fn verify_and_rebrand_agree_about_a_script() {
     );
 }
 
+/// The link stays in the new project, but the script behind it is deleted before the command runs.
+#[cfg(unix)]
+#[test]
+fn verify_and_rebrand_agree_about_a_link_to_a_listed_script() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let project = Project::full();
+    project.write("tools/lock.sh", "#!/bin/sh\ncp pyproject.toml uv.lock\n");
+    let script = project.repo.join("tools/lock.sh");
+    fs::set_permissions(script, fs::Permissions::from_mode(0o755)).expect("chmod");
+    symlink("tools/lock.sh", project.repo.join("relock")).expect("symlink");
+    project.rules(&full_rules(r#"["./relock"]"#, ", \"tools/lock.sh\""));
+    project.commit();
+    let out = project.press(&[]);
+    project.refuses_without_writing(&out, Exit::Runtime, "relock");
+    let out = project.run("verify", &[]);
+    project.refuses_without_writing(&out, Exit::Runtime, "after removing press:\n");
+    assert!(out.stderr.contains("relock"), "{}", out.stderr);
+}
+
+/// The package name can turn a path of another rule into a listed path.
+#[test]
+fn verify_and_rebrand_agree_about_listed_paths_with_the_package_name() {
+    const PATH: &str = "src/demo_widget/notes.txt";
+    const TEMPLATE_PATH: &str = "src/{package_name}/notes.txt";
+    let edit = format!(
+        "[[edit]]\nfile = \"{TEMPLATE_PATH}\"\ncommand = [\"git\", \"--version\"]\n\
+         expect = \"notes\"\n"
+    );
+    let reset = format!(
+        "[[reset]]\nfile = \"{TEMPLATE_PATH}\"\nstub = \"new notes\\n\"\n\
+         [rules]\nextra_exclude_files = [\"{TEMPLATE_PATH}\"]\n"
+    );
+    std::thread::scope(|scope| {
+        for (list, rule, problem) in [
+            ("files", &edit, Some("is also an [[edit]] target")),
+            ("files", &reset, Some("is also a [[reset]] target")),
+            ("blocks", &reset, Some("is also a [[reset]] target")),
+            ("blocks", &edit, None),
+        ] {
+            scope.spawn(move || {
+                let project = Project::plain();
+                let gate = block("press verify\n");
+                project.write(PATH, &format!("notes\n{gate}"));
+                project.rules(&format!("[self_remove]\n{list} = [\"{PATH}\"]\n\n{rule}"));
+                project.commit();
+                let verify = project.run("verify", &[]);
+                if let Some(problem) = problem {
+                    project.refuses_without_writing(&verify, Exit::Usage, problem);
+                    project.refuses_without_writing(&project.press(&[]), Exit::Usage, problem);
+                } else {
+                    check(&verify, Exit::Success);
+                    check(&project.press(&[]), Exit::Success);
+                    assert_eq!(project.read("src/acme_tool/notes.txt"), "notes\n");
+                }
+            });
+        }
+    });
+}
+
+/// The search for calls looks up the paths of other rules with the package name filled in.
+#[test]
+fn leftover_search_fills_in_the_package_name() {
+    let project = Project::plain();
+    project.write("src/demo_widget/run.sh", "press verify\n");
+    project.write("src/demo_widget/log.txt", "press verify\n");
+    project.rules(&format!(
+        "[rules]\nextra_exclude_files = [\"src/{{package_name}}/log.txt\"]\n\
+         [[reset]]\nfile = \"src/{{package_name}}/log.txt\"\nstub = \"new\\n\"\n\
+         [[edit]]\nfile = \"src/{{package_name}}/run.sh\"\nexpect = \"done\"\ncommand = {}\n",
+        shell_cmd_toml(
+            "echo done > src/acme_tool/run.sh",
+            "echo done> src\\acme_tool\\run.sh"
+        )
+    ));
+    project.commit();
+    let data = verify_json(&project, Exit::Success);
+    assert_eq!(
+        data["leftover_calls"],
+        serde_json::json!([{
+            "path": "src/demo_widget/run.sh", "line": 1, "text": "press verify",
+            "kind": "may_remain"
+        }])
+    );
+    check(&project.press(&[]), Exit::Success);
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_a_submodule() {
+    let project = Project::full();
+    project.commit();
+    fs::create_dir_all(project.repo.join("vendor/sub")).expect("mkdir");
+    let entry = format!("160000,{},vendor/sub", "1".repeat(40));
+    git(
+        &project.repo,
+        &["update-index", "--add", "--cacheinfo", &entry],
+    );
+    git(&project.repo, &["commit", "-q", "-m", "submodule"]);
+    let data = verify_json(&project, Exit::Success);
+    assert_eq!(
+        data["unavailable_submodules"],
+        serde_json::json!(["vendor/sub"])
+    );
+    check(&project.press(&[]), Exit::Success);
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_a_call_in_utf16() {
+    let project = Project::full();
+    let text: Vec<u8> = std::iter::once(0xfeff)
+        .chain("first\r\npress verify\r\n".encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    fs::write(project.repo.join("check.ps1"), text).expect("write");
+    project.commit();
+    let call = "check.ps1:2: press verify";
+    let out = project.run("verify", &[]);
+    project.refuses_without_writing(&out, Exit::Runtime, call);
+    project.refuses_without_writing(&project.press(&[]), Exit::Usage, call);
+}
+
 #[test]
 fn verify_catches_a_name_only_in_a_block() {
     let project = name_only_in_a_block();
@@ -1166,6 +1287,13 @@ fn verify_in_self_removed_project_explains() {
     project.adopt();
     let out = project.run("verify", &[]);
     project.refuses_without_writing(&out, Exit::Usage, "press removed itself from this project");
+    let data = verify_json(&project, Exit::Usage);
+    assert_eq!(data["verified"], false, "{data}");
+    let message = data["error"]["message"].as_str().expect("message");
+    assert!(
+        message.starts_with("press removed itself from this project"),
+        "{message}"
+    );
     git(
         &project.repo,
         &["checkout", &template, "--", RULES, "press/stubs"],

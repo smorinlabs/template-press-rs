@@ -1076,7 +1076,7 @@ fn template_with_used_rules() -> Template {
 #[test]
 fn a_pressed_project_passes_with_working_rules() {
     let template = template_with_used_rules();
-    let out = template.rebrand(&orbit(), &[]);
+    let out = template.rebrand(&orbit(), &["--keep-press"]);
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "orbit-tools");
     assert_eq!(after.exit, Exit::Success, "{}", after.all());
@@ -1090,7 +1090,7 @@ fn a_pressed_project_passes_with_working_rules() {
 fn a_pressed_project_with_a_broken_rule_fails() {
     for file in ["CHANGELOG.md", "press/stubs/log.md", "edited.txt"] {
         let template = template_with_used_rules();
-        let out = template.rebrand(&orbit(), &[]);
+        let out = template.rebrand(&orbit(), &["--keep-press"]);
         assert_eq!(out.exit, Exit::Success, "{}", out.all());
         fs::remove_file(template.repo.join(file)).expect("remove");
         let after = template.verify_as_new_project("janedev", "orbit-tools");
@@ -1103,13 +1103,13 @@ fn a_pressed_project_with_a_broken_rule_fails() {
 #[test]
 fn a_project_can_be_pressed_twice() {
     let template = template_with_used_rules();
-    let out = template.rebrand(&orbit(), &[]);
+    let out = template.rebrand(&orbit(), &["--keep-press"]);
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "orbit-tools");
     assert_eq!(after.exit, Exit::Success, "{}", after.all());
     let out = template.rebrand(
         &answers("comet_tools", "comet-tools", "cometctl"),
-        &["--force"],
+        &["--force", "--keep-press"],
     );
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "comet-tools");
@@ -1130,7 +1130,7 @@ fn a_template_can_run_its_own_script() {
     template.commit();
     let verify = template.verify(&[]);
     assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
-    let out = template.rebrand(&orbit(), &[]);
+    let out = template.rebrand(&orbit(), &["--keep-press"]);
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "orbit-tools");
     assert_eq!(after.exit, Exit::Success, "{}", after.all());
@@ -1143,7 +1143,9 @@ fn check_rule_path(rule: &str, package: &str, works: bool) {
     let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")]).rules(&case);
     template.commit();
     let verify = template.verify(&[]);
-    let out = template.rebrand(&orbit(), &[]);
+    // The check of the new project needs the rules.
+    let keep: &[&str] = if works { &["--keep-press"] } else { &[] };
+    let out = template.rebrand(&orbit(), keep);
     if works {
         assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
         assert!(!verify.stderr.contains("refuses"), "{}", verify.all());
@@ -1218,7 +1220,9 @@ fn a_rule_with_the_package_folder_works_when_the_package_name_stays() {
     );
     let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")]).rules(&rules);
     template.commit();
-    let out = template.rebrand(&answers("acme_widget", "acme-widget", "orbit"), &[]);
+    // The check of the new project needs the rules.
+    let names = answers("acme_widget", "acme-widget", "orbit");
+    let out = template.rebrand(&names, &["--keep-press"]);
     assert_eq!(out.exit, Exit::Success, "{}", out.all());
     let after = template.verify_as_new_project("janedev", "acme-widget");
     assert_eq!(after.exit, Exit::Success, "{}", after.all());
@@ -1366,7 +1370,9 @@ fn a_generated_folder_cannot_keep_a_changed_package_name() {
         assert!(out.stderr.contains("nothing written"), "{}", out.all());
         assert_eq!(template.status(), "");
 
-        let same = template.rebrand(&answers("acme_widget", "acme-widget", "orbit"), &[]);
+        // The check of the new project needs the rules.
+        let names = answers("acme_widget", "acme-widget", "orbit");
+        let same = template.rebrand(&names, &["--keep-press"]);
         assert_eq!(same.exit, Exit::Success, "{}", same.all());
         assert_eq!(template.read("generated/acme_widget/v.txt"), "ok\n");
         let after = template.verify_as_new_project("janedev", "acme-widget");
@@ -1388,7 +1394,7 @@ fn a_generated_folder_may_use_the_package_placeholder() {
         template.commit();
         let verify = template.verify(&[]);
         assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
-        let out = template.rebrand(&orbit(), &[]);
+        let out = template.rebrand(&orbit(), &["--keep-press"]);
         assert_eq!(out.exit, Exit::Success, "{}", out.all());
         assert_eq!(template.read("generated/orbit_tools/v.txt"), "ok\n");
         let after = template.verify_as_new_project("janedev", "orbit-tools");

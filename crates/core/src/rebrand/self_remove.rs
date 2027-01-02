@@ -28,6 +28,7 @@ use super::safety::{
 use super::substitutions::{
     SubstitutionError, SubstitutionTable, Surface, rewrite_file, row_matches_scope,
 };
+use super::verifier::decode_text;
 
 const START: &str = "press:template-only start";
 const END: &str = "press:template-only end";
@@ -220,12 +221,17 @@ fn read_text(target: &Path, rel: &str) -> Result<Option<String>, SubstitutionErr
     Ok(String::from_utf8(bytes).ok())
 }
 
+/// The text of a regular file to search, or `None` if it is neither UTF-8 nor UTF-16.
+fn read_searched_text(target: &Path, rel: &str) -> Result<Option<String>, SubstitutionError> {
+    Ok(decode_text(read_regular_nofollow(&target.join(rel))?))
+}
+
 /// Search the project as it will be without `press`, before any write.
 ///
 /// `resets` holds each `[[reset]]` target with the stub text that replaces it. Paths are source
 /// paths. Line numbers refer to the original file, or to the stub for a reset file. Files that are
-/// not UTF-8, symlinks, and `[[regenerate]]` targets are not searched. A `blocks` file with bad
-/// markers is searched as if it had none.
+/// neither UTF-8 nor UTF-16, symlinks, and `[[regenerate]]` targets are not searched. A `blocks`
+/// file with bad markers is searched as if it had none.
 ///
 /// # Errors
 ///
@@ -261,7 +267,7 @@ pub fn find_planned_leftovers(
         let mut found = if let Some((_, stub)) = resets.iter().find(|(file, _)| *file == path) {
             leftover_lines(&path, numbered_lines(stub), &deleted)
         } else {
-            let Some(text) = read_text(target, &path)? else {
+            let Some(text) = read_searched_text(target, &path)? else {
                 continue;
             };
             match lines_outside_blocks(&text) {
@@ -284,7 +290,8 @@ pub fn find_planned_leftovers(
 
 /// Search files that commands wrote.
 ///
-/// `paths` are the current paths of regular files. Files that are not UTF-8 are not searched.
+/// `paths` are the current paths of regular files. Files that are neither UTF-8 nor UTF-16 are not
+/// searched.
 ///
 /// # Errors
 ///
@@ -308,7 +315,7 @@ pub fn find_written_leftovers(
     }
     let mut calls = Vec::new();
     for path in paths {
-        if let Some(text) = read_text(target, path)? {
+        if let Some(text) = read_searched_text(target, path)? {
             calls.extend(leftover_lines(path, numbered_lines(&text), &deleted));
         }
     }
