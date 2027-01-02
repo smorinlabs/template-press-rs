@@ -23,18 +23,20 @@ use template_press::{
     cargo_problems_with_snapshot, cargo_warnings, check_rules,
     check_target_keep_names_with_snapshot, check_target_languages, core_excludes_from_snapshot,
     decode_text, discover, exempt_regenerated_paths, find_absent_values_with_snapshot,
-    git_hardening_args, is_regular_lstat, load_selected_rules, load_source_config,
-    load_stub_content, load_verify_config, make_sandbox_with_options, manifest_warnings,
-    mismatches, plan_removals_with_snapshot, py_repr, receipt_binding_problem, receipt_present,
-    removal_receipt_text, removal_rules_view, removed_files_from_receipt, render_ignored_languages,
-    render_stale, render_undeclared, resolve_target_path, safe_write_with_sync, scan,
-    scrubbed_git_env, sibling_guidance, synthesize_dest, synthesize_shapes, translate_path,
-    validate_keep_names, validate_removal_conflicts,
+    git_hardening_args, gitlink_path_strings, is_regular_lstat, load_selected_rules,
+    load_source_config, load_stub_content, load_verify_config, make_sandbox_with_options,
+    manifest_warnings, mismatches, plan_removals_with_snapshot, py_repr, receipt_binding_problem,
+    receipt_present, removal_receipt_text, removal_rules_view, removed_files_from_receipt,
+    render_ignored_languages, render_stale, render_undeclared, resolve_target_path,
+    safe_write_with_sync, scan, scrubbed_git_env, sibling_guidance, synthesize_dest,
+    synthesize_shapes, translate_path, validate_keep_names, validate_removal_conflicts,
 };
 use tracing::subscriber::{NoSubscriber, with_default};
 
 use crate::exit::Exit;
-use crate::old_names::{OldNames, files_that_commands_change, find_unreplaced, is_unfinished};
+use crate::old_names::{
+    OldNames, files_that_commands_change, find_moved_submodules, find_unreplaced, is_unfinished,
+};
 use crate::rebrand_cmd::preflight_directory_receipt;
 use crate::rehearsal::dry_run_problem;
 
@@ -440,6 +442,7 @@ struct VerifyRuleProblemsJson<'a> {
     unavailable_submodules: &'a [String],
     equal_fields_collision: Option<[&'a str; 2]>,
     exempt: &'a [ExemptEntry<'a>],
+    rules_checked: bool,
     rule_problems: &'a [String],
 }
 
@@ -589,7 +592,11 @@ fn verify(
     if json.is_empty() {
         let text = String::from_utf8_lossy(&text);
         let start = text.find("error: ").unwrap_or_default();
-        let message = text[start..].trim_end().replace("error: ", "");
+        let lines: Vec<&str> = text[start..]
+            .lines()
+            .map(|line| line.strip_prefix("error: ").unwrap_or(line))
+            .collect();
+        let message = lines.join("\n");
         let payload = serde_json::json!({ "verified": false, "error": { "message": message } });
         let _ = writeln!(json, "{payload}");
     }
@@ -761,13 +768,14 @@ fn check(
         Ok(pair) => pair,
         Err(err) => return fail(stderr, &format!("sandbox verify failed: {err}")),
     };
+    let submodules: Vec<String> = gitlink_path_strings(&target_snapshot).into_iter().collect();
     if !keep_check.undeclared.is_empty() {
         if as_json {
             let payload = VerifyUndeclaredJson {
                 verified: false,
                 surviving: &[],
                 stale_ignores: &[],
-                unavailable_submodules: &[],
+                unavailable_submodules: &submodules,
                 equal_fields_collision: None,
                 exempt: &[],
                 undeclared_names: &keep_check.undeclared,
@@ -901,9 +909,10 @@ fn check(
                     verified: false,
                     surviving: &[],
                     stale_ignores: &[],
-                    unavailable_submodules: &[],
+                    unavailable_submodules: &submodules,
                     equal_fields_collision: None,
                     exempt: &[],
+                    rules_checked: true,
                     rule_problems: &rule_problems,
                 };
                 if let Ok(rendered) = serde_json::to_string(&payload) {
@@ -1010,6 +1019,7 @@ fn check(
         for finding in &mut surviving {
             finding.path = forward_map(&finding.path)?;
         }
+        surviving.extend(find_moved_submodules(&target_snapshot, &renamed_map)?);
         if !surviving.is_empty() {
             let real_untracked: BTreeSet<String> = target_snapshot
                 .entries
@@ -1040,7 +1050,6 @@ fn check(
         Err(err) => return fail(stderr, &err.to_string()),
     };
 
-    let unavailable = sandbox.unavailable_submodules;
     // The template's ignores accept names that the press replaced, so in a pressed project they
     // are expected to match nothing.
     let failed =
@@ -1070,7 +1079,7 @@ fn check(
             verified: !failed,
             surviving: &surviving,
             stale_ignores: &stale,
-            unavailable_submodules: &unavailable,
+            unavailable_submodules: &submodules,
             equal_fields_collision: equal_collision
                 .as_ref()
                 .map(|(l, r)| [l.as_str(), r.as_str()]),
@@ -1107,7 +1116,7 @@ fn check(
             );
         }
         write_ignored_paths(&not_searched, review);
-        for submodule in &unavailable {
+        for submodule in &submodules {
             let _ = writeln!(review, "not verified (submodule): {submodule}");
         }
     }
@@ -1162,7 +1171,7 @@ fn check(
         let suffix = if exempt.is_empty()
             && commands_not_run.is_empty()
             && not_searched.is_empty()
-            && unavailable.is_empty()
+            && submodules.is_empty()
         {
             ")."
         } else {

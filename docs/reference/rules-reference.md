@@ -239,8 +239,8 @@ reason = "Code from another project"
 
 `press verify` always searches for `app_name`, `package_name`, `repo_name`, and `owner`, and for optional
 names such as `display_name` when the template declares them. It also reports any other value that `press`
-should have replaced, such as the author or the email address in an excluded folder. To accept an author's name
-there, list `author` in `extra_fields` and add a `[[verify.ignore]]` entry, or add the folder to `verify_ignore`.
+should have replaced, such as the author or the email address in a folder from `extra_exclude_dirs`. It does not
+look for the author or email address in the folders that are always skipped, such as `dist`. To accept an author's name, list `author` in `extra_fields` and add a `[[verify.ignore]]` entry, or add the folder to `verify_ignore`.
 
 Text files in UTF-16 are searched if they start with a byte order mark. `press` does not rewrite them.
 
@@ -252,16 +252,16 @@ differ. Uncommitted changes are allowed, and a program that is not installed giv
 
 `press verify` prints a `not verified` line for everything it skipped. With `--json`, the same information is in these keys:
 
-| Key                      | Meaning                                                                       |
-| ------------------------ | ----------------------------------------------------------------------------- |
-| `exempt`                 | Files that were not searched because a command rebuilds them.                 |
-| `commands_not_run`       | The `[[edit]]` and `[[regenerate]]` rules, whose commands never run.          |
-| `ignored_paths`          | Each `verify_ignore` name that matched, and how many files it hides.          |
-| `missing_programs`       | Programs that `press rebrand` needs and this computer does not have.          |
-| `unavailable_submodules` | Git submodules, whose files are never searched.                               |
-| `rules_checked`          | Always `true`. Older versions print `false` in a project that `press` made.   |
-| `rule_problems`          | Why `press rebrand` would refuse the rules. Present only in that case.        |
-| `name_shapes`            | Whether `press rebrand` accepts one word for every name, and unrelated names. |
+| Key                      | Meaning                                                                                   |
+| ------------------------ | ----------------------------------------------------------------------------------------- |
+| `exempt`                 | Files that were not searched because a command rebuilds them.                             |
+| `commands_not_run`       | The `[[edit]]` and `[[regenerate]]` rules, whose commands never run.                      |
+| `ignored_paths`          | Each `verify_ignore` name that matched, and how many files it hides.                      |
+| `missing_programs`       | Programs that `press rebrand` needs and this computer does not have.                      |
+| `unavailable_submodules` | Git submodules, whose files are never searched. Their paths must not contain an old name. |
+| `rules_checked`          | `true` when the rules were checked. Absent if the check stopped earlier.                  |
+| `rule_problems`          | Why `press rebrand` would refuse the rules. Present only in that case.                    |
+| `name_shapes`            | Whether `press rebrand` accepts one word for every name, and unrelated names.             |
 
 `press verify` gives the copy made-up names, which are equal where the template's own names are equal. It then tries two
 more shapes: one word for every name, and names that are unrelated. If `press rebrand` would refuse a shape,

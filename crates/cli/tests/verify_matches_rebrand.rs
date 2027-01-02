@@ -1185,3 +1185,74 @@ fn a_rule_that_names_a_renamed_path_is_refused_before_writing() {
         }
     }
 }
+
+/// No command can repair a rule, so a pending one must not turn the refusal into a warning.
+#[test]
+fn a_manifest_edit_does_not_hide_a_broken_rule() {
+    let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")]).rules(&format!(
+        "[[edit]]\nfile = \"src/acme_widget/version.txt\"\ncommand = {PROGRAM}\nexpect = \"x\"\n\n\
+         [[edit]]\nfile = \"pyproject.toml\"\ncommand = {PROGRAM}\nexpect = \"project\"\n"
+    ));
+    template.commit();
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("nothing written"), "{}", out.all());
+    assert_eq!(template.status(), "");
+}
+
+/// The press cannot move a submodule, so its path must not contain an old name.
+#[test]
+fn a_submodule_path_with_an_old_name_is_refused_before_writing() {
+    for (path, exit) in [
+        ("vendor/acmectl", Exit::Runtime),
+        ("src/acme_widget/vendored", Exit::Usage),
+    ] {
+        let template = Template::python(&[]);
+        let modules = format!("[submodule \"lib\"]\n\tpath = {path}\n\turl = https://x.test/l\n");
+        template.write(".gitmodules", modules);
+        template.commit();
+        add_submodule(&template, path);
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Runtime, "{}", verify.all());
+        assert!(verify.stderr.contains(path), "{}", verify.all());
+        let before = template.status();
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(out.exit, exit, "{}", out.all());
+        assert!(out.stderr.contains(path), "{}", out.all());
+        assert_eq!(template.status(), before, "{path}");
+    }
+}
+
+#[test]
+fn verify_json_keeps_its_details_when_it_refuses() {
+    let template = Template::python(&[]).rules("[verify]\nextra_fields = [\"error: abc\"]\n");
+    template.commit();
+    let out = template.verify(&["--json"]);
+    let data: serde_json::Value = serde_json::from_str(&out.stdout).expect("json");
+    let message = data["error"]["message"].as_str().expect("message");
+    assert!(message.starts_with("preflight failed"), "{message}");
+    assert!(message.contains("'error: abc'"), "{message}");
+
+    for (file, rules, key) in [
+        (
+            "a.txt",
+            "[[reset]]\nfile = \"CHANGELOG.md\"\nstub = \"x\"\n",
+            "rule_problems",
+        ),
+        ("Acmectl-er.txt", "", "undeclared_names"),
+    ] {
+        let template = Template::python(&[(file, b"Acmectl-er\n")]).rules(rules);
+        if key == "rule_problems" {
+            template.write(file, "plain\n");
+        }
+        template.commit();
+        add_submodule(&template, "vendor/sub");
+        let out = template.verify(&["--json"]);
+        let data: serde_json::Value = serde_json::from_str(&out.stdout).expect("json");
+        assert!(data[key].is_array(), "{key}: {data}");
+        assert_eq!(data["unavailable_submodules"][0], "vendor/sub", "{data}");
+        if key == "rule_problems" {
+            assert_eq!(data["rules_checked"], true, "{data}");
+        }
+    }
+}
