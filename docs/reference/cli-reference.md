@@ -93,5 +93,8 @@ itself is wrong and you passed `--json`, the error is a JSON object instead:
 
 The `hint` key is left out when there is no hint.
 
+`press verify --json` always prints one object. If it cannot run the check, the object has `"verified": false` and the
+same `error` key.
+
 For worked examples, see `EXAMPLECLI.md` at the repository root. For the files that `press` reads,
 see the [Rules Reference](rules-reference.md).
