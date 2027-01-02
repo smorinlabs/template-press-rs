@@ -39,6 +39,10 @@ pub use rebrand::cargo_manifest::{
     declared_cargo_paths, inferred_target_paths, named_target_files, read_cargo_facts,
 };
 #[cfg(feature = "config")]
+pub use rebrand::cargo_removal::{
+    RemovedCrateProblems, remove_empty_crate_folders, removed_crate_problems,
+};
+#[cfg(feature = "config")]
 pub use rebrand::check_tools::{CheckToolsReport, check_tools_report};
 #[cfg(feature = "config")]
 pub use rebrand::clean::{

@@ -6,6 +6,8 @@
 #[cfg(feature = "config")]
 pub(crate) mod cargo_manifest;
 #[cfg(feature = "config")]
+pub(crate) mod cargo_removal;
+#[cfg(feature = "config")]
 pub(crate) mod check_tools;
 #[cfg(feature = "config")]
 pub(crate) mod clean;

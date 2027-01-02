@@ -25,7 +25,7 @@ use super::inventory::{
 };
 use super::languages::Language;
 use super::node_manifest::{NodeManifest, read_node_manifest, unscoped};
-use super::pathing::ROOT_CONTROL;
+use super::pathing::{ROOT_CONTROL, posix_basename};
 use super::press_config::toml_string;
 use super::rules::{Rules, regenerate_suggestion};
 use super::safety::{git_hardening_args, scrubbed_git_env};
@@ -631,6 +631,18 @@ pub fn cargo_problems(
     cargo_problems_with_snapshot(target, source, dest, rules, None)
 }
 
+/// Whether a rule deletes a crate or a folder that is already gone.
+fn a_crate_was_removed(target: &Path, rules: &Rules) -> bool {
+    let files = rules.remove.iter().map(|rule| &rule.file);
+    let manifests = files
+        .chain(&rules.self_remove.files)
+        .filter(|file| posix_basename(file) == "Cargo.toml");
+    let folders = rules.remove_dirs.iter().map(|rule| &rule.dir);
+    manifests
+        .chain(folders)
+        .any(|path| !target.join(path).exists())
+}
+
 /// Fatal Cargo manifest and `cargo_names` consistency checks, optionally reusing a verified [`SurfaceSnapshot`].
 pub fn cargo_problems_with_snapshot(
     target: &Path,
@@ -762,7 +774,8 @@ pub fn cargo_problems_with_snapshot(
         .filter(|n| !discovered.contains(&cargo_ident(n)))
         .cloned()
         .collect();
-    if !missing.is_empty() {
+    // The press keeps the names of the crates that it deletes.
+    if !missing.is_empty() && !a_crate_was_removed(target, rules) {
         out.push(format!(
             "cargo_names: source-config declares {} but no Cargo manifest contains that name",
             format_py_list(&missing)

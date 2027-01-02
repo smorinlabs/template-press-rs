@@ -16,8 +16,9 @@ use template_press::{
     SelfRemoveRecord, SubstitutionTable, SurfaceSnapshot, apply_block_cuts, apply_removal_plan,
     apply_resets, check_remove_targets, delete_press_files, find_planned_leftovers,
     find_written_leftovers, listed_command_warnings, make_sandbox_with_options,
-    plan_removals_with_snapshot, preflight_self_removal, render_leftover_counts, render_leftovers,
-    translate_path, validate_removal_conflicts,
+    plan_removals_with_snapshot, preflight_self_removal, remove_empty_crate_folders,
+    removed_crate_problems, render_leftover_counts, render_leftovers, translate_path,
+    validate_removal_conflicts,
 };
 
 use crate::exit::Exit;
@@ -315,6 +316,7 @@ pub(crate) struct RemovalCheck {
     pub(crate) problems: Vec<String>,
     calls: Vec<LeftoverCall>,
     pub(crate) commands: Vec<CommandWarning>,
+    pub(crate) crate_warnings: Vec<String>,
     resets: Vec<(ResetRule, String)>,
     /// What the check of the template without `press` printed, if it failed.
     pub(crate) after_removal: Option<String>,
@@ -364,6 +366,8 @@ impl RemovalCheck {
         if let Err(err) = validate_removal_conflicts(&removing, &plan, renames) {
             problems.push(err.to_string());
         }
+        let crates = removed_crate_problems(target, rules, &plan, true)?;
+        problems.extend(crates.problems);
         Ok(Self {
             problems,
             calls: all_leftovers(target, &removing, &plan, resets, snapshot)?,
@@ -373,6 +377,7 @@ impl RemovalCheck {
                 .map(|p| (p.rule.clone(), p.stub_text.clone()))
                 .collect(),
             after_removal: None,
+            crate_warnings: crates.warnings,
         })
     }
 
@@ -399,6 +404,7 @@ impl RemovalCheck {
         for file in &own.files {
             std::fs::remove_file(copy.join(file))?;
         }
+        remove_empty_crate_folders(&copy, own.files.iter().map(String::as_str))?;
         let _ = apply_block_cuts(&copy, rules, &BTreeMap::new(), fsync)?;
         restage_sandbox(&copy)?;
         add_origin(&copy, source)?;

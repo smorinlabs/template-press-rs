@@ -1844,3 +1844,159 @@ fn both_commands_warn_about_the_name_of_a_removed_file() {
     assert_eq!(warning["listed_file"], "tools/t.sh", "{data}");
     assert_eq!(warning["table"], "[[remove]]", "{data}");
 }
+
+/// A Cargo workspace with the crates `xtask` and `xa`, and a rule that deletes `xtask`.
+fn template_without_crate(workspace: &str, rules: &str, cargo_names: &str) -> Template {
+    let template = rust_template("acme_widget", "acme-widget", cargo_names).rules(rules);
+    let manifest = template.read("Cargo.toml");
+    template.write(
+        "Cargo.toml",
+        format!("{manifest}\n[workspace]\n{workspace}\n"),
+    );
+    for name in ["xtask", "xa"] {
+        let manifest =
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
+        template.write(&format!("{name}/Cargo.toml"), manifest);
+        template.write(&format!("{name}/src/lib.rs"), "\n");
+    }
+    template.commit();
+    template
+}
+
+const REMOVED_CRATE: &str = "[[remove]]\ndir = \"xtask\"\nreason = \"template only\"\n";
+const REMOVED_CRATE_FILES: &str = "\
+    [[remove]]\nfile = \"xtask/Cargo.toml\"\nreason = \"template only\"\n\n\
+    [[remove]]\nfile = \"xtask/src/lib.rs\"\nreason = \"template only\"\n";
+const LISTED_CRATE: &str = "[self_remove]\nfiles = [\"xtask/Cargo.toml\", \"xtask/src/lib.rs\"]\n";
+
+/// Cargo can read the manifests of the workspace.
+#[track_caller]
+fn check_cargo_accepts(template: &Template) {
+    let out = Command::new("cargo")
+        .args([
+            "metadata",
+            "--offline",
+            "--no-deps",
+            "--format-version",
+            "1",
+        ])
+        .current_dir(&template.repo)
+        .output()
+        .expect("spawn cargo");
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{text}");
+}
+
+/// A pattern in `members` still matches the other crate. No empty folder may stay, because the
+/// pattern would match it too.
+#[test]
+fn a_crate_that_a_pattern_matches_can_be_removed() {
+    for rules in [REMOVED_CRATE_FILES, LISTED_CRATE] {
+        run_both(
+            || template_without_crate("members = [\"x*\"]", rules, ""),
+            |command, out, template| {
+                assert_eq!(out.exit, Exit::Success, "{command}: {}", out.all());
+                assert!(!out.stderr.contains("Cargo.toml: "), "{}", out.all());
+                check_cargo_accepts(template);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_removed_crate_may_not_be_named_in_the_manifest() {
+    for (workspace, cause) in [
+        ("members = [\"xtask\", \"xa\"]", "members names xtask"),
+        (
+            "members = [\"xt*\", \"xa\"]",
+            "members pattern \"xt*\" matches nothing",
+        ),
+        (
+            "members = [\"x*\"]\ndefault-members = [\"xtask\"]",
+            "default-members names xtask",
+        ),
+        (
+            "members = [\"x*\"]\n[dependencies]\nxtask = { path = \"xtask\" }",
+            "dependency \"xtask\" is in xtask",
+        ),
+    ] {
+        check_refused(
+            || template_without_crate(workspace, REMOVED_CRATE, ""),
+            cause,
+        );
+    }
+}
+
+/// `--keep-press` keeps the crate, so the manifest stays right.
+#[test]
+fn a_crate_that_self_removal_deletes_may_not_be_named() {
+    let cause = "members names xtask, but [self_remove] files deletes that crate";
+    let template = template_without_crate("members = [\"xtask\", \"xa\"]", LISTED_CRATE, "");
+    for out in [template.verify(&[]), template.rebrand(&orbit(), &[])] {
+        assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+        assert_eq!(out.stderr.matches(cause).count(), 1, "{}", out.all());
+        assert_eq!(template.status(), "");
+    }
+    let out = template.rebrand(&orbit(), &["--keep-press"]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+#[test]
+fn a_block_can_hold_the_entry_of_a_crate_that_self_removal_deletes() {
+    let workspace = "members = [\n  \"xa\",\n  # press:template-only start\n  \"xtask\",\n  # press:template-only end\n]";
+    let rules = format!("{LISTED_CRATE}blocks = [\"Cargo.toml\"]\n");
+    run_both(
+        || template_without_crate(workspace, &rules, ""),
+        |command, out, template| {
+            assert_eq!(out.exit, Exit::Success, "{command}: {}", out.all());
+            assert!(!out.stderr.contains("Cargo.toml: "), "{}", out.all());
+            check_cargo_accepts(template);
+        },
+    );
+}
+
+/// The new project keeps the entry, although no manifest has the name any more.
+#[test]
+fn a_removed_crate_may_be_in_the_table_of_crate_names() {
+    let table = format!("{CARGO_NAMES}xtask = \"xtask\"\nxa = \"xa\"\n");
+    let names = "\n[answers.cargo_names]\nacme_widget = \"orbit-tools\"\nacmectl = \"orbit\"\n\
+                 xtask = \"xtask\"\nxa = \"xa\"\n";
+    let check = |rules: &str, extra: &str| {
+        let template = template_without_crate("members = [\"x*\"]", rules, &table);
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+        let file = template.repo.with_file_name("crates.toml");
+        let answers = self::names("answers", &orbit());
+        fs::write(&file, format!("{answers}{names}")).expect("answers");
+        let (target, file) = (template.repo.to_string_lossy(), file.to_string_lossy());
+        let out = press(&["rebrand", "--target", &target, "--config", &file, extra]);
+        assert_eq!(out.exit, Exit::Success, "{extra}: {}", out.all());
+        if extra == "--keep-press" {
+            let after = template.verify_as_new_project("janedev", "orbit-tools");
+            assert_eq!(after.exit, Exit::Success, "{}", after.all());
+        }
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| check(REMOVED_CRATE, "--keep-press"));
+        scope.spawn(|| check(REMOVED_CRATE, "--remove-press"));
+        scope.spawn(|| check(LISTED_CRATE, "--remove-press"));
+    });
+}
+
+/// A command can remove the entry, so both commands only warn.
+#[cfg(unix)]
+#[test]
+fn a_command_can_remove_the_entry_of_a_removed_crate() {
+    let rules = format!(
+        "{REMOVED_CRATE}\n[[edit]]\nfile = \"Cargo.toml\"\nexpect = \"xa\"\n\
+         command = [\"sh\", \"-c\", \"sed 's/.xtask., //' Cargo.toml > t && cat t > Cargo.toml && rm t\"]\n"
+    );
+    run_both(
+        || template_without_crate("members = [\"xtask\", \"xa\"]", &rules, ""),
+        |command, out, _| {
+            assert_eq!(out.exit, Exit::Success, "{command}: {}", out.all());
+            let warning = "warning: Cargo.toml: workspace members names xtask";
+            assert!(out.stderr.contains(warning), "{command}: {}", out.all());
+        },
+    );
+}

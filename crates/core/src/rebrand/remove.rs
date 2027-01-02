@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::cargo_removal::remove_empty_crate_folders;
 use super::clean::py_repr;
 use super::identity::Identity;
 use super::inventory::{IndexKind, SurfaceSnapshot, capture_surface_snapshot, rule_file_paths};
@@ -1449,6 +1450,8 @@ pub fn apply_removal_plan(
             }
         }
     }
+    let files = translated.members().into_iter();
+    remove_empty_crate_folders(target, files.map(|member| &*member.current_file))?;
     Ok(removed)
 }
 

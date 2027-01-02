@@ -205,7 +205,7 @@ impl DeclaredPath {
     }
 }
 
-fn has_glob_chars(pattern: &str) -> bool {
+pub(super) fn has_glob_chars(pattern: &str) -> bool {
     pattern.contains(['*', '?', '['])
 }
 
@@ -218,7 +218,7 @@ fn opt_text(val: Option<&Value>) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn string_list(val: Option<&Value>) -> Vec<String> {
+pub(super) fn string_list(val: Option<&Value>) -> Vec<String> {
     let Some(items) = val.and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -257,7 +257,7 @@ fn load_manifest(path: &Path) -> Result<Table, ValidationError> {
     }
 }
 
-fn is_inherited(val: Option<&Value>) -> bool {
+pub(super) fn is_inherited(val: Option<&Value>) -> bool {
     as_table(val)
         .and_then(|t| t.get("workspace"))
         .and_then(Value::as_bool)
@@ -292,7 +292,7 @@ fn relative_pattern(pattern: &str) -> Result<&str, ValidationError> {
     Ok(pattern)
 }
 
-fn rel_posix(path: &Path, root: &Path) -> String {
+pub(super) fn rel_posix(path: &Path, root: &Path) -> String {
     if let Ok(rel) = path.strip_prefix(root) {
         let s = rel
             .components()
@@ -325,7 +325,7 @@ fn rel_posix(path: &Path, root: &Path) -> String {
     }
 }
 
-fn normalize_joined_path(base: &Path, rel: &str) -> PathBuf {
+pub(super) fn normalize_joined_path(base: &Path, rel: &str) -> PathBuf {
     let combined = base.join(rel);
     let mut stack: Vec<Component<'_>> = Vec::new();
     for comp in combined.components() {
@@ -348,7 +348,7 @@ fn normalize_joined_path(base: &Path, rel: &str) -> PathBuf {
     out
 }
 
-fn is_excluded(key: &str, workspace: &Table) -> Result<bool, ValidationError> {
+pub(super) fn is_excluded(key: &str, workspace: &Table) -> Result<bool, ValidationError> {
     let mut excluded = false;
     for pattern in string_list(workspace.get("exclude")) {
         let pat = relative_pattern(&pattern)?;
@@ -369,6 +369,13 @@ fn is_excluded(key: &str, workspace: &Table) -> Result<bool, ValidationError> {
 }
 
 fn expand_glob_dirs(root: &Path, pattern: &str) -> Vec<PathBuf> {
+    let mut found = expand_glob(root, pattern);
+    found.retain(|path| path.is_dir());
+    found
+}
+
+/// The files and folders that `pattern` matches.
+pub(super) fn expand_glob(root: &Path, pattern: &str) -> Vec<PathBuf> {
     let segs: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
     let mut current = vec![root.to_path_buf()];
     for seg in segs {
@@ -393,7 +400,7 @@ fn expand_glob_dirs(root: &Path, pattern: &str) -> Vec<PathBuf> {
         } else if !has_glob_chars(seg) {
             for dir in current {
                 let candidate = dir.join(seg);
-                if candidate.is_dir() {
+                if candidate.exists() {
                     next.push(candidate);
                 }
             }
@@ -403,7 +410,7 @@ fn expand_glob_dirs(root: &Path, pattern: &str) -> Vec<PathBuf> {
                     for entry in rd.flatten() {
                         let name = entry.file_name();
                         let name_str = name.to_string_lossy();
-                        if fnmatch_case(&name_str, seg) && entry.path().is_dir() {
+                        if fnmatch_case(&name_str, seg) {
                             next.push(entry.path());
                         }
                     }
@@ -412,7 +419,6 @@ fn expand_glob_dirs(root: &Path, pattern: &str) -> Vec<PathBuf> {
         }
         current = next;
     }
-    current.retain(|p| p.is_dir());
     current.sort();
     current.dedup();
     current
@@ -424,7 +430,7 @@ fn expand_member_pattern(root: &Path, pattern: &str) -> Result<Vec<PathBuf>, Val
         let literal = normalize_joined_path(root, pattern);
         if !literal.is_dir() {
             return Err(ValidationError::new(format!(
-                "workspace member is not a directory: {pattern:?}"
+                "{MANIFEST}: workspace member is not a directory: {pattern:?}"
             )));
         }
         return Ok(vec![literal]);
@@ -609,7 +615,7 @@ fn parse_author(raw: Option<&Value>) -> (Option<String>, Option<String>) {
     (name, email)
 }
 
-fn dependency_tables(data: &Table) -> Vec<&Table> {
+pub(super) fn dependency_tables(data: &Table) -> Vec<&Table> {
     let mut tables = Vec::new();
     for section in DEPENDENCY_SECTIONS {
         if let Some(tbl) = as_table(data.get(*section)) {

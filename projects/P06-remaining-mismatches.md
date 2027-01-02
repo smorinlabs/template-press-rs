@@ -24,8 +24,8 @@ Both commands give the same answer with and without `--keep-press`.
 - [x] [P06-T01] Use the repository's `info/exclude` in the private copies
 - [x] [P06-TS02] A program that links to a file of `[[remove]]`
 - [x] [P06-T02] Refuse that program before writing
-- [ ] [P06-TS03] A removed crate that `members` matches or names, and what else refers to it
-- [ ] [P06-T03] Follow Cargo for crates that `[[remove]]` or `[self_remove]` deletes
+- [x] [P06-TS03] A removed crate that `members` matches or names, and what else refers to it
+- [x] [P06-T03] Follow Cargo for crates that `[[remove]]` or `[self_remove]` deletes
 - [ ] [P06-TS04] A `stub_file` in a folder that the press renames
 - [ ] [P06-T04] Accept `{package_name}` in `stub_file`, and refuse a fixed old name
 - [x] [P06-TS05] A command that reaches a file of `[[remove]]` inside an argument or through a link

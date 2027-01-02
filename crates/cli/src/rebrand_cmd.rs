@@ -29,15 +29,15 @@ use template_press::{
     make_sandbox_with_sync, manifest_warnings, mismatches, node_proposal,
     plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace,
     preflight_self_removal, py_repr, receipt_binding_problem, receipt_present,
-    removal_receipt_metadata, removal_receipt_text, removal_rules_view, removed_files_from_receipt,
-    render_edit_plan, render_frozen_remove_plan, render_ignored_languages, render_leak_report,
-    render_regenerate_plan, render_reset_plan, render_source_config, render_stale,
-    render_undeclared, resolve_target_path, restore_control_files, revalidate_substitution_table,
-    scrubbed_git_env, self_remove_from_receipt, self_removed_problem, shell_join,
-    snapshot_control_files, snapshot_visibility_state, translate_removal_plan,
-    validate_control_files, validate_keep_names, validate_removal_conflicts, validate_removal_plan,
-    validate_reset_visibility, validate_visibility_state_with_snapshot, write_control,
-    write_receipt,
+    removal_receipt_metadata, removal_receipt_text, removal_rules_view, removed_crate_problems,
+    removed_files_from_receipt, render_edit_plan, render_frozen_remove_plan,
+    render_ignored_languages, render_leak_report, render_regenerate_plan, render_reset_plan,
+    render_source_config, render_stale, render_undeclared, resolve_target_path,
+    restore_control_files, revalidate_substitution_table, scrubbed_git_env,
+    self_remove_from_receipt, self_removed_problem, shell_join, snapshot_control_files,
+    snapshot_visibility_state, translate_removal_plan, validate_control_files, validate_keep_names,
+    validate_removal_conflicts, validate_removal_plan, validate_reset_visibility,
+    validate_visibility_state_with_snapshot, write_control, write_receipt,
 };
 
 use crate::exit::Exit;
@@ -1632,6 +1632,9 @@ pub(crate) fn run_rebrand(
             (checks.edits, checks.regenerations, checks.resets);
         let mut gate_problems = checks.problems;
         gate_problems.extend(stale_generated_folders(&scan_ctx)?);
+        let crates =
+            removed_crate_problems(&target, &rules, &removal_plan, rules.self_remove.enabled)?;
+        gate_problems.extend(crates.problems);
         if rules.self_remove.enabled {
             gate_problems.extend(preflight_self_removal(
                 &target,
@@ -1653,6 +1656,9 @@ pub(crate) fn run_rebrand(
         }
 
         self_removal::warn_about_commands(&checks.command_warnings, stderr);
+        for warning in &crates.warnings {
+            let _ = writeln!(stderr, "warning: {warning}");
+        }
         if rules.self_remove.enabled {
             let warnings = listed_command_warnings(&target, &rules, &plan.renames)?;
             self_removal::warn_about_commands(&warnings, stderr);

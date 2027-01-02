@@ -9,8 +9,8 @@ use template_press::{
     RemovalPlan, ResetRule, RuleCheckMode, Rules, SelfRemoveRecord, SurfaceSnapshot,
     apply_block_cuts, apply_resets, apply_with_options, build_plan_with_snapshot,
     capture_surface_snapshot, exempt_regenerated_paths, load_verify_config,
-    make_sandbox_with_options, removal_receipt_metadata, render_leak_report, toml_string,
-    translate_removal_plan, write_receipt,
+    make_sandbox_with_options, removal_receipt_metadata, remove_empty_crate_folders,
+    render_leak_report, toml_string, translate_removal_plan, write_receipt,
 };
 
 use crate::exit::Exit;
@@ -96,12 +96,19 @@ impl Rehearsal<'_> {
             },
         )?;
         let renamed: BTreeMap<String, String> = report.renamed.iter().cloned().collect();
-        for member in translate_removal_plan(self.removal_plan, &renamed)?.members() {
-            let path = copy.join(&member.current_file);
+        let removals = translate_removal_plan(self.removal_plan, &renamed)?;
+        let removed: Vec<&str> = removals
+            .members()
+            .iter()
+            .map(|m| &*m.current_file)
+            .collect();
+        for file in &removed {
+            let path = copy.join(file);
             if std::fs::symlink_metadata(&path).is_ok() {
                 std::fs::remove_file(path)?;
             }
         }
+        remove_empty_crate_folders(&copy, removed)?;
         if self.rules.self_remove.enabled {
             let _ = apply_block_cuts(&copy, self.rules, &renamed, fsync)?;
         }

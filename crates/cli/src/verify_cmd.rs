@@ -26,10 +26,10 @@ use template_press::{
     git_hardening_args, gitlink_path_strings, is_regular_lstat, load_selected_rules,
     load_source_config, load_stub_content, load_verify_config, make_sandbox_with_options,
     manifest_warnings, mismatches, plan_removals_with_snapshot, py_repr, receipt_binding_problem,
-    receipt_present, removal_receipt_text, removal_rules_view, removed_files_from_receipt,
-    render_ignored_languages, render_stale, render_undeclared, resolve_target_path,
-    safe_write_with_sync, scan, scrubbed_git_env, self_removed_problem, sibling_guidance,
-    synthesize_dest, synthesize_shapes, translate_path, validate_keep_names,
+    receipt_present, removal_receipt_text, removal_rules_view, removed_crate_problems,
+    removed_files_from_receipt, render_ignored_languages, render_stale, render_undeclared,
+    resolve_target_path, safe_write_with_sync, scan, scrubbed_git_env, self_removed_problem,
+    sibling_guidance, synthesize_dest, synthesize_shapes, translate_path, validate_keep_names,
     validate_removal_conflicts,
 };
 use tracing::subscriber::{NoSubscriber, with_default};
@@ -921,6 +921,7 @@ fn check(
     let mut rule_problems = Vec::new();
     let mut missing_programs = BTreeSet::new();
     let mut command_warnings = Vec::new();
+    let mut crate_warnings = BTreeSet::new();
     let removes_press = !after_removal && rules.self_remove.enabled && !receipt_present(&target);
     let mut removal = RemovalCheck::default();
 
@@ -958,6 +959,9 @@ fn check(
         )?;
         rule_problems = rules.baml_problems(&source, &target_snapshot);
         rule_problems.extend(checks.problems);
+        let crates = removed_crate_problems(&target, &rules, &removal_plan, false)?;
+        rule_problems.extend(crates.problems);
+        crate_warnings.extend(crates.warnings);
         // A project that `press` made keeps its names, and a press that keeps them works.
         // The check of the template covers the copy without `press`, which has the same rules.
         if !pressed && !after_removal {
@@ -980,7 +984,9 @@ fn check(
                 &checks.resets,
                 &target_snapshot,
             )?;
+            removal.problems.retain(|p| !rule_problems.contains(p));
             rule_problems.append(&mut removal.problems);
+            crate_warnings.extend(std::mem::take(&mut removal.crate_warnings));
         }
         if !rule_problems.is_empty() {
             bail!("press rebrand would refuse these rules");
@@ -1303,6 +1309,9 @@ fn check(
     }
     removal.warn(stderr);
     warn_about_commands(&command_warnings, stderr);
+    for warning in &crate_warnings {
+        let _ = writeln!(stderr, "warning: {warning}");
+    }
     for program in &missing_programs {
         let _ = writeln!(
             stderr,
