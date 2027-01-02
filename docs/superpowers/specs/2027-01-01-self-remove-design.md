@@ -233,13 +233,16 @@ Three reviews of the implementation plan led to these changes:
 6. The search also finds `template-press` as the program, a version such as `template-press@7.1.0`, and `--` or global
    options before the command, as in `cargo run --bin press -- verify`. The documentation shows such calls, and a
    missed call would break the new project.
-7. `press` refuses an `[[edit]]` or `[[regenerate]]` command that names a file in `files` by its path, or reaches it through
-   a link in the repository. The file is deleted before the command runs, so `press verify` would pass and
-   `press rebrand` would fail. Limits: a path that is only mentioned is refused too, as in `git show HEAD:tools/t.sh`, and a
-   command that builds the name while it runs is not found.
-8. A command that only seems to need a listed file gives a warning, and the exit code does not change. Examples are an
-   argument with just the file's name, and `-m` with a Python module. `press verify --json` lists these in
-   `command_warnings`. This is the owner's decision: a refusal would also stop commands that work.
+7. `press verify` and `press rebrand` refuse an `[[edit]]` or `[[regenerate]]` command that surely needs a file in `files`:
+   an argument is its path, or a link to it, or a `sh -c` script surely fails without the file. The file is deleted
+   before the command runs, so `press verify` would otherwise pass and `press rebrand` would fail. The same rule holds
+   for files of `[[remove]]` rules. A file in `files` may also not come back, so a script that surely writes one is
+   refused too.
+8. A command that may need a deleted file, or may write a file in `files`, gives a warning, and the exit code does not
+   change. Examples are `if`, `||`, `tools/*.sh`, `git show HEAD:tools/t.sh`, an argument with just the file's name, `-m` with
+   a Python module, and everything in a script after an unknown program. `press verify --json` lists these in
+   `command_warnings`. This is the owner's decision: a refusal would also stop commands that work. Limits: a path that is
+   joined to a short option, as in `-fnotes.txt`, and a path that a program builds while it runs are not found.
 
 ## Compatibility and rollout
 

@@ -121,23 +121,13 @@ Give exactly one of `file` or `dir`, and a `reason`. Patterns such as `*` are no
 be committed to Git and have no uncommitted changes, even with `--allow-dirty`. For a folder, `press`
 deletes the files that Git tracks and then any folder left empty.
 
-`press` deletes the files before it runs any command. Both `press verify` and `press rebrand` refuse a command if an
-argument is the path of such a file, or if a simple `sh -c` script surely fails without it. Examples are
-`cat docs/notes.md` and `cd docs && cat notes.md`. A link to the file counts too. If a command only may need the file,
-both print a warning. Examples are `if` and `||`, file patterns such as `docs/*.md`, variables such as `docs/$NAME.md`,
-options such as `--exclude=docs`, and everything after another program, such as `npm run build && node dist/cli.js`.
-
-The same applies to `[self_remove] files`. Those files may also not come back, so both commands refuse a script that
-surely writes one, and print a warning if it may write one.
-
-`press` does not find a path that is joined to a short option, such as `-fdocs/notes.md`. Write `-f docs/notes.md`.
+`press` deletes the files before it runs any command. See [Commands that need a deleted file](#commands-that-need-a-deleted-file).
 
 A rule may delete a crate of a Cargo workspace if a pattern in `members`, such as `crates/*`, still matches another
 crate. Both commands refuse the rules if `members`, `default-members`, or a path dependency names the deleted crate, or
 if the pattern matches nothing any more, because Cargo could not load the new project. If an `[[edit]]` or
 `[[regenerate]]` command changes that `Cargo.toml`, both only print a warning, because `press verify` runs no commands.
-If the command does not remove the entry, `press rebrand` fails. The same applies to crates in `[self_remove] files`,
-where a block can also remove the entry.
+The same applies to crates in `[self_remove] files`, where a block can also remove the entry.
 
 ## `[[edit]]`
 
@@ -183,19 +173,17 @@ rewritten. A `dir` is deleted and rebuilt, and needs no such entry. The command 
 else in the repository.
 
 After the command, `press rebrand` searches the result for the old names and fails if it finds one. The result must be
-text in UTF-8, or in UTF-16 with a byte order mark. `press verify` cannot see this, because it does not run the command.
+text in UTF-8, or in UTF-16 with a byte order mark. In UTF-16 without that mark, `press` does not find old names.
 
 If a folder follows the package name, write `dir = "generated/{package_name}"`. A literal path such as
 `generated/acme_widget` would keep the old package name in every generated file path. When the final scan
 would reject that name, `press verify` flags the rule and `press rebrand` stops before writing. A project
 that keeps its package name can still use the literal path.
 
-No other rule may list a path inside the generated folder. This must also be true for the new package name, which
-`press verify` cannot know. If a rule lists `generated/new_name/notes.md` and the new package name is `new_name`, only
-`press rebrand` refuses it, before it writes anything. Choose another package name, or change the path in the rule.
+No other rule may list a path inside the generated folder. This must also be true for the new package name.
 
-`press verify` never runs these commands, or those of `[[edit]]`. It lists each one as not verified, so a wrong
-`expect` or a failing command shows up only in a real press. It also skips `uv.lock`, `bun.lock`,
+`press verify` never runs these commands, or those of `[[edit]]`. It lists each one as not verified, so some
+problems show up only in a real press. They are listed in [When `press verify` passes and `press rebrand` fails](#when-press-verify-passes-and-press-rebrand-fails). It also skips `uv.lock`, `bun.lock`,
 `package-lock.json`, and `pnpm-lock.yaml` when a rule rebuilds them.
 
 Commands for `[[edit]]` and `[[regenerate]]` run in the repository with a small set of environment
@@ -359,34 +347,58 @@ The search looks at text, not at what the text does. This has limits:
 - A call that a script builds from variables is not found.
 - Symbolic links are not searched, and neither are files that are not text in UTF-8 or UTF-16.
 
-### Commands that need a removed file
+### Commands that need a deleted file
 
-`press` deletes the listed files before the commands of `[[edit]]` and `[[regenerate]]` rules run. It therefore refuses
-a command if one of its arguments names a listed file by its path, or reaches it through a link in the repository.
-`press verify` and `press rebrand` both exit with `2`. Keep a script that a rule runs out of `files`.
+`press` deletes files before it runs the commands of `[[edit]]` and `[[regenerate]]` rules. In this section, a **deleted
+file** is a file in `[self_remove] files`, or a file or folder of a `[[remove]]` rule. Both kinds follow the same rule.
 
-If an argument contains only the name of a listed file, or starts a Python module with `-m`, `press` cannot tell which
-file is meant. It prints a warning and continues. `press rebrand` may then fail.
+`press` reads each argument of a command. If an argument is a shell script, as in `["sh", "-c", "cat docs/notes.md"]`,
+`press` reads the script too, but it does not run it. Then `press verify` and `press rebrand` do the same:
 
-This check has limits as well:
+| What the command does                                                  | Example, if `docs/notes.md` is deleted               | Result                              |
+| ---------------------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------- |
+| An argument is the path of a deleted file, or of a link to it.         | `["cat", "docs/notes.md"]`                           | Exit code `2`, nothing written      |
+| A script surely fails without the file.                                | `cd docs && cat notes.md`                            | Exit code `2`, nothing written      |
+| A script surely writes a file in `files`.                              | `echo new > docs/notes.md`                           | Exit code `2`, nothing written      |
+| The command may need a deleted file, or may write a file in `files`.   | `cat docs/*.md`, or only the file's name, `notes.md` | A warning with the words "may need" |
+| A script writes a file of a `[[remove]]` rule before it uses the file. | `echo new > docs/notes.md && cat docs/notes.md`      | Accepted                            |
 
-- A path that is only mentioned is refused too, as in `git show HEAD:tools/check.sh` or `--exclude=tools/check.sh`.
-- A command that builds the name while it runs is not found.
+A file in `files` may not come back, so `press` also checks what writes it. A file of a `[[remove]]` rule may come back.
+
+`press` only warns if it is not sure. These are examples:
+
+- `if`, `||`, or a loop in the script
+- file patterns such as `docs/*.md`, and variables such as `docs/$NAME.md`
+- everything in a script after a program that `press` does not know, as in `npm run build && node dist/cli.js`
+- a path inside a longer argument, such as `--exclude=docs/notes.md` or `HEAD:docs/notes.md`
+- a Python module that is started with `-m`, such as `docs.build` for `docs/build.py`
+
+A warning does not change the exit code. The command may still work. If it fails, `press rebrand` fails after it has
+changed files. To avoid that, keep a file that a command needs out of these rules, or change the command.
+
+With `--keep-press`, `press rebrand` does not delete the files in `files`, so it does not check for them.
 
 ### When `press verify` passes and `press rebrand` fails
 
-`press verify` runs no commands and allows uncommitted changes, so it cannot find every problem. These cases are known:
+`press verify` runs no commands, does not know the new names, and allows uncommitted changes, so it cannot find every
+problem. These cases are known. A **deleted file** is a file in `[self_remove] files` or of a `[[remove]]` rule.
 
-| What happens                                                                                              | `press rebrand`                     | Files changed? | Does `press verify` warn?                   | What to do                                               |
-| --------------------------------------------------------------------------------------------------------- | ----------------------------------- | -------------- | ------------------------------------------- | -------------------------------------------------------- |
-| The file of an `[[edit]]` rule still calls `press` after the command. Markdown files only give a warning. | Exits with `1`                      | Yes            | Yes: "these calls to press may remain"      | Remove the text, mark it, or make the command remove it. |
-| A command creates a file from `files` again.                                                              | Exits with `1`                      | Yes            | No                                          | Change the command, or take the file out of `files`.     |
-| A `[[regenerate]]` command writes a call to `press` into a file that is not Markdown.                     | Exits with `1`                      | Yes            | No. It only lists the file as not verified. | Change what the command writes.                          |
-| The file of an `[[edit]]` rule does not contain the `expect` text after the command.                      | Exits with `1`                      | Yes            | No. It only lists the command as not run.   | Correct the command or the `expect` text.                |
-| A command needs a file from `files`, and an argument contains only its name or a Python module.           | Exits with `1` if the command fails | Yes            | Yes: "may need"                             | Take the file out of `files`, or change the command.     |
-| A command needs a file from `files`, but builds its name while it runs.                                   | Exits with `1` if the command fails | Yes            | No                                          | Take the file out of `files`.                            |
-| Git does not track a file from `files` or `blocks`.                                                       | Exits with `2`                      | No             | No                                          | Commit the file.                                         |
-| A file from `files` or `blocks` has uncommitted changes.                                                  | Exits with `2`                      | No             | No                                          | Commit or undo the changes.                              |
+| Case                                                                                                                                                                                             | Exit code of `press rebrand`      | Files changed? | Does `press verify` warn?                      | What to do                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- | -------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------- |
+| The file of an `[[edit]]` rule still calls `press` after the command. Markdown files only give a warning.                                                                                        | `1`                               | Yes            | Yes: "these calls to press may remain"         | Remove the text, mark it, or make the command remove it.                              |
+| A `[[regenerate]]` command writes a call to `press` into a file that is not Markdown.                                                                                                            | `1`                               | Yes            | No. It only lists the command as not run.      | Change what the command writes.                                                       |
+| The file of an `[[edit]]` rule does not contain the `expect` text after the command.                                                                                                             | `1`                               | Yes            | No. It only lists the command as not run.      | Correct the command or the `expect` text.                                             |
+| A command writes an old name, or text that is not UTF-8 or UTF-16 with a byte order mark.                                                                                                        | `1`                               | Yes            | No. It only lists the command as not run.      | Change what the command writes.                                                       |
+| Only a command could write a new name, because the template has the old name only in generated files, and the command does not write it.                                                         | `1`                               | Yes            | Yes: "only if a command writes it"             | Make the command write the new name, or put the name in another file.                 |
+| A rule deletes a crate that `Cargo.toml` still names, and the command that changes `Cargo.toml` does not remove the entry.                                                                       | `1`                               | Yes            | Yes: "deletes that crate"                      | Make the command remove the entry, or remove it in the template.                      |
+| A command may need a deleted file.                                                                                                                                                               | `1` if the command fails          | Yes            | Yes: "may need"                                | Keep the file, or change the command.                                                 |
+| A command needs a deleted file, and the path is joined to a short option, such as `-fnotes.txt`.                                                                                                 | `1` if the command fails          | Yes            | No                                             | Write a space after the option, as in `-f notes.txt`. `press` can then find the path. |
+| A command needs a deleted file, but no argument shows it. A program builds the path while it runs, or a script file reads a file of a `[[remove]]` rule.                                         | `1` if the command fails          | Yes            | No                                             | Keep the file, or change the command.                                                 |
+| A command creates a file from `files` again.                                                                                                                                                     | `1`                               | Yes            | Only if an argument shows the path: "may need" | Change the command, or take the file out of `files`.                                  |
+| Git tracks a file that an ignore rule also matches, such as `/src/`, and `press` renames it.                                                                                                     | `1` if the project needs the file | Yes            | No                                             | Delete the ignore rule, or add an exception such as `!/src/`.                         |
+| A rule lists a path in a generated folder, and that path contains the new package name. For example, it lists `generated/new_name/notes.md`, and another rule builds `generated/{package_name}`. | `2`                               | No             | No                                             | Choose another package name, or change the path in the rule.                          |
+| Git does not track a file from `files` or `blocks`.                                                                                                                                              | `2`                               | No             | No                                             | Commit the file.                                                                      |
+| A file from `files` or `blocks` has uncommitted changes.                                                                                                                                         | `2`                               | No             | No                                             | Commit or undo the changes.                                                           |
 
 Other cases may exist. To be sure, press a copy of your template in CI.
 
@@ -465,24 +477,37 @@ contains a name that `press` replaces, because the rule would not find the file 
 
 ### What a pass does not cover
 
-`press verify` prints a `not verified` line for everything it skipped. With `--json`, the same information is in these keys:
+`press verify` prints a `not verified` line for everything it skipped. With `--json`, it prints one object instead. Only
+`verified` is always present. These keys say why a check failed:
 
-| Key                      | Meaning                                                                                                                                                                    |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `exempt`                 | Files that were not searched because a command rebuilds them.                                                                                                              |
-| `commands_not_run`       | The `[[edit]]` and `[[regenerate]]` rules, whose commands never run.                                                                                                       |
-| `ignored_paths`          | Each `verify_ignore` name that matched, and how many files it hides.                                                                                                       |
-| `missing_programs`       | Programs that `press rebrand` needs and this computer does not have.                                                                                                       |
-| `unavailable_submodules` | Git submodules, whose files are never searched. `press` cannot move one, so it refuses a path that it would have to rename.                                                |
-| `rules_checked`          | `true` when the rules were checked. Absent if the check stopped earlier.                                                                                                   |
-| `identity_problems`      | Names in `press/press-source.toml` that do not match the project. Present only in that case.                                                                               |
-| `rule_problems`          | Why `press rebrand` would refuse the rules. Present only in that case.                                                                                                     |
-| `leftover_calls`         | Text that still needs a removed `press`: `path`, `line`, `text`, and `kind`, which is `blocking`, `warning`, or `may_remain`. Present only if there is some.               |
-| `command_warnings`       | Commands that may need a removed file: `rule`, `file`, `argument`, and `listed_file`. Present only if there are some.                                                      |
-| `name_warnings`          | Names that a new project has only if a command writes them. Present only in that case.                                                                                     |
-| `warnings`               | Problems with deleted Cargo crates that a command may still fix. Present only in that case.                                                                                |
-| `after_removal`          | Why the template fails the check without its `[self_remove]` files and blocks. Without `--json`, this is printed after `after removing press:`. Present only in that case. |
-| `name_shapes`            | Whether `press rebrand` accepts one word for every name, and unrelated names.                                                                                              |
+| Key                      | Meaning                                                                                                                                                        | Present                   |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `verified`               | `true` if the check passed.                                                                                                                                    | Always                    |
+| `error`                  | An object with a `message`, if the check could not run or `identity_problems` is present.                                                                      | Only in that case         |
+| `identity_problems`      | Names in `press/press-source.toml` that do not match the project.                                                                                              | Only if there are some    |
+| `undeclared_names`       | Longer names that contain a name of the template and that no rule declares.                                                                                    | Only if there are some    |
+| `rule_problems`          | Why `press rebrand` would refuse the rules.                                                                                                                    | Only if there are some    |
+| `surviving`              | Old names that `press` would leave in the new project.                                                                                                         | Unless `error` is present |
+| `stale_ignores`          | `[[verify.ignore]]` entries that match nothing.                                                                                                                | Unless `error` is present |
+| `equal_fields_collision` | Two names that are the same, if `equal_fields = "error"`. Otherwise `null`.                                                                                    | Unless `error` is present |
+| `leftover_calls`         | Text that still needs a removed `press`: `path`, `line`, `text`, and `kind`, which is `blocking`, `warning`, or `may_remain`. Only `blocking` fails the check. | Only if there are some    |
+| `after_removal`          | Why the template fails the check without its `[self_remove]` files and blocks. Without `--json`, this is printed after `after removing press:`.                | Only in that case         |
+
+These keys say what was not checked, and what to look at. The check is complete if it did not stop at `error`,
+`undeclared_names`, or `rule_problems`.
+
+| Key                      | Meaning                                                                                                                                                                                          | Present                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| `exempt`                 | Files that were not searched because a command rebuilds them.                                                                                                                                    | Unless `error` is present                         |
+| `unavailable_submodules` | Git submodules, whose files are never searched. `press` cannot move one, so it refuses a path that it would have to rename.                                                                      | Unless `error` is present                         |
+| `rules_checked`          | `true`. The rules were checked.                                                                                                                                                                  | If the check is complete, or with `rule_problems` |
+| `commands_not_run`       | The `[[edit]]` and `[[regenerate]]` rules, whose commands never run.                                                                                                                             | If the check is complete                          |
+| `ignored_paths`          | Each `verify_ignore` name that matched, and how many files it hides.                                                                                                                             | If the check is complete                          |
+| `missing_programs`       | Programs that `press rebrand` needs and this computer does not have.                                                                                                                             | If the check is complete                          |
+| `name_shapes`            | Whether `press rebrand` accepts one word for every name, and unrelated names. Empty if they were not tried.                                                                                      | If the check is complete                          |
+| `command_warnings`       | Commands that may need a deleted file: `rule`, `file`, `argument`, and `listed_file`, the deleted file. `table` is `[[remove]]` if such a rule deletes the file, and absent for `[self_remove]`. | Only if there are some                            |
+| `name_warnings`          | Names that a new project has only if a command writes them: `field`, `value`, and `files`.                                                                                                       | Only if there are some                            |
+| `warnings`               | Problems with deleted Cargo crates that a command may still fix.                                                                                                                                 | Only if there are some                            |
 
 `press verify` gives the copy made-up names, which are equal where the template's own names are equal. It then tries two
 more shapes: one word for every name, and names that are unrelated. If `press rebrand` would refuse a shape,
@@ -492,13 +517,6 @@ or when the template declares `cargo_names`.
 
 If `press` removes itself from new projects, `press verify` checks the template twice: first with every file, as
 `--keep-press` leaves it, and then without the files and blocks that [`[self_remove]`](#self_remove) lists.
-
-A `[[verify.ignore]]` entry may accept a name in a file that `[[regenerate]]` builds. If the new project has that name
-nowhere else, for example because `[self_remove]`, `[[remove]]`, or `[[reset]]` takes away the other places,
-`press verify` prints a warning and still passes. `press rebrand` fails if the command does not write the new name.
-
-If Git tracks a file that an ignore rule matches, and `press` renames that file, `press verify` passes but
-`press rebrand` fails. Delete the ignore rule, or add an exception such as `!/src/` for the file.
 
 A pass also does not prove that `press rebrand` works. See
 [When `press verify` passes and `press rebrand` fails](#when-press-verify-passes-and-press-rebrand-fails).
