@@ -2065,12 +2065,19 @@ fn validate_self_remove(
 
 /// Move stub sources out of `files`, so that they are deleted last.
 ///
-/// Two spellings of a stub can be two files, so another spelling is refused.
+/// Two spellings of a stub can be two files, so another spelling is refused. The paths of `stubs`
+/// may be new, because they can have the package name.
 fn collect_stubs(
     self_remove: &mut SelfRemove,
     reset: &[(ResetRule, BTreeSet<Platform>)],
 ) -> Result<(), ValidationError> {
-    for stub in reset.iter().filter_map(|(r, _)| r.stub_file()) {
+    let known = std::mem::take(&mut self_remove.stubs);
+    let used = reset.iter().filter_map(|(r, _)| r.stub_file());
+    for (stub, is_known) in known
+        .iter()
+        .map(|stub| (stub.as_str(), true))
+        .chain(used.map(|stub| (stub, false)))
+    {
         let key = control_alias_key(stub);
         let mut aliases = self_remove.files.iter().filter(|f| f.as_str() != stub);
         if let Some(file) = aliases.find(|f| control_alias_key(f) == key) {
@@ -2082,7 +2089,7 @@ fn collect_stubs(
         }
         let listed = self_remove.files.len();
         self_remove.files.retain(|f| f != stub);
-        let wanted = stub.starts_with(STUBS_DIR) || self_remove.files.len() < listed;
+        let wanted = is_known || stub.starts_with(STUBS_DIR) || self_remove.files.len() < listed;
         if wanted && !self_remove.stubs.iter().any(|s| s == stub) {
             self_remove.stubs.push(stub.to_owned());
         }
@@ -2894,6 +2901,45 @@ mod tests {
         let got = load_rules(&dir).expect("load").self_remove;
         assert_eq!(got.stubs, ["press/stubs/w.md", "press/license.txt"]);
         assert_eq!(got.files, ["a.yml"]);
+    }
+
+    /// A rule of another platform can name a listed stub with `{package_name}`.
+    #[test]
+    fn self_remove_deletes_each_rendered_stub_once() {
+        let reset = |file: &str, stub: &str, platform: &str| {
+            format!(
+                "[[reset]]\nfile = \"{file}\"\nstub_file = \"press/stubs/{stub}.md\"\n\
+                 platforms = [\"{platform}\"]\n"
+            )
+        };
+        let start = "[rules]\nextra_exclude_files = [\"a.md\", \"b.md\"]\n";
+        let source = Identity {
+            package_name: "demo_widget".to_owned(),
+            ..sample_identity()
+        };
+        let load = |body: &str| {
+            let (_td, dir) = write_rules(body);
+            let got = load_selected_rules(&dir, Some(Platform::Linux)).expect("load");
+            let removing = got.rules.with_self_removal();
+            removing.render_package_paths(&source)
+        };
+        let templated = reset("a.md", "{package_name}", "win32");
+        let list = |file: &str| format!("[self_remove]\nfiles = [\"{file}\", \"c.md\"]\n");
+
+        let listed = list("press/stubs/demo_widget.md");
+        let got = load(&format!("{start}{templated}{listed}")).expect("render");
+        assert_eq!(got.self_remove.stubs, ["press/stubs/demo_widget.md"]);
+        assert_eq!(got.self_remove.files, ["c.md"]);
+        let removed: Vec<_> = got.remove.iter().map(|rule| &rule.file).collect();
+        assert_eq!(removed, ["c.md"]);
+
+        let exact = reset("b.md", "demo_widget", "linux");
+        let got = load(&format!("{start}{templated}{exact}")).expect("render");
+        assert_eq!(got.self_remove.stubs, ["press/stubs/demo_widget.md"]);
+
+        let listed = list("press/stubs/Demo_widget.md");
+        let err = load(&format!("{start}{templated}{listed}")).expect_err("spelling");
+        assert!(err.to_string().contains("another spelling"), "{err}");
     }
 
     #[test]
