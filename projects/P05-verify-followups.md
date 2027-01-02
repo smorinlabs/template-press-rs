@@ -1,4 +1,4 @@
-# [~] Project P05: Close the remaining gaps in `press verify` (v7.1.1)
+# [x] Project P05: Close the remaining gaps in `press verify` (v7.1.2)
 
 **References**
 
@@ -27,6 +27,10 @@ Nothing that `press rebrand` refuses late passes `press verify`.
 - [x] [P05-T07] Suggest a `cargo_names` table only where it can work (#67)
 - [x] [P05-T08] Refuse a missing name before writing when no command can supply it
 - [x] [P05-T09] Fail `press verify` when a rule path contains a name that `press` replaces
+- [x] [P05-T10] Accept `{package_name}` in `[[regenerate]]` folders and names that only a command writes, and suggest
+      only valid matching names (#75)
+- [x] [P05-T11] Stop if files change while `press` reads them (#73)
+- [x] [P05-T12] Refuse a generated folder that spells out the old package name before anything is written (#76)
 
 ### Automated Verification
 
