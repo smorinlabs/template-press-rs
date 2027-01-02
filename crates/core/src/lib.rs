@@ -186,7 +186,10 @@ pub use rebrand::sandbox::{
     Sandbox, make_sandbox, make_sandbox_with_options, make_sandbox_with_sync,
 };
 #[cfg(feature = "config")]
-pub use rebrand::self_remove::{CutText, cut_blocks};
+pub use rebrand::self_remove::{
+    CutText, LeftoverCall, LeftoverKind, cut_blocks, find_planned_leftovers,
+    find_written_leftovers, render_leftover_counts, render_leftovers,
+};
 #[cfg(feature = "config")]
 pub use rebrand::substitutions::{
     HuntConsumer, HuntPolicy, Provenance, ProvenanceKind, RenamePlan, RenameStep,
