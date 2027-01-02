@@ -8,12 +8,13 @@ use template_press::{
     ApplyOptions, FsyncPolicy, Identity, OriginDecision, OwnedSandbox, RULES_REL, ReceiptData,
     RemovalPlan, ResetRule, RuleCheckMode, Rules, SelfRemoveRecord, SurfaceSnapshot,
     apply_block_cuts, apply_resets, apply_with_options, build_plan_with_snapshot,
-    capture_surface_snapshot, exempt_regenerated_paths, load_verify_config,
-    make_sandbox_with_options, removal_receipt_metadata, remove_empty_crate_folders,
-    render_leak_report, toml_string, translate_removal_plan, write_receipt,
+    capture_surface_snapshot, load_verify_config, make_sandbox_with_options,
+    removal_receipt_metadata, remove_empty_crate_folders, render_leak_report, toml_string,
+    translate_removal_plan, write_receipt,
 };
 
 use crate::exit::Exit;
+use crate::generated_names::outputs_that_may_hold_names;
 use crate::old_names::{
     OldNameSearch, files_that_commands_change, find_moved_submodules, find_unreplaced,
     is_unfinished,
@@ -211,25 +212,8 @@ impl Rehearsal<'_> {
         if !self.rules.edit.is_empty() {
             return Ok(true);
         }
-        let not_searched: BTreeSet<String> =
-            exempt_regenerated_paths(self.rules, &BTreeMap::new())?
-                .into_iter()
-                .map(|(path, _)| path)
-                .collect();
         let accepted = load_verify_config(self.target)?.ignores;
-        Ok(self.rules.regenerate.iter().any(|rule| {
-            let folder = format!("{}/", rule.file);
-            let output = if rule.raw_dir.is_some() {
-                &folder
-            } else {
-                &rule.file
-            };
-            !not_searched.contains(output)
-                && accepted.iter().any(|entry| {
-                    entry.file == rule.file
-                        || (rule.raw_dir.is_some() && entry.file.starts_with(&folder))
-                })
-        }))
+        Ok(!outputs_that_may_hold_names(self.rules, &accepted)?.is_empty())
     }
 }
 

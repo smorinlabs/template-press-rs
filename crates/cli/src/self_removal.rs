@@ -309,6 +309,17 @@ fn mentions_check(target: &Path, file: &str) -> bool {
             .is_ok_and(|text| text.contains("press-verify"))
 }
 
+/// Delete the files and blocks of `[self_remove]` from a private copy that is not pressed yet.
+pub(crate) fn remove_listed_text(copy: &Path, rules: &Rules, fsync: FsyncPolicy) -> Result<()> {
+    let files = &rules.self_remove.files;
+    for file in files {
+        std::fs::remove_file(copy.join(file))?;
+    }
+    remove_empty_crate_folders(copy, files.iter().map(String::as_str))?;
+    let _ = apply_block_cuts(copy, rules, &BTreeMap::new(), fsync)?;
+    Ok(())
+}
+
 /// What `press verify` found out about removing `press` from a template.
 #[derive(Default)]
 pub(crate) struct RemovalCheck {
@@ -401,11 +412,7 @@ impl RemovalCheck {
         }
         let owned = OwnedSandbox::new(Some(target))?;
         let copy = make_sandbox_with_options(target, owned.path(), fsync, Some(snapshot))?.path;
-        for file in &own.files {
-            std::fs::remove_file(copy.join(file))?;
-        }
-        remove_empty_crate_folders(&copy, own.files.iter().map(String::as_str))?;
-        let _ = apply_block_cuts(&copy, rules, &BTreeMap::new(), fsync)?;
+        remove_listed_text(&copy, rules, fsync)?;
         restage_sandbox(&copy)?;
         add_origin(&copy, source)?;
         let mut text = Vec::new();

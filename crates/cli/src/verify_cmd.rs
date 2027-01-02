@@ -16,25 +16,26 @@ use serde::Serialize;
 use template_press::{
     ApplyOptions, CommandWarning, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy,
     HardlinkPolicy, Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, OwnedSandbox,
-    RULES_REL, RemoveMode, ResetStub, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath,
-    ScanContext, ScanOptions, SurfaceSnapshot, UndeclaredName, VerifyConfig, WorktreeKind,
-    accepted_origin_from_receipt, apply_ignores, apply_removal_plan, apply_with_options,
-    attach_ignore_hints, build_forward_map, build_plan_with_snapshot, capture_surface_snapshot,
-    cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot, cargo_warnings, check_rules,
-    check_target_keep_names_with_snapshot, check_target_languages, core_excludes_from_snapshot,
-    decode_text, discover, exempt_regenerated_paths, find_absent_values_with_snapshot,
-    git_hardening_args, gitlink_path_strings, is_regular_lstat, load_selected_rules,
-    load_source_config, load_stub_content, load_verify_config, make_sandbox_with_options,
-    manifest_warnings, mismatches, plan_removals_with_snapshot, py_repr, receipt_binding_problem,
-    receipt_present, removal_receipt_text, removal_rules_view, removed_crate_problems,
-    removed_files_from_receipt, render_ignored_languages, render_stale, render_undeclared,
-    resolve_target_path, safe_write_with_sync, scan, scrubbed_git_env, self_removed_problem,
-    sibling_guidance, synthesize_dest, synthesize_shapes, translate_path, validate_keep_names,
-    validate_removal_conflicts,
+    RULES_REL, RemoveMode, ResetRule, ResetStub, RuleCheckMode, Rules, SOURCE_CONFIG_REL,
+    SafeRelPath, ScanContext, ScanOptions, SurfaceSnapshot, UndeclaredName, VerifyConfig,
+    WorktreeKind, accepted_origin_from_receipt, apply_ignores, apply_removal_plan,
+    apply_with_options, attach_ignore_hints, build_forward_map, build_plan_with_snapshot,
+    capture_surface_snapshot, cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot,
+    cargo_warnings, check_rules, check_target_keep_names_with_snapshot, check_target_languages,
+    core_excludes_from_snapshot, decode_text, discover, exempt_regenerated_paths,
+    find_absent_values_with_snapshot, git_hardening_args, gitlink_path_strings, is_regular_lstat,
+    load_selected_rules, load_source_config, load_stub_content, load_verify_config,
+    make_sandbox_with_options, manifest_warnings, mismatches, plan_removals_with_snapshot, py_repr,
+    receipt_binding_problem, receipt_present, removal_receipt_text, removal_rules_view,
+    removed_crate_problems, removed_files_from_receipt, render_ignored_languages, render_stale,
+    render_undeclared, resolve_target_path, safe_write_with_sync, scan, scrubbed_git_env,
+    self_removed_problem, sibling_guidance, synthesize_dest, synthesize_shapes, translate_path,
+    validate_keep_names, validate_removal_conflicts,
 };
 use tracing::subscriber::{NoSubscriber, with_default};
 
 use crate::exit::Exit;
+use crate::generated_names::{self, NameWarning};
 use crate::old_names::{
     OldNames, files_that_commands_change, find_moved_submodules, find_unreplaced, is_unfinished,
     stale_generated_folders,
@@ -138,6 +139,10 @@ fn honor_accepted_origin(
     (problems, honored)
 }
 
+/// The problems with the names, the names that the receipt accepts, and the fields whose name is
+/// nowhere.
+type NameCheck = (Vec<String>, BTreeMap<String, String>, Vec<String>);
+
 #[expect(
     clippy::too_many_arguments,
     reason = "mirrors Python verify_cli._preflight parameters directly"
@@ -152,7 +157,7 @@ fn preflight(
     languages: &LanguageDecision,
     target_snapshot: Option<&SurfaceSnapshot>,
     stderr: &mut dyn Write,
-) -> Result<(Vec<String>, BTreeMap<String, String>)> {
+) -> Result<NameCheck> {
     let ignored: BTreeSet<Language> = languages.ignored.iter().map(|d| d.language).collect();
     let found = discover(target, Some(&languages.checked), &ignored)?;
     for warning in manifest_warnings(source, &found) {
@@ -201,8 +206,9 @@ fn preflight(
         .collect();
     let check_display_name =
         source.display_name.is_some() && scan_fields.iter().any(|f| f == "display_name");
+    let mut missing = Vec::new();
     if undiscoverable.is_empty() && !check_display_name {
-        return Ok((problems, honored));
+        return Ok((problems, honored, missing));
     }
     let mut needles: Vec<(&str, &str)> = Vec::new();
     let pascal = source.field_value("display_name_pascal");
@@ -238,15 +244,17 @@ fn preflight(
             "declared display_name {} {DISPLAY_NAME_ABSENT}",
             py_repr(display)
         ));
+        missing.push("display_name".to_owned());
     }
     if undiscoverable.is_empty() {
-        return Ok((problems, honored));
+        return Ok((problems, honored, missing));
     }
     let absent: Vec<&str> = undiscoverable
         .iter()
         .copied()
         .filter(|f| !declared.contains_key(f) || absent_set.contains(*f))
         .collect();
+    missing.extend(absent.iter().map(|&field| field.to_owned()));
     if undiscoverable.len() == scanned.len() && absent.len() == undiscoverable.len() {
         problems.push(
             "unverifiable: the declared identity is WHOLLY undiscoverable and \
@@ -263,7 +271,7 @@ fn preflight(
             ));
         }
     }
-    Ok((problems, honored))
+    Ok((problems, honored, missing))
 }
 
 /// Rules whose path the press changes, although the new project needs the same rules to work.
@@ -320,10 +328,24 @@ pub(crate) fn identity_problems(
     source: &Identity,
     rules: &Rules,
 ) -> Result<Vec<String>> {
+    Ok(check_names(copy, source, rules)?.0)
+}
+
+/// The fields whose name is nowhere in a private copy.
+pub(crate) fn absent_names(copy: &Path, source: &Identity, rules: &Rules) -> Result<Vec<String>> {
+    Ok(check_names(copy, source, rules)?.1)
+}
+
+/// The problems with the names, and the fields whose name is nowhere.
+fn check_names(
+    copy: &Path,
+    source: &Identity,
+    rules: &Rules,
+) -> Result<(Vec<String>, Vec<String>)> {
     let languages = check_target_languages(copy, rules.languages.as_deref(), &[])?;
     let (fields, substring) = scan_scope(&load_verify_config(copy)?, source, rules);
     let snapshot = capture_surface_snapshot(copy)?;
-    let (problems, _) = preflight(
+    let (problems, _, missing) = preflight(
         copy,
         source,
         rules,
@@ -334,7 +356,7 @@ pub(crate) fn identity_problems(
         Some(&snapshot),
         &mut std::io::sink(),
     )?;
-    Ok(problems)
+    Ok((problems, missing))
 }
 
 fn equal_pair(source: &Identity) -> Option<(String, String)> {
@@ -551,6 +573,8 @@ struct VerifyJson<'a> {
     leftover_calls: Vec<LeftoverJson<'a>>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     command_warnings: &'a [CommandWarning],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    name_warnings: &'a [NameWarning],
     #[serde(skip_serializing_if = "Option::is_none")]
     after_removal: Option<&'a str>,
 }
@@ -768,7 +792,7 @@ fn check(
             recorded.clone()
         };
         let recorded_but_unbound = unbound.is_some() && !recorded.is_empty();
-        let (problems, honored_origin) = preflight(
+        let (problems, honored_origin, _) = preflight(
             &target,
             &source,
             &rules,
@@ -929,6 +953,7 @@ fn check(
     let mut crate_warnings = BTreeSet::new();
     let removes_press = !after_removal && rules.self_remove.enabled && !receipt_present(&target);
     let mut removal = RemovalCheck::default();
+    let mut resets: Vec<(ResetRule, String)> = Vec::new();
 
     let press_result = (|| -> Result<_> {
         let mut reset_stubs = Vec::with_capacity(rules.reset.len());
@@ -996,7 +1021,12 @@ fn check(
         if !rule_problems.is_empty() {
             bail!("press rebrand would refuse these rules");
         }
-        let resets: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
+        resets = checks
+            .resets
+            .iter()
+            .map(|p| (p.rule.clone(), p.stub_text.clone()))
+            .collect();
+        let reset_files: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
         preflight_directory_receipt(
             &source,
             &synth,
@@ -1006,7 +1036,7 @@ fn check(
             &sandbox_plan.renames,
             &checks.edits,
             &checks.regenerations,
-            &resets,
+            &reset_files,
             None,
             None,
             None,
@@ -1226,6 +1256,22 @@ fn check(
         return fail(stderr, &format!("cannot check without press: {err}"));
     }
 
+    let mut name_warnings = Vec::new();
+    if !failed && !removal.failed() && !after_removal && !receipt_present(&target) {
+        match generated_names::find(
+            &target,
+            &source,
+            &rules,
+            &removal_plan,
+            &resets,
+            removes_press,
+            &target_snapshot,
+        ) {
+            Ok(found) => name_warnings = found,
+            Err(err) => return fail(stderr, &format!("cannot check generated names: {err}")),
+        }
+    }
+
     // `press` refuses a target that has a receipt, whatever the new names are.
     let mut name_shapes = Vec::new();
     if !failed && !removal.failed() && !after_removal && !receipt_present(&target) {
@@ -1269,6 +1315,7 @@ fn check(
             name_shapes: &name_shapes,
             leftover_calls: removal.calls_json(),
             command_warnings: &command_warnings,
+            name_warnings: &name_warnings,
             after_removal: removal.after_removal.as_deref(),
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {
@@ -1314,6 +1361,9 @@ fn check(
     }
     removal.warn(stderr);
     warn_about_commands(&command_warnings, stderr);
+    for warning in &name_warnings {
+        let _ = writeln!(stderr, "warning: {warning}");
+    }
     for warning in &crate_warnings {
         let _ = writeln!(stderr, "warning: {warning}");
     }

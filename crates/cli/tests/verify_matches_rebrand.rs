@@ -2099,3 +2099,74 @@ fn rebrand_finds_an_old_name_that_a_command_writes() {
         }
     });
 }
+
+/// The name `acmectl` is only in `tool.txt`, unless a rule deletes that, and in a generated file.
+fn template_with_generated_name(rules: &str) -> Template {
+    let template = Template::python(&[
+        ("gen/app.txt", b"acmectl\n"),
+        ("tool.txt", b"Run acmectl\n"),
+        ("tool.new", b"clean\n"),
+        ("gen.sh", b"cp made.txt gen/app.txt\n"),
+        ("made.txt", b"nothing\n"),
+    ])
+    .rules(&format!(
+        "[rules]\nextra_exclude_files = [\"gen/app.txt\"{}]\n\n\
+         [[regenerate]]\nfile = \"gen/app.txt\"\ncommand = [\"sh\", \"gen.sh\"]\n\n\
+         [[verify.ignore]]\nfield = \"app_name\"\nfile = \"gen/app.txt\"\n\
+         reason = \"built by a command\"\n\n{rules}",
+        if rules.contains("[[reset]]") {
+            ", \"tool.txt\""
+        } else {
+            ""
+        }
+    ));
+    template.write(
+        "pyproject.toml",
+        "[project]\nname = \"acme-widget\"\n\
+         authors = [{ name = \"Ann Smith\", email = \"ann@example.com\" }]\n",
+    );
+    template.commit();
+    template
+}
+
+/// `press verify` cannot know what the command writes, so it accepts the template.
+#[test]
+fn verify_warns_about_a_name_that_only_a_command_can_write() {
+    let warning = "warning: the new project will have app_name only if a command writes it";
+    let names = answers("orbit_tools", "orbit-tools", "quartzctl");
+    let check = |rules: &str| {
+        let template = template_with_generated_name(rules);
+        let out = template.verify(&[]);
+        assert_eq!(out.exit, Exit::Success, "{rules}: {}", out.all());
+        assert_eq!(out.stderr.matches(warning).count(), 1, "{}", out.all());
+        let json = template.verify(&["--json"]);
+        assert_eq!(json.exit, Exit::Success, "{rules}: {}", json.all());
+        let data: serde_json::Value = serde_json::from_str(&json.stdout).expect("JSON");
+        let expected = serde_json::json!([
+            {"field": "app_name", "value": "acmectl", "files": ["gen/app.txt"]}
+        ]);
+        assert_eq!(data["name_warnings"], expected, "{data}");
+
+        let out = template.rebrand(&names, &[]);
+        assert_eq!(out.exit, Exit::Runtime, "{rules}: {}", out.all());
+    };
+    let check = &check;
+    std::thread::scope(|scope| {
+        for rules in [
+            "[self_remove]\nfiles = [\"tool.txt\"]\n",
+            "[[remove]]\nfile = \"tool.txt\"\nreason = \"template only\"\n",
+            "[[reset]]\nfile = \"tool.txt\"\nstub_file = \"tool.new\"\n",
+        ] {
+            scope.spawn(move || check(rules));
+        }
+    });
+}
+
+#[test]
+fn verify_does_not_warn_about_a_name_that_stays() {
+    let template = template_with_generated_name("");
+    let out = template.verify(&["--json"]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    assert!(!out.stderr.contains("only if a command"), "{}", out.all());
+    assert!(!out.stdout.contains("name_warnings"), "{}", out.all());
+}

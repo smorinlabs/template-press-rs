@@ -32,8 +32,8 @@ Both commands give the same answer with and without `--keep-press`.
 - [x] [P06-T05] Check `[[remove]]` like `[self_remove] files`, and accept `cd folder && sh file` for another file
 - [x] [P06-TS06] Generated UTF-16 text with and without an old name
 - [x] [P06-T06] Search generated UTF-16 files
-- [ ] [P06-TS07] A name that the new project has only if a command writes it
-- [ ] [P06-T07] Warn about such a name, also in the JSON output
+- [x] [P06-TS07] A name that the new project has only if a command writes it
+- [x] [P06-T07] Warn about such a name, also in the JSON output
 - [ ] [P06-TS08] A listed path that contains the new package name in a generated folder
 - [ ] [P06-T08] Say in the message of `press rebrand` what to change, and describe the limit
 

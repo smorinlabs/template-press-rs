@@ -1,0 +1,142 @@
+//! Find names that the new project has only if a command writes them.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use anyhow::Result;
+use serde::Serialize;
+use template_press::{
+    FsyncPolicy, Identity, Ignore, OwnedSandbox, RemovalPlan, ResetRule, Rules, SurfaceSnapshot,
+    apply_removal_plan, apply_resets, exempt_regenerated_paths, find_absent_values_with_snapshot,
+    load_verify_config, make_sandbox_with_options, py_repr,
+};
+
+use crate::rebrand_cmd::add_origin;
+use crate::self_removal::remove_listed_text;
+use crate::verify_cmd::{absent_names, restage_sandbox, scan_scope};
+
+/// One entry of `name_warnings` in the JSON output of `press verify`.
+#[derive(Serialize)]
+pub(crate) struct NameWarning {
+    field: String,
+    value: String,
+    /// The generated files and folders that have the name in the template.
+    files: Vec<String>,
+}
+
+impl std::fmt::Display for NameWarning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let files = self.files.join(" or ");
+        write!(
+            f,
+            "the new project will have {} only if a command writes it. In the template, {} is \
+             only in {files}, and in files that the rules delete or replace. If no command writes \
+             the new name to {files}, press rebrand fails after it has changed files.",
+            self.field,
+            py_repr(&self.value),
+        )
+    }
+}
+
+/// The outputs of `[[regenerate]]` that the last check searches, and where it accepts a new name.
+pub(crate) fn outputs_that_may_hold_names<'a>(
+    rules: &'a Rules,
+    accepted: &[Ignore],
+) -> Result<Vec<&'a str>> {
+    let not_searched: BTreeSet<String> = exempt_regenerated_paths(rules, &BTreeMap::new())?
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    let outputs = rules.regenerate.iter().filter(|rule| {
+        let folder = format!("{}/", rule.file);
+        let output = if rule.raw_dir.is_some() {
+            &folder
+        } else {
+            &rule.file
+        };
+        !not_searched.contains(output)
+            && accepted.iter().any(|entry| {
+                entry.file == rule.file
+                    || (rule.raw_dir.is_some() && entry.file.starts_with(&folder))
+            })
+    });
+    Ok(outputs.map(|rule| &*rule.file).collect())
+}
+
+/// Find the names that are only in generated files after the other rules are applied.
+///
+/// `plan` has only the `[[remove]]` rules. `removes_press` is whether `[self_remove]` applies too.
+pub(crate) fn find(
+    target: &Path,
+    source: &Identity,
+    rules: &Rules,
+    plan: &RemovalPlan,
+    resets: &[(ResetRule, String)],
+    removes_press: bool,
+    snapshot: &SurfaceSnapshot,
+) -> Result<Vec<NameWarning>> {
+    let config = load_verify_config(target)?;
+    let outputs = outputs_that_may_hold_names(rules, &config.ignores)?;
+    let (fields, substring) = scan_scope(&config, source, rules);
+    let values: Vec<(&str, String)> = fields
+        .iter()
+        .filter_map(|field| Some((&**field, source.field_value(field)?)))
+        .collect();
+    let needles: Vec<(&str, &str)> = values.iter().map(|(field, v)| (*field, &**v)).collect();
+    let mut holders: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for output in &outputs {
+        let mut files = snapshot.clone();
+        files
+            .entries
+            .retain(|entry| Path::new(&entry.rel_posix()).starts_with(output));
+        let absent =
+            find_absent_values_with_snapshot(target, rules, &needles, &substring, Some(&files))?;
+        for (field, _) in &needles {
+            if !absent.iter().any(|name| name == field) {
+                holders.entry(field).or_default().push((*output).to_owned());
+            }
+        }
+    }
+    if holders.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let owned = OwnedSandbox::new(Some(target))?;
+    let fsync = FsyncPolicy::SkipSync;
+    let copy = make_sandbox_with_options(target, owned.path(), fsync, Some(snapshot))?.path;
+    let _ = apply_resets(&copy, resets)?;
+    let _ = apply_removal_plan(&copy, plan, &BTreeMap::new())?;
+    if removes_press {
+        remove_listed_text(&copy, rules, fsync)?;
+    }
+    restage_sandbox(&copy)?;
+    add_origin(&copy, source)?;
+    let before = absent_names(&copy, source, rules)?;
+    for output in outputs {
+        // A manifest also says what the project is, so the check needs it.
+        if matches!(output, "pyproject.toml" | "package.json") || output.ends_with("Cargo.toml") {
+            continue;
+        }
+        let path = copy.join(output);
+        if path.is_dir() {
+            std::fs::remove_dir_all(path)?;
+        } else if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+    }
+    restage_sandbox(&copy)?;
+    let after = absent_names(&copy, source, rules)?;
+    Ok(values
+        .into_iter()
+        .filter(|(field, _)| {
+            after.iter().any(|name| name == field) && !before.iter().any(|name| name == field)
+        })
+        .filter_map(|(field, value)| {
+            Some(NameWarning {
+                files: holders.remove(field)?,
+                field: field.to_owned(),
+                value,
+            })
+        })
+        .collect())
+}
