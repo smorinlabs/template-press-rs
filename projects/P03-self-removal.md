@@ -1,4 +1,4 @@
-# [ ] Project P03: Remove press from new projects (v8.0.0)
+# [~] Project P03: Remove press from new projects (v8.0.0)
 
 **References**
 
@@ -18,14 +18,14 @@ itself a template turns this off.
 
 Each task writes its tests first.
 
-- [ ] [P03-T01] Parse the `[self_remove]` table
-- [ ] [P03-T02] Cut marked blocks from text
-- [ ] [P03-T03] Search for leftover calls to `press`
-- [ ] [P03-T04] Check and apply the removal
-- [ ] [P03-T05] Record the removal in the receipt
-- [ ] [P03-T06] Remove `press` during `press rebrand`
-- [ ] [P03-T07] Rehearse the removal in `press verify`
-- [ ] [P03-T08] Update the documentation and try the three launch blueprints
+- [x] [P03-T01] Parse the `[self_remove]` table
+- [x] [P03-T02] Cut marked blocks from text
+- [x] [P03-T03] Search for leftover calls to `press`
+- [x] [P03-T04] Check and apply the removal
+- [x] [P03-T05] Record the removal in the receipt
+- [x] [P03-T06] Remove `press` during `press rebrand`
+- [x] [P03-T07] Rehearse the removal in `press verify`
+- [x] [P03-T08] Update the documentation and try the four launch blueprints
 
 ### Automated Verification
 
@@ -35,3 +35,46 @@ Each task writes its tests first.
 ### Manual Verification
 
 - A project made from a copy of `py-launch-blueprint` has no `press verify` wiring, and its `just check` passes
+
+### Trials on the launch blueprints
+
+The trials used fresh clones on 2027-01-01. Nothing was pushed.
+
+| Blueprint              | Commit tried |
+| ---------------------- | ------------ |
+| `py-launch-blueprint`  | `0552a955`   |
+| `rs-launch-blueprint`  | `9cb4eb83`   |
+| `ts-launch-blueprint`  | `2eadfe04`   |
+| `mcp-launch-blueprint` | `b710961c`   |
+
+The same results held for all four:
+
+| Template  | Command                         | Result                                               |
+| --------- | ------------------------------- | ---------------------------------------------------- |
+| Untouched | `press verify`                  | Exit code `1`, because a new project would call `press` |
+| Untouched | `press rebrand`                 | Exit code `2`, and no file changed                   |
+| Untouched | `press rebrand --keep-press`    | Exit code `0`                                        |
+| Marked    | `press verify`                  | Exit code `0`                                        |
+| Marked    | `press rebrand`                 | Exit code `0`                                        |
+| Marked    | `press rebrand --keep-press`    | Exit code `0`                                        |
+
+"Marked" means that the template has a complete `[self_remove]` table, markers, and the edits below. Compared with a
+`--keep-press` project, a new project lost only files that belong to `press`.
+
+### What each blueprint needs
+
+| Blueprint              | `files` | `blocks` | Other edits                                                                                     |
+| ---------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `py-launch-blueprint`  | 2       | 11       | Reword comments and docs. Change the acceptance test.                                           |
+| `rs-launch-blueprint`  | 4       | 10       | Move the `press verify` tests to `tests/contracts/press_verify.rs`. Reword comments, docs, and two stubs. Change the acceptance test. |
+| `ts-launch-blueprint`  | 3       | 10       | Move the rule tests to `tests/press-rules.test.ts`. Reword `.claude/settings.json`, comments, and docs. Change the acceptance test. |
+| `mcp-launch-blueprint` | 1       | 4        | Call `press-verify` on its own line in the `all` recipe. Reword one comment. Change the acceptance test. |
+
+"Change the acceptance test" means that the test that presses a copy must no longer expect `press verify` to work there.
+
+### Before the release
+
+- The blueprints use `template-press@latest` in their own checks. Their checks fail, and they cannot make new projects, from the
+  moment 8.0.0 is published until their pull requests are merged. Those pull requests cannot pass before the release, because
+  earlier versions refuse the `[self_remove]` table.
+- Places that name a version, such as lockfiles and `press/requirements.txt`, need 8.0.0 in the same pull request.

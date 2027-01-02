@@ -201,8 +201,10 @@ verified: no identity leftovers. receipt: ./orbit-tools/press/press-receipt.toml
 **5. Review and commit.** Open the new project with `cd orbit-tools`. Check `git diff`, run your
 tests, then commit, including the new `press/` folder. It holds the project's current names and the receipt.
 
-If you cloned the template, also point `origin` at the new repository, from inside that folder.
-`press verify` checks it:
+`press` removes its own rules from the new project, because most projects are not templates. Add `--keep-press` to the
+command if yours will be one.
+
+If you cloned the template, also point `origin` at the new repository, from inside that folder:
 
 ```bash
 git remote set-url origin https://github.com/janedev/orbit-tools.git
@@ -255,6 +257,9 @@ reason = "Notes for template maintainers"
 [[regenerate]] # rebuild the lockfile under the new name
 file = "uv.lock"
 command = ["uv", "lock"]
+
+[self_remove] # delete what only works with press
+files = [".github/workflows/press-verify.yml"]
 ```
 
 There are also rules for custom name patterns (`[[replace]]`), small edits (`[[edit]]`), and ignored
@@ -286,6 +291,13 @@ jobs:
 `press verify` also checks your rules, as `press rebrand` does. It never runs your `[[edit]]` and
 `[[regenerate]]` commands, and it lists everything it could not check. To prove that a new project builds,
 also press a copy in CI, then build and test it.
+
+A new project has no use for this workflow, because `press rebrand` removes `press` from it. Save the workflow as
+`.github/workflows/press-verify.yml` and list that path in `[self_remove]`, as shown above. If anything else in the
+template calls `press`, such as a Git hook, `press verify` fails and shows the line. The rules reference explains
+[how to remove it][self-remove], and how to turn this off for a template that makes other templates.
+
+[self-remove]: https://github.com/smorinlabs/template-press-rs/blob/main/docs/reference/rules-reference.md#self_remove
 
 ## Commands
 

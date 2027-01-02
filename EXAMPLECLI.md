@@ -28,6 +28,12 @@ press rebrand --target ./orbit-tools --config press-answers.toml
 If the template has no `press/press-source.toml`, add `--accept-discovery` to use the names that `press`
 finds.
 
+`press` removes itself from the new project. To keep it, because the new project is a template too:
+
+```bash
+press rebrand --target ./orbit-tools --config press-answers.toml --keep-press
+```
+
 ## Test a template
 
 ```bash

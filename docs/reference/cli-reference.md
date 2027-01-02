@@ -28,11 +28,20 @@ and exit with code `2`.
 | `--dry-run`                | Print the full plan and change nothing.                                                      |
 | `--force`                  | Press again although a receipt exists, or allow a rename that the disk cannot do atomically. |
 | `--allow-dirty`            | Allow uncommitted changes.                                                                   |
+| `--keep-press`             | Keep `press` in the new project. Rules and markers stay.                                     |
+| `--remove-press`           | Remove `press` from the new project, even if the template sets `enabled = false`.            |
 | `--diagnostics-json`       | Print JSON when unlisted files stop a folder from being renamed.                             |
 
 Before it changes the repository, `press rebrand` tries the new names in a private copy. If old names remain there, or the
 new project would fail `press verify`, it exits with code `1` and writes nothing. `--dry-run` does the same. The commands in
 `press/press-rules.toml` do not run in the copy, so a problem that a command may still fix is only a warning.
+
+By default, `press rebrand` also removes `press` from the new project: its rules, its stubs, and whatever the template
+lists in [`[self_remove]`](rules-reference.md#self_remove). If something in the new project would still call `press`, it
+exits with code `2` and writes nothing. `--keep-press` and `--remove-press` cannot be combined. `--dry-run` shows each
+file to delete as `[remove ]` and each file to cut as `[cut    ]`.
+
+In a project that `press` has removed itself from, `press rebrand` and `press verify` exit with code `2`.
 
 ### `press verify`
 
@@ -41,6 +50,8 @@ new project would fail `press verify`, it exits with code `1` and writes nothing
 | `--target <PATH>`       | The template to test. Default: the current folder. |
 | `-o, --output <FORMAT>` | `text` (default) or `json`.                        |
 | `--json`                | Short for `--output json`.                         |
+
+`press verify` fails with code `1` if a new project would still call a `press` that was removed.
 
 ### `press check-tools` and `press clean`
 
