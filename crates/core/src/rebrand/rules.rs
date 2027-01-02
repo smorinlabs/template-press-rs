@@ -24,6 +24,12 @@ use super::safety::SafeRelPath;
 /// Relative POSIX path of the per-target rules override file.
 pub const RULES_REL: &str = "press/press-rules.toml";
 
+/// Reason recorded for each file that self-removal deletes.
+pub const SELF_REMOVE_REASON: &str = "press removed itself";
+
+/// Stub files under this directory belong to `press`.
+const STUBS_DIR: &str = "press/stubs/";
+
 /// Built-in directories skipped by default during rebrand scans.
 pub const DEFAULT_EXCLUDE_DIRS: &[&str] = &[
     ".git",
@@ -83,7 +89,9 @@ const ROOT_KEYS: &[&str] = &[
     "edit",
     "clean",
     "cargo_split",
+    "self_remove",
 ];
+const SELF_REMOVE_KEYS: &[&str] = &["enabled", "files", "blocks"];
 const REPLACE_KEYS: &[&str] = &["pattern", "files", "paths", "content", "reason"];
 const CARGO_SPLIT_KEYS: &[&str] = &["role", "package_files", "identifier_files"];
 const REGENERATE_KEYS: &[&str] = &[
@@ -316,6 +324,36 @@ pub struct CleanRule {
     pub paths: Vec<String>,
 }
 
+/// The `[self_remove]` settings. They are the same on every platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelfRemove {
+    /// Whether `press` removes itself when no flag says otherwise.
+    pub enabled: bool,
+    /// Whether the rules file has a `[self_remove]` table.
+    pub declared: bool,
+    /// Whether `press/press-rules.toml` exists.
+    pub rules_file: bool,
+    /// Listed files to delete, except stub sources.
+    pub files: Vec<String>,
+    /// Listed files with marked sections to cut.
+    pub blocks: Vec<String>,
+    /// Stub sources for all platforms, to be deleted last.
+    pub stubs: Vec<String>,
+}
+
+impl Default for SelfRemove {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            declared: false,
+            rules_file: false,
+            files: Vec::new(),
+            blocks: Vec::new(),
+            stubs: Vec::new(),
+        }
+    }
+}
+
 /// Active, platform-selected scan and rewrite rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rules {
@@ -349,6 +387,8 @@ pub struct Rules {
     pub keep_names: Vec<String>,
     /// Declared `[[cargo_split]]` opt-ins.
     pub cargo_split: Vec<CargoSplit>,
+    /// The `[self_remove]` settings.
+    pub self_remove: SelfRemove,
 }
 
 impl Default for Rules {
@@ -375,6 +415,7 @@ impl Default for Rules {
             languages: None,
             keep_names: Vec::new(),
             cargo_split: Vec::new(),
+            self_remove: SelfRemove::default(),
         }
     }
 }
@@ -1060,6 +1101,19 @@ impl RegenerateRule {
 }
 
 impl Rules {
+    /// A copy that also removes every `[self_remove]` file.
+    #[must_use]
+    pub fn with_self_removal(&self) -> Self {
+        let mut rules = self.clone();
+        rules
+            .remove
+            .extend(self.self_remove.files.iter().map(|file| RemoveRule {
+                file: file.clone(),
+                reason: SELF_REMOVE_REASON.to_owned(),
+            }));
+        rules
+    }
+
     /// Render the selected rules with the current package, leaving the rules file reusable.
     pub fn render_package_paths(mut self, source: &Identity) -> Result<Self, ValidationError> {
         let render = |path: &str| {
@@ -1115,6 +1169,8 @@ impl Rules {
             .map(|r| (r, platforms.clone()))
             .collect();
         validate_writer_overlaps(&regen, &resets, &remove, &edits)?;
+        // Only regeneration paths change here. `remove` may already hold the listed files.
+        validate_self_remove(&self.self_remove, &regen, &[], &[], &[], &[])?;
         validate_exclude_membership(
             &regen,
             &resets,
@@ -1874,6 +1930,130 @@ fn validate_exclude_membership(
     Ok(())
 }
 
+fn parse_self_remove_list(table: &toml::Table, key: &str) -> Result<Vec<String>, ValidationError> {
+    let Some(val) = table.get(key) else {
+        return Ok(Vec::new());
+    };
+    let label = format!("[self_remove] {key}");
+    let not_strings =
+        || ValidationError::new(format!("{RULES_REL}: {label} must be a list of strings"));
+    let mut seen = BTreeSet::new();
+    let mut paths = Vec::new();
+    for item in val.as_array().ok_or_else(not_strings)? {
+        let path = declared_rel_path_str(&label, item.as_str().ok_or_else(not_strings)?)?;
+        reject_reserved(&label, &path)?;
+        if matches!(
+            alias_component(posix_basename(&path)).as_str(),
+            ".gitignore" | ".gitattributes" | ".gitmodules"
+        ) {
+            return Err(ValidationError::new(format!(
+                "{RULES_REL}: {label} may not name the Git control file {path:?}"
+            )));
+        }
+        if !seen.insert(control_alias_key(&path)) {
+            return Err(ValidationError::new(format!(
+                "{RULES_REL}: {label} lists {path:?} twice"
+            )));
+        }
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+fn parse_self_remove(raw: Option<&Value>) -> Result<SelfRemove, ValidationError> {
+    let mut parsed = SelfRemove {
+        rules_file: true,
+        ..SelfRemove::default()
+    };
+    let Some(val) = raw else {
+        return Ok(parsed);
+    };
+    let Some(table) = val.as_table() else {
+        return Err(ValidationError::new(format!(
+            "{RULES_REL}: [self_remove] must be a table"
+        )));
+    };
+    let unknown = unknown_keys(table, SELF_REMOVE_KEYS);
+    if !unknown.is_empty() {
+        return Err(ValidationError::new(format!(
+            "{RULES_REL}: [self_remove] unknown key(s): {}",
+            unknown.join(", ")
+        )));
+    }
+    parsed.declared = true;
+    if let Some(enabled) = table.get("enabled") {
+        parsed.enabled = enabled.as_bool().ok_or_else(|| {
+            ValidationError::new(format!(
+                "{RULES_REL}: [self_remove] enabled must be a boolean"
+            ))
+        })?;
+    }
+    parsed.files = parse_self_remove_list(table, "files")?;
+    parsed.blocks = parse_self_remove_list(table, "blocks")?;
+    Ok(parsed)
+}
+
+/// Refuse listed paths that another declaration also writes or removes, on any platform.
+fn validate_self_remove(
+    self_remove: &SelfRemove,
+    regenerate: &[(RegenerateRule, BTreeSet<Platform>)],
+    reset: &[(ResetRule, BTreeSet<Platform>)],
+    remove: &[(RemoveKind, BTreeSet<Platform>)],
+    edit: &[(EditRule, BTreeSet<Platform>)],
+    languages: &[Language],
+) -> Result<(), ValidationError> {
+    let overlap = |key: &str, path: &str, other: &str| {
+        ValidationError::new(format!(
+            "{RULES_REL}: [self_remove] {key} entry {path:?} is also {other}"
+        ))
+    };
+    let files = self_remove.files.iter().map(|p| ("files", p));
+    let blocks = self_remove.blocks.iter().map(|p| ("blocks", p));
+    for (key, path) in files.chain(blocks) {
+        let targets = regenerate
+            .iter()
+            .map(|(r, _)| ("a [[regenerate]] target", &r.file))
+            .chain(reset.iter().map(|(r, _)| ("a [[reset]] target", &r.file)))
+            .chain(remove.iter().map(|(r, _)| match r {
+                RemoveKind::File(f) => ("a [[remove]] target", &f.file),
+                RemoveKind::Dir(d) => ("in a [[remove]] dir", &d.dir),
+            }));
+        for (other, target) in targets {
+            if path_at_or_below(path, target) {
+                return Err(overlap(key, path, other));
+            }
+        }
+    }
+    // Only `blocks` may share a file with `[[edit]]`.
+    for path in &self_remove.files {
+        let file_key = control_alias_key(path);
+        let same = |other: &str| control_alias_key(other) == file_key;
+        if edit.iter().any(|(r, _)| same(&r.file)) {
+            return Err(overlap("files", path, "an [[edit]] target"));
+        }
+        if self_remove.blocks.iter().any(|b| same(b)) {
+            return Err(overlap("files", path, "listed in blocks"));
+        }
+        if languages.iter().any(|lang| same(lang.manifest())) {
+            return Err(overlap("files", path, "a declared language's manifest"));
+        }
+    }
+    Ok(())
+}
+
+/// Move stub sources out of `files`, so that they are deleted last.
+fn collect_stubs(self_remove: &mut SelfRemove, reset: &[(ResetRule, BTreeSet<Platform>)]) {
+    for stub in reset.iter().filter_map(|(r, _)| r.stub_file()) {
+        let key = control_alias_key(stub);
+        let listed = self_remove.files.len();
+        self_remove.files.retain(|f| control_alias_key(f) != key);
+        let wanted = stub.starts_with(STUBS_DIR) || self_remove.files.len() < listed;
+        if wanted && !self_remove.stubs.iter().any(|s| s == stub) {
+            self_remove.stubs.push(stub.to_owned());
+        }
+    }
+}
+
 fn parse_table_array<'a>(
     data: &'a toml::Table,
     key: &str,
@@ -2068,6 +2248,16 @@ fn parse_rules_file(target: &Path) -> Result<ParsedRules, ValidationError> {
         .collect();
     let keep_names = dedup_preserve_order(parse_str_list(table, "keep_names", &[])?);
     let cargo_split = parse_cargo_splits(data.get("cargo_split"))?;
+    let mut self_remove = parse_self_remove(data.get("self_remove"))?;
+    validate_self_remove(
+        &self_remove,
+        &regenerate,
+        &reset,
+        &remove,
+        &edit,
+        languages.as_deref().unwrap_or_default(),
+    )?;
+    collect_stubs(&mut self_remove, &reset);
 
     Ok(ParsedRules {
         rules: Rules {
@@ -2086,6 +2276,7 @@ fn parse_rules_file(target: &Path) -> Result<ParsedRules, ValidationError> {
             languages,
             keep_names,
             cargo_split,
+            self_remove,
         },
         regenerate,
         reset,
@@ -2177,12 +2368,13 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        Platform, RegenerateScanMode, Rules, control_alias_key, load_rules, load_selected_rules,
-        regenerate_suggestion, render_replace_pattern, rule_matches_path,
+        Platform, RegenerateScanMode, Rules, SELF_REMOVE_REASON, SelfRemove, control_alias_key,
+        load_rules, load_selected_rules, regenerate_suggestion, render_replace_pattern,
+        rule_matches_path,
     };
     use crate::rebrand::identity::Identity;
     use crate::rebrand::languages::Language;
-    use crate::rebrand::pathing::{exempt_regenerated_paths, rule_scope_hits};
+    use crate::rebrand::pathing::{ROOT_CONTROL, exempt_regenerated_paths, rule_scope_hits};
 
     fn write_rules(body: &str) -> (TempDir, PathBuf) {
         let td = TempDir::new().expect("tempdir");
@@ -2603,5 +2795,173 @@ mod tests {
             "lib/next_tool/client"
         );
         assert!(rule.destination("lib/client", &dst).is_err());
+    }
+
+    const SHARED_STUBS: &str = "[rules]\n\
+        extra_exclude_files = [\"a.md\", \"LICENSE\"]\n\
+        [[reset]]\nfile = \"a.md\"\nstub_file = \"press/stubs/w.md\"\nplatforms = [\"win32\"]\n\
+        [[reset]]\nfile = \"LICENSE\"\nstub_file = \"press/license.txt\"\n";
+
+    #[test]
+    fn self_remove_defaults_without_rules_file() {
+        let td = TempDir::new().expect("td");
+        let got = load_rules(td.path()).expect("load").self_remove;
+        assert_eq!(got, SelfRemove::default());
+        assert!(got.enabled && !got.declared && !got.rules_file);
+        assert!(got.files.is_empty() && got.blocks.is_empty() && got.stubs.is_empty());
+    }
+
+    #[test]
+    fn self_remove_defaults_without_table() {
+        let (_td, dir) = write_rules("");
+        let got = load_rules(&dir).expect("load").self_remove;
+        assert!(got.enabled && !got.declared && got.rules_file);
+    }
+
+    #[test]
+    fn self_remove_opt_out() {
+        let (_td, dir) = write_rules("[self_remove]\nenabled = false\n");
+        let got = load_rules(&dir).expect("load").self_remove;
+        assert!(!got.enabled && got.declared && got.rules_file);
+    }
+
+    #[test]
+    fn self_remove_collects_stubs_for_all_platforms() {
+        let (_td, dir) = write_rules(SHARED_STUBS);
+        for &platform in Platform::ALL {
+            let got = load_selected_rules(&dir, Some(platform)).expect("load");
+            assert_eq!(got.rules.self_remove.stubs, ["press/stubs/w.md"]);
+        }
+    }
+
+    #[test]
+    fn self_remove_listed_shared_stub_is_deleted_last() {
+        let (_td, dir) = write_rules(&format!(
+            "{SHARED_STUBS}[self_remove]\n\
+             files = [\"press/license.txt\", \"press/stubs/w.md\", \"a.yml\"]\n"
+        ));
+        let got = load_rules(&dir).expect("load").self_remove;
+        assert_eq!(got.stubs, ["press/stubs/w.md", "press/license.txt"]);
+        assert_eq!(got.files, ["a.yml"]);
+    }
+
+    #[test]
+    fn with_self_removal_adds_remove_rules() {
+        let (_td, dir) =
+            write_rules("[self_remove]\nenabled = false\nfiles = [\"a.yml\"]\nblocks = [\"b\"]\n");
+        let rules = load_rules(&dir).expect("load");
+        assert_eq!(rules.self_remove.blocks, ["b"]);
+        let before = rules.clone();
+        let removing = rules.with_self_removal();
+        assert_eq!(removing.remove.len(), 1);
+        assert_eq!(removing.remove[0].file, "a.yml");
+        assert_eq!(removing.remove[0].reason, SELF_REMOVE_REASON);
+        assert_eq!(rules, before);
+    }
+
+    fn assert_self_remove_error(body: &str, needles: &[&str]) {
+        let (_td, dir) = write_rules(body);
+        let err = load_rules(&dir).expect_err(body).to_string();
+        for needle in needles {
+            assert!(err.contains(needle), "{body:?}: {needle:?} not in {err}");
+        }
+    }
+
+    #[test]
+    fn self_remove_rejects_bad_declarations() {
+        assert_self_remove_error("self_remove = 1\n", &["[self_remove] must be a table"]);
+        assert_self_remove_error("[self_remove]\nfile = []\n", &["[self_remove]", "file"]);
+        assert_self_remove_error("[self_remove]\nenabled = 1\n", &["[self_remove] enabled"]);
+        for key in ["files", "blocks"] {
+            let label = format!("[self_remove] {key}");
+            for value in ["\"a\"", "[1]"] {
+                assert_self_remove_error(&format!("[self_remove]\n{key} = {value}\n"), &[&label]);
+            }
+            for path in ["/abs", "../x"] {
+                assert_self_remove_error(
+                    &format!("[self_remove]\n{key} = [\"{path}\"]\n"),
+                    &[&label, path],
+                );
+            }
+            assert_self_remove_error(
+                &format!("[self_remove]\n{key} = [\"dup\", \"DUP\"]\n"),
+                &[&label, "DUP"],
+            );
+            let visibility = [
+                ".gitignore",
+                ".gitattributes",
+                ".gitmodules",
+                "sub/.gitignore",
+            ];
+            for path in ROOT_CONTROL.iter().copied().chain(visibility) {
+                assert_self_remove_error(
+                    &format!("[self_remove]\n{key} = [\"{path}\"]\n"),
+                    &[&label, path],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn self_remove_rejects_overlapping_declarations() {
+        const EXCLUDE: &str = "[rules]\nextra_exclude_files = [\"held.cfg\"]\n";
+        let remove = "[[remove]]\nfile = \"held.cfg\"\nreason = \"r\"\n".to_owned();
+        let remove_dir = "[[remove]]\ndir = \"d\"\nreason = \"r\"\n".to_owned();
+        let reset = format!("{EXCLUDE}[[reset]]\nfile = \"held.cfg\"\nstub = \"\"\n");
+        let regenerate =
+            format!("{EXCLUDE}[[regenerate]]\nfile = \"held.cfg\"\ncommand = [\"x\"]\n");
+        let regen_dir = "[[regenerate]]\ndir = \"d\"\ncommand = [\"x\"]\n".to_owned();
+        let edit = "[[edit]]\nfile = \"held.cfg\"\ncommand = [\"x\"]\nexpect = \"y\"\n".to_owned();
+
+        for (rule, path) in [
+            (&remove, "held.cfg"),
+            (&remove_dir, "d/f"),
+            (&reset, "held.cfg"),
+            (&regenerate, "held.cfg"),
+            (&regen_dir, "d/f"),
+            (&edit, "held.cfg"),
+        ] {
+            assert_self_remove_error(
+                &format!("{rule}[self_remove]\nfiles = [\"{path}\"]\n"),
+                &["[self_remove] files", path],
+            );
+        }
+        assert_self_remove_error(
+            "[self_remove]\nfiles = [\"held.cfg\"]\nblocks = [\"HELD.cfg\"]\n",
+            &["[self_remove] files", "held.cfg", "blocks"],
+        );
+        for (rule, path) in [
+            (&remove, "held.cfg"),
+            (&remove_dir, "d/f"),
+            (&reset, "held.cfg"),
+            (&regenerate, "held.cfg"),
+            (&regen_dir, "d/f"),
+        ] {
+            assert_self_remove_error(
+                &format!("{rule}[self_remove]\nblocks = [\"{path}\"]\n"),
+                &["[self_remove] blocks", path],
+            );
+        }
+        let (_td, dir) = write_rules(&format!("{edit}[self_remove]\nblocks = [\"held.cfg\"]\n"));
+        load_rules(&dir).expect("an [[edit]] target may hold blocks");
+
+        assert_self_remove_error(
+            "[rules]\nlanguages = [\"rust\"]\n[self_remove]\nfiles = [\"Cargo.toml\"]\n",
+            &["[self_remove] files", "Cargo.toml"],
+        );
+    }
+
+    #[test]
+    fn self_remove_rechecks_rendered_regenerate_outputs() {
+        let (_td, dir) = write_rules(
+            "[[regenerate]]\ndir = \"{package_name}/gen\"\ncommand = [\"x\"]\n\
+             [self_remove]\nfiles = [\"py_launch_blueprint/gen/a\"]\n",
+        );
+        let err = load_rules(&dir)
+            .expect("placeholder not rendered yet")
+            .render_package_paths(&sample_identity())
+            .expect_err("overlap after rendering")
+            .to_string();
+        assert!(err.contains("[self_remove] files"), "{err}");
     }
 }

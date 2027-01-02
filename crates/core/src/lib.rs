@@ -156,8 +156,9 @@ pub use rebrand::rule_checks::{RuleCheckMode, RuleChecks, check_rules};
 pub use rebrand::rules::{
     ALLOWED_PLACEHOLDERS, CargoSplit, CleanRule, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_FILES,
     EditRule, Platform, RULES_REL, RegenerateRule, RegenerateScanMode, RemoveDirRule, RemoveRule,
-    ReplaceRule, ResetRule, ResetStub, Rules, SelectedRules, load_rules, load_selected_rules,
-    regenerate_suggestion, render_replace_pattern, rule_matches_path,
+    ReplaceRule, ResetRule, ResetStub, Rules, SELF_REMOVE_REASON, SelectedRules, SelfRemove,
+    load_rules, load_selected_rules, regenerate_suggestion, render_replace_pattern,
+    rule_matches_path,
 };
 pub use rebrand::rust_text::{
     InlineModule, ModuleDeclaration, NOT_RUST_TAGS, PathKind, RustPathLiteral, RustString, Segment,
