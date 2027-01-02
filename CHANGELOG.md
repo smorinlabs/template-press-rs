@@ -1,5 +1,31 @@
 # Changelog
 
+## [7.1.1](https://github.com/smorinlabs/template-press-rs/compare/v7.1.0...v7.1.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* allow only failures that commands can repair ([1afed4e](https://github.com/smorinlabs/template-press-rs/commit/1afed4e91b081d3de9cb6a7abe15a201c8fd7abc))
+* check the rules in pressed projects too ([443a08b](https://github.com/smorinlabs/template-press-rs/commit/443a08bfe09684332d89ef193ddb64db63811aec))
+* close the remaining gaps in press verify ([e1fad7a](https://github.com/smorinlabs/template-press-rs/commit/e1fad7af541f7fc819d86a335d50aaa75b977934))
+* fail verify on rule paths that a press changes ([956a654](https://github.com/smorinlabs/template-press-rs/commit/956a6548629de582741c9f4b69e162e0a041b08c))
+* make press verify agree on more leftovers ([8cdd722](https://github.com/smorinlabs/template-press-rs/commit/8cdd722cbf2105a020f9078225a422dd69abac04))
+* protect press files from rule placeholders ([250af40](https://github.com/smorinlabs/template-press-rs/commit/250af4055d712a7f8ddb4d70b8bc37747076faca))
+* **rebrand:** ignore git activity that changes nothing ([0834ec7](https://github.com/smorinlabs/template-press-rs/commit/0834ec7780c7906912a8b181c78cc734b519fe75)), closes [#68](https://github.com/smorinlabs/template-press-rs/issues/68)
+* refuse a missing name before writing ([1ac1b5c](https://github.com/smorinlabs/template-press-rs/commit/1ac1b5c2df75609e2e5c54a3922f21a9cb7cdbc8))
+* refuse broken rules and submodules early ([27005c7](https://github.com/smorinlabs/template-press-rs/commit/27005c7b964c534a826db8d33f52dbb40a11188f))
+* refuse names and rules that cannot be pressed ([dbd756c](https://github.com/smorinlabs/template-press-rs/commit/dbd756c2bef918fe684a0c60584625fe830d8762))
+* refuse unusable rules before writing ([7154957](https://github.com/smorinlabs/template-press-rs/commit/7154957f776552ba567adc2b8bb8542e3492b31a))
+* search UTF-16 files for old names ([669d4dc](https://github.com/smorinlabs/template-press-rs/commit/669d4dc1c91848364daa8600a73544027c0df05e))
+* set modes in private copies without links ([285e4d0](https://github.com/smorinlabs/template-press-rs/commit/285e4d01a3c67a8f052f479c7ff64e8a86d6f388))
+* suggest a crate table only where it can work ([75f8f62](https://github.com/smorinlabs/template-press-rs/commit/75f8f625431f1f12404c7ab8238f5fd5f7941168)), closes [#67](https://github.com/smorinlabs/template-press-rs/issues/67)
+
+
+### Documentation
+
+* describe the remaining press verify fixes ([5e1dd42](https://github.com/smorinlabs/template-press-rs/commit/5e1dd428cbd2904cbdc9c189df2e39cfd6edd21b))
+* explain when a rule path only warns ([596e1e5](https://github.com/smorinlabs/template-press-rs/commit/596e1e5c20512d2e0120d2e24fa23b6212e6a7d6))
+
 ## [7.1.0](https://github.com/smorinlabs/template-press-rs/compare/v7.0.2...v7.1.0) (2027-01-02)
 
 
