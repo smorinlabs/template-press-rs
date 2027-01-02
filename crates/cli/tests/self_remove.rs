@@ -1917,37 +1917,46 @@ fn lost_display_name() -> serde_json::Value {
     ])
 }
 
+#[test]
+fn verify_warns_about_a_name_that_a_removed_file_takes_away() {
+    check_lost(CUT, REMOVE_FILE, &["--keep-press", "--remove-press"]);
+}
+
+#[test]
+fn verify_warns_about_a_name_that_a_removed_folder_takes_away() {
+    check_lost(LISTED, REMOVE_DIR, &["--keep-press", "--remove-press"]);
+}
+
+#[test]
+fn verify_warns_about_a_name_that_a_reset_takes_away() {
+    check_lost("[self_remove]\nenabled = false\n", RESET, &["--keep-press"]);
+}
+
 /// `Acme Tool` is like the repository name `acme-tool`, so the last check finds it. It does not find
 /// `Quartz Lantern`. Self-removal is not the reason.
-#[test]
-fn verify_warns_about_a_name_that_other_rules_take_away() {
-    let check_lost = |own: &str, other: &str, flags: &[&str]| {
-        let make = || {
-            let project = display_name_lost_by_other_rules(own, other);
-            project.commit();
-            project
-        };
-        let project = make();
-        let out = project.run("verify", &[]);
-        project.refuses_without_writing(&out, Exit::Success, "'Copper Board' is only in");
-        assert!(out.stderr.contains("old/notes.txt"), "{}", out.stderr);
-        for wrong in ["after removing press", "will refuse this template"] {
-            assert!(!out.stderr.contains(wrong), "{}", out.stderr);
-        }
-        let data = verify_json(&project, Exit::Success);
-        assert_eq!(data["lost_names"], lost_display_name(), "{data}");
-        for extra in flags {
-            let out = project.press_as(UNRELATED, &[extra]);
-            project.refuses_without_writing(&out, Exit::Runtime, "'Quartz Lantern' not found");
-        }
-        for extra in flags {
-            check(&make().press(&[extra]), Exit::Success);
-        }
+#[track_caller]
+fn check_lost(own: &str, other: &str, flags: &[&str]) {
+    let make = || {
+        let project = display_name_lost_by_other_rules(own, other);
+        project.commit();
+        project
     };
-    let flags = ["--keep-press", "--remove-press"];
-    check_lost(CUT, REMOVE_FILE, &flags);
-    check_lost(LISTED, REMOVE_DIR, &flags);
-    check_lost("[self_remove]\nenabled = false\n", RESET, &flags[..1]);
+    let project = make();
+    let out = project.run("verify", &[]);
+    project.refuses_without_writing(&out, Exit::Success, "'Copper Board' is only in");
+    assert!(out.stderr.contains("old/notes.txt"), "{}", out.stderr);
+    for wrong in ["after removing press", "will refuse this template"] {
+        assert!(!out.stderr.contains(wrong), "{}", out.stderr);
+    }
+    let data = verify_json(&project, Exit::Success);
+    assert_eq!(data["lost_names"], lost_display_name(), "{data}");
+    for extra in flags {
+        let out = project.press_as(UNRELATED, &[extra]);
+        project.refuses_without_writing(&out, Exit::Runtime, "'Quartz Lantern' not found");
+    }
+    for extra in flags {
+        check(&make().press(&[extra]), Exit::Success);
+    }
 }
 
 /// No other new name is like the author, so `press rebrand` refuses all new names.
