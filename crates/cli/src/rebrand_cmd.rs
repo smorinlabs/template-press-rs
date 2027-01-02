@@ -22,13 +22,13 @@ use template_press::{
     apply_resets, apply_with_options, build_plan_with_snapshot, capture_surface_snapshot,
     cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot, cargo_proposal,
     cargo_role_table, cargo_split_problems, cargo_split_roles,
-    cargo_split_target_problems_with_snapshot, cargo_warnings, check_rules,
+    cargo_split_target_problems_with_snapshot, cargo_warnings, changed_press_files, check_rules,
     check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv, discover,
     execute_edits, execute_regenerations, final_validation_pass, frozen_remove_command_conflicts,
     git_hardening_args, invalidate_receipt, listed_command_warnings, load_answers,
     load_selected_rules, load_source_config, make_sandbox_with_sync, manifest_warnings, mismatches,
     node_proposal, plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace,
-    preflight_self_removal, py_repr, receipt_binding_problem, receipt_present,
+    preflight_self_removal, py_repr, read_press_files, receipt_binding_problem, receipt_present,
     removal_receipt_metadata, removal_receipt_text, removal_rules_view, removed_crate_problems,
     removed_files_from_receipt, render_edit_plan, render_frozen_remove_plan,
     render_ignored_languages, render_leak_report, render_regenerate_plan, render_reset_plan,
@@ -1145,6 +1145,7 @@ fn run_press_apply(
         if rules.self_remove.enabled {
             let _ = apply_block_cuts(target, rules, &renamed_map, FsyncPolicy::Sync)?;
         }
+        let press_files = read_press_files(target, rules, &renamed_map)?;
 
         let any_command = !edit_plans.is_empty() || !regen_plans.is_empty();
         if any_command {
@@ -1335,6 +1336,21 @@ fn run_press_apply(
             return Ok(Exit::Runtime);
         }
 
+        if rules.self_remove.enabled {
+            let changed = changed_press_files(target, &press_files);
+            if !changed.is_empty() {
+                self_removal::write_changed_files(&changed, stderr);
+                let _ = writeln!(
+                    stderr,
+                    "No receipt written. Save them first if you need them, because the next \
+                     command replaces them. {}",
+                    partial_rewrite_restore_hint(target)
+                );
+                let _ = writeln!(stderr, "{}", report.render());
+                return Ok(Exit::Runtime);
+            }
+        }
+
         let src_rel = SafeRelPath::new(SOURCE_CONFIG_REL)?;
         let _ = write_control(target, &src_rel, &render_source_config(dest))?;
         let receipt_path = write_press_receipt(target)?;
@@ -1354,6 +1370,7 @@ fn run_press_apply(
             target,
             rules,
             &renamed_map,
+            &press_files,
             &final_snapshot,
             quiet,
             stdout,
@@ -1643,6 +1660,7 @@ pub(crate) fn run_rebrand(
         let crates =
             removed_crate_problems(&target, &rules, &removal_plan, rules.self_remove.enabled)?;
         gate_problems.extend(crates.problems);
+        let press_files = read_press_files(&target, &rules, &BTreeMap::new())?;
         if rules.self_remove.enabled {
             gate_problems.extend(preflight_self_removal(
                 &target,
@@ -1872,6 +1890,15 @@ pub(crate) fn run_rebrand(
             return Ok(Exit::Success);
         }
 
+        // The trial press above takes time.
+        if rules.self_remove.enabled {
+            let changed = changed_press_files(&target, &press_files);
+            if !changed.is_empty() {
+                self_removal::write_changed_files(&changed, stderr);
+                let _ = writeln!(stderr, "Nothing written.");
+                return Ok(Exit::Usage);
+            }
+        }
         if opts.force && invalidate_receipt(&target)? {
             let _ = writeln!(stdout, "prior receipt invalidated ({RECEIPT_REL})");
         }

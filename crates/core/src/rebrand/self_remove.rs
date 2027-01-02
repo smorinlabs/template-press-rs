@@ -545,7 +545,12 @@ pub struct ControlRemoval {
     pub failed: Vec<(String, String)>,
 }
 
-fn delete_regular_file(target: &Path, rel: &str) -> Result<(), SafetyError> {
+/// Delete the file at `rel` if it still has the content `before`.
+fn delete_regular_file(
+    target: &Path,
+    rel: &str,
+    before: Option<&Vec<u8>>,
+) -> Result<(), SafetyError> {
     let path = target.join(rel);
     assert_under_root(&path, target)?;
     assert_ancestors_real(&path, target)?;
@@ -553,6 +558,8 @@ fn delete_regular_file(target: &Path, rel: &str) -> Result<(), SafetyError> {
         "does not exist"
     } else if !is_regular_lstat(&path) {
         "not a regular file"
+    } else if Some(&read_regular_nofollow(&path)?) != before {
+        "changed while press was running"
     } else {
         return remove_file_io(&path, "unlink");
     };
@@ -585,18 +592,11 @@ fn delete_empty_folder(target: &Path, rel: &str) -> Result<(), SafetyError> {
     }
 }
 
-/// Delete the rules file, then the stubs, then `press/stubs` and its subfolders if they are empty.
-///
-/// Stubs are deleted at their paths after `renamed`. A failure does not stop the other deletions.
-///
-/// # Errors
-///
-/// Returns [`SubstitutionError`] if `renamed` has a cycle. Nothing is deleted then.
-pub fn delete_press_files(
-    target: &Path,
+/// The current paths of the rules file and the stubs.
+fn press_file_paths(
     rules: &Rules,
     renamed: &BTreeMap<String, String>,
-) -> Result<ControlRemoval, SubstitutionError> {
+) -> Result<Vec<String>, ValidationError> {
     let own = &rules.self_remove;
     let mut paths = Vec::new();
     if own.rules_file {
@@ -605,6 +605,51 @@ pub fn delete_press_files(
     for stub in &own.stubs {
         paths.push(translate_path(stub, renamed)?);
     }
+    Ok(paths)
+}
+
+/// The content of each file that [`delete_press_files`] deletes. A file that cannot be read is left
+/// out.
+///
+/// # Errors
+///
+/// Returns [`SubstitutionError`] if `renamed` has a cycle.
+pub fn read_press_files(
+    target: &Path,
+    rules: &Rules,
+    renamed: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Vec<u8>>, SubstitutionError> {
+    let paths = press_file_paths(rules, renamed)?.into_iter();
+    let read = |rel: String| Some((rel.clone(), read_regular_nofollow(&target.join(rel)).ok()?));
+    Ok(paths.filter_map(read).collect())
+}
+
+/// The files in `before`, from [`read_press_files`], that have other content now or are gone.
+#[must_use]
+pub fn changed_press_files(target: &Path, before: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    let is_same = |rel: &str, bytes: &Vec<u8>| {
+        read_regular_nofollow(&target.join(rel)).is_ok_and(|now| now == *bytes)
+    };
+    let changed = before.iter().filter(|(rel, bytes)| !is_same(rel, bytes));
+    changed.map(|(rel, _)| rel.clone()).collect()
+}
+
+/// Delete the rules file, then the stubs, then `press/stubs` and its subfolders if they are empty.
+///
+/// Stubs are deleted at their paths after `renamed`. A failure does not stop the other deletions.
+/// A file whose content is not the one in `before`, from [`read_press_files`], stays and is in
+/// [`ControlRemoval::failed`].
+///
+/// # Errors
+///
+/// Returns [`SubstitutionError`] if `renamed` has a cycle. Nothing is deleted then.
+pub fn delete_press_files(
+    target: &Path,
+    rules: &Rules,
+    renamed: &BTreeMap<String, String>,
+    before: &BTreeMap<String, Vec<u8>>,
+) -> Result<ControlRemoval, SubstitutionError> {
+    let paths = press_file_paths(rules, renamed)?;
     let exists = |rel: &str| fs::symlink_metadata(target.join(rel)).is_ok();
     let present: BTreeSet<String> = paths.iter().filter(|rel| exists(rel)).cloned().collect();
 
@@ -621,7 +666,7 @@ pub fn delete_press_files(
         {
             continue;
         }
-        match delete_regular_file(target, &rel) {
+        match delete_regular_file(target, &rel, before.get(&rel)) {
             Ok(()) => removal.deleted.push(rel),
             Err(err) => removal.failed.push((rel, err.to_string())),
         }
@@ -655,9 +700,10 @@ mod tests {
 
     use super::LeftoverKind::{Blocking, MayRemain, Warning};
     use super::{
-        ControlRemoval, LeftoverCall, LeftoverKind, apply_block_cuts, cut_blocks,
-        delete_press_files, find_planned_leftovers, find_written_leftovers, leftover_lines,
-        preflight_self_removal, render_leftover_counts, render_leftovers,
+        ControlRemoval, LeftoverCall, LeftoverKind, apply_block_cuts, changed_press_files,
+        cut_blocks, delete_press_files, find_planned_leftovers, find_written_leftovers,
+        leftover_lines, preflight_self_removal, read_press_files, render_leftover_counts,
+        render_leftovers,
     };
     use crate::rebrand::identity::Identity;
     use crate::rebrand::inventory::capture_surface_snapshot;
@@ -1517,9 +1563,19 @@ mod tests {
         );
     }
 
+    /// Delete the press files as they are now.
+    fn delete_unchanged(
+        repo: &Path,
+        rules: &super::Rules,
+        renamed: &BTreeMap<String, String>,
+    ) -> Result<ControlRemoval, super::SubstitutionError> {
+        let before = read_press_files(repo, rules, renamed)?;
+        delete_press_files(repo, rules, renamed, &before)
+    }
+
     fn delete(repo: &Path) -> ControlRemoval {
         let rules = load_rules(repo).expect("rules");
-        delete_press_files(repo, &rules, &BTreeMap::new()).expect("delete")
+        delete_unchanged(repo, &rules, &BTreeMap::new()).expect("delete")
     }
 
     #[test]
@@ -1557,6 +1613,28 @@ mod tests {
     }
 
     #[test]
+    fn delete_press_files_keeps_a_file_that_changed() {
+        let (_td, repo) = template(
+            STUB_RULES,
+            &[("NOTES", "notes\n"), ("press/stubs/notes", "clean\n")],
+        );
+        let (rules, renamed) = (load_rules(&repo).expect("rules"), BTreeMap::new());
+        let before = read_press_files(&repo, &rules, &renamed).expect("read");
+        assert!(changed_press_files(&repo, &before).is_empty());
+        write(&repo, "press/stubs/notes", "mine\n");
+        assert_eq!(changed_press_files(&repo, &before), ["press/stubs/notes"]);
+        let removal = delete_press_files(&repo, &rules, &renamed, &before).expect("delete");
+        assert_eq!(removal.deleted, [RULES_REL]);
+        let why = "changed while press was running";
+        assert_eq!(removal.failed.len(), 1);
+        assert_eq!(removal.failed[0].0, "press/stubs/notes");
+        assert!(removal.failed[0].1.contains(why), "{:?}", removal.failed);
+        assert!(repo.join("press/stubs/notes").is_file());
+        // The rules file is gone now.
+        assert_eq!(changed_press_files(&repo, &before).len(), 2);
+    }
+
+    #[test]
     fn delete_press_files_without_rules_deletes_nothing() {
         let (_td, repo) = template("", &[("a.sh", "a\n")]);
         fs::remove_file(repo.join(RULES_REL)).expect("remove");
@@ -1576,7 +1654,7 @@ mod tests {
         rules.self_remove.blocks = rules.self_remove.stubs.clone();
         let renamed = BTreeMap::from([("src/demo_widget".to_owned(), "src/acme_tool".to_owned())]);
         apply_block_cuts(&repo, &rules, &renamed, FsyncPolicy::SkipSync).expect("cut");
-        let removal = delete_press_files(&repo, &rules, &renamed).expect("delete");
+        let removal = delete_unchanged(&repo, &rules, &renamed).expect("delete");
         assert_eq!(removal.deleted, [RULES_REL, "src/acme_tool/notes"]);
         assert_eq!(removal.failed, []);
         assert!(repo.join("src/acme_tool").is_dir());
@@ -1588,7 +1666,7 @@ mod tests {
         let one_file = repo.join("press/stubs/A").exists();
         let mut rules = load_rules(&repo).expect("rules");
         rules.self_remove.stubs = ["press/stubs/a", "press/stubs/A"].map(str::to_owned).into();
-        let removal = delete_press_files(&repo, &rules, &BTreeMap::new()).expect("delete");
+        let removal = delete_unchanged(&repo, &rules, &BTreeMap::new()).expect("delete");
         assert_eq!(removal.deleted, [RULES_REL, "press/stubs/a"]);
         // Where case matters, the second spelling is a missing file.
         assert_eq!(removal.failed.is_empty(), one_file, "{:?}", removal.failed);
@@ -1607,7 +1685,7 @@ mod tests {
         rules.self_remove.stubs = ["out/notes", "gone", "dir"]
             .map(|name| format!("press/stubs/{name}"))
             .into();
-        let removal = delete_press_files(&repo, &rules, &BTreeMap::new()).expect("delete");
+        let removal = delete_unchanged(&repo, &rules, &BTreeMap::new()).expect("delete");
         assert_eq!(removal.deleted, [RULES_REL]);
         for ((path, reason), (expected, why)) in removal.failed.iter().zip([
             ("press/stubs/out/notes", "outside root"),
@@ -1632,7 +1710,7 @@ mod tests {
             ("NOTES".to_owned(), "Justfile".to_owned()),
         ]);
         apply_block_cuts(&repo, &rules, &cycle, FsyncPolicy::SkipSync).expect_err("cycle");
-        delete_press_files(&repo, &rules, &cycle).expect_err("cycle");
+        delete_unchanged(&repo, &rules, &cycle).expect_err("cycle");
         assert!(repo.join(RULES_REL).is_file());
         assert!(repo.join("Justfile").is_file());
     }

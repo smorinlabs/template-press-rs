@@ -1953,3 +1953,39 @@ fn a_file_with_the_spelling_of_a_stub_is_never_deleted_instead() {
     assert!(!project.has("shared/header.txt"));
     assert_eq!(project.read("shared/HEADER.txt"), "template only\n");
 }
+
+/// The author may edit a stub while the commands run. The last deletion may not lose that text.
+#[test]
+fn a_press_file_that_changes_during_the_run_is_kept() {
+    const SHARED: &str = "docs/shared.md";
+    for file in [STUB, SHARED] {
+        let project = Project::full();
+        project.write(SHARED, "# Changelog\n");
+        let lock = shell_cmd_toml(
+            "cp pyproject.toml uv.lock && f=md && echo mine > FILE.$f",
+            "copy /y pyproject.toml uv.lock && for %f in (md) do @echo mine> FILE.%f",
+        );
+        let path = file.trim_end_matches(".md");
+        let lock = if cfg!(windows) {
+            lock.replace("FILE", &path.replace('/', "\\\\"))
+        } else {
+            lock.replace("FILE", path)
+        };
+        let listed = if file == STUB {
+            ""
+        } else {
+            ", \"docs/shared.md\""
+        };
+        let rules = full_rules(&lock, listed).replace(STUB, file);
+        project.rules(&rules);
+        project.commit();
+        let out = project.press(&[]);
+        check(&out, Exit::Runtime);
+        assert!(!project.has(RECEIPT), "{}", out.stderr);
+        assert_eq!(project.read(file).trim(), "mine");
+        assert!(project.has(RULES));
+        let expected = format!("{file}: changed while press was running");
+        assert!(out.stderr.contains(&expected), "{}", out.stderr);
+        assert!(out.stderr.contains("Save them first"), "{}", out.stderr);
+    }
+}

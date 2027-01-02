@@ -234,13 +234,28 @@ fn add_files_below(target: &Path, folder: &str, files: &mut Vec<String>) -> std:
     Ok(())
 }
 
+/// Name the files in `changed`, which `press` keeps because their content is not what it read.
+pub(crate) fn write_changed_files(changed: &[String], stderr: &mut dyn Write) {
+    let _ = writeln!(
+        stderr,
+        "error: press would delete these files last, but they are not the files that it read. It \
+         kept them:"
+    );
+    for file in changed {
+        let _ = writeln!(stderr, "  {file}: changed while press was running");
+    }
+}
+
 /// Delete the rules file and the stubs of a finished project, and say what is left of `press`.
 ///
-/// The project is complete, so a failure here is never a reason to restore it.
+/// `press_files` has the content that these files had before the commands ran. The project is
+/// complete, so a failure here is never a reason to restore it.
+#[expect(clippy::too_many_arguments, reason = "the state of one press")]
 pub(crate) fn finish(
     target: &Path,
     rules: &Rules,
     renamed: &BTreeMap<String, String>,
+    press_files: &BTreeMap<String, Vec<u8>>,
     snapshot: &SurfaceSnapshot,
     quiet: bool,
     stdout: &mut dyn Write,
@@ -250,7 +265,7 @@ pub(crate) fn finish(
     if !rules.self_remove.enabled || !rules.self_remove.rules_file {
         return Exit::Success;
     }
-    let failed = match delete_press_files(target, rules, renamed) {
+    let failed = match delete_press_files(target, rules, renamed, press_files) {
         Ok(removal) => removal.failed,
         Err(err) => vec![(RULES_REL.to_owned(), err.to_string())],
     };

@@ -194,9 +194,9 @@ pub use rebrand::sandbox::{
 };
 #[cfg(feature = "config")]
 pub use rebrand::self_remove::{
-    ControlRemoval, CutText, LeftoverCall, LeftoverKind, apply_block_cuts, cut_blocks,
-    delete_press_files, find_planned_leftovers, find_written_leftovers, preflight_self_removal,
-    render_leftover_counts, render_leftovers,
+    ControlRemoval, CutText, LeftoverCall, LeftoverKind, apply_block_cuts, changed_press_files,
+    cut_blocks, delete_press_files, find_planned_leftovers, find_written_leftovers,
+    preflight_self_removal, read_press_files, render_leftover_counts, render_leftovers,
 };
 #[cfg(feature = "config")]
 pub use rebrand::substitutions::{
