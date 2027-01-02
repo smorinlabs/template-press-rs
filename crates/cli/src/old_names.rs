@@ -8,8 +8,8 @@ use anyhow::Result;
 use template_press::{
     FindLeaksOptions, Finding, Identity, Leak, Rules, ScanOptions, SubstitutionTable,
     SurfaceSnapshot, VerifyConfig, apply_ignores, build_forward_map, capture_surface_snapshot,
-    decode_text, find_leaks_with_snapshot, is_regular_lstat, load_verify_config, scan_pressed,
-    translate_path,
+    decode_text, find_leaks_with_snapshot, gitlink_path_strings, is_regular_lstat,
+    load_verify_config, scan_pressed, translate_path,
 };
 
 use crate::verify_cmd::{scan_scope, splitlines_py, write_findings};
@@ -119,6 +119,29 @@ pub(crate) fn find_unreplaced(
     let mut leaks = find_leaks_with_snapshot(target, source, rules, &options, snapshot)?;
     leaks.retain(|leak| !found.accepts(leak));
     Ok(leaks)
+}
+
+/// Find submodules that a press would have to move, which it cannot do.
+pub(crate) fn find_moved_submodules(
+    snapshot: &SurfaceSnapshot,
+    renamed: &BTreeMap<String, String>,
+) -> Result<Vec<Finding>> {
+    let mut findings = Vec::new();
+    for path in gitlink_path_strings(snapshot) {
+        if translate_path(&path, renamed)? != path {
+            findings.push(Finding {
+                field: "submodule".to_owned(),
+                value: path.clone(),
+                path,
+                where_kind: "filename".to_owned(),
+                line: None,
+                col: None,
+                context: String::new(),
+                note: Some("press cannot move a submodule to a path with the new name".to_owned()),
+            });
+        }
+    }
+    Ok(findings)
 }
 
 /// The files and folders that the commands in the rules change, at their new paths.

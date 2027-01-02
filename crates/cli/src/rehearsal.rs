@@ -13,7 +13,10 @@ use template_press::{
 };
 
 use crate::exit::Exit;
-use crate::old_names::{OldNameSearch, files_that_commands_change, find_unreplaced, is_unfinished};
+use crate::old_names::{
+    OldNameSearch, files_that_commands_change, find_moved_submodules, find_unreplaced,
+    is_unfinished,
+};
 use crate::rebrand_cmd::{RebrandOptions, prepare_pressed_copy, run_rebrand};
 use crate::verify_cmd::{ABSENT, DISPLAY_NAME_ABSENT, restage_sandbox, run_verify};
 
@@ -107,6 +110,9 @@ impl Rehearsal<'_> {
         found
             .leftovers
             .retain(|finding| !is_unfinished(&finding.path, &unfinished));
+        found
+            .leftovers
+            .extend(find_moved_submodules(self.snapshot, &renamed)?);
         let mut message = Vec::new();
         if !found.leftovers.is_empty() {
             found.write(self.source, &mut message);
@@ -172,7 +178,9 @@ impl Rehearsal<'_> {
         let _ = run_verify(&copy, &copy, false, false, &mut Vec::new(), &mut message);
         let message = String::from_utf8_lossy(&message).into_owned();
         Ok(Some(Problem {
-            may_be_fixed: !names_collide(&json) && a_command_may_fix(&message, &unfinished),
+            may_be_fixed: !names_collide(&json)
+                && !rules_are_broken(&json)
+                && a_command_may_fix(&message, &unfinished),
             message,
         }))
     }
@@ -194,6 +202,12 @@ fn a_command_may_fix(message: &str, unfinished: &BTreeSet<String>) -> bool {
 fn names_collide(json: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Value>(json)
         .is_ok_and(|data| !data["equal_fields_collision"].is_null())
+}
+
+/// Whether `press verify --json` failed because of the rules, which no command changes.
+fn rules_are_broken(json: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(json)
+        .is_ok_and(|data| !data["rule_problems"].is_null())
 }
 
 /// Whether the findings of a failed `press verify --json` are all in `unfinished` files.
