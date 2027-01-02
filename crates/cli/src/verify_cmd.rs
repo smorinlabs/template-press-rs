@@ -35,7 +35,7 @@ use template_press::{
 use tracing::subscriber::{NoSubscriber, with_default};
 
 use crate::exit::Exit;
-use crate::generated_names::{self, FindError, NameWarning};
+use crate::generated_names::{self, FindError, LostName, LostNames, NameWarning};
 use crate::old_names::{
     OldNames, files_that_commands_change, find_moved_submodules, find_unreplaced, is_unfinished,
     stale_generated_folders,
@@ -336,17 +336,6 @@ pub(crate) fn absent_names(copy: &Path, source: &Identity, rules: &Rules) -> Res
     Ok(check_names(copy, source, rules)?.1)
 }
 
-/// One message for each name that is nowhere in a private copy.
-pub(crate) fn absent_name_problems(
-    copy: &Path,
-    source: &Identity,
-    rules: &Rules,
-) -> Result<Vec<String>> {
-    let mut problems = identity_problems(copy, source, rules)?;
-    problems.retain(|text| text.contains(ABSENT) || text.contains(DISPLAY_NAME_ABSENT));
-    Ok(problems)
-}
-
 /// The problems with the names, and the fields whose name is nowhere.
 fn check_names(
     copy: &Path,
@@ -591,7 +580,7 @@ struct VerifyJson<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     after_removal: Option<&'a str>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    lost_names: &'a [String],
+    lost_names: &'a [LostName],
 }
 
 fn char_span_to_byte_span(text: &str, col: usize, val_char_len: usize) -> Option<(usize, usize)> {
@@ -604,17 +593,34 @@ fn char_span_to_byte_span(text: &str, col: usize, val_char_len: usize) -> Option
         .then_some((byte_start, byte_end))
 }
 
-fn write_lost_names(problems: &[String], stderr: &mut dyn Write) {
-    if !problems.is_empty() {
-        let _ = writeln!(
-            stderr,
-            "verify FAILED \u{2014} the [[remove]] and [[reset]] rules delete or replace the only \
-             files with these names:\n  {}\n\
-             press rebrand will refuse this template. Keep each name in a file that stays, or \
-             correct it in {SOURCE_CONFIG_REL}.",
-            problems.join("\n  ")
-        );
-    }
+fn write_lost_names(names: &[LostName], stderr: &mut dyn Write) {
+    let names: Vec<String> = names.iter().map(ToString::to_string).collect();
+    let _ = writeln!(
+        stderr,
+        "verify FAILED \u{2014} press rebrand refuses new names, because these rules take names \
+         away:\n  {}\n\
+         Keep each name in a file that stays, or correct it in {SOURCE_CONFIG_REL}.",
+        names.join("\n  ")
+    );
+}
+
+/// Say which new names `press rebrand` refuses because of a lost name.
+fn warn_about_lost_name(name: &LostName, may_come_back: bool, stderr: &mut dyn Write) {
+    let effect = if may_come_back {
+        "If no command writes the new name, press rebrand can fail after it has changed files"
+            .to_owned()
+    } else {
+        format!(
+            "press rebrand refuses a new {} that is not like another new name. 'Acme Tool' is \
+             like 'acme-tool'",
+            name.field
+        )
+    };
+    let _ = writeln!(
+        stderr,
+        "warning: {name} {effect}. Keep the name in a file that stays, or correct it in \
+         {SOURCE_CONFIG_REL}."
+    );
 }
 
 fn write_report(
@@ -1284,34 +1290,23 @@ fn check(
         return fail(stderr, &format!("cannot check without press: {err}"));
     }
 
-    let (mut lost_names, mut lost_warnings) = (Vec::new(), Vec::new());
+    let mut lost = LostNames::default();
     if !failed && !after_removal && !receipt_present(&target) {
-        let found = generated_names::find_lost(
+        lost = match generated_names::find_lost(
             &target,
             &source,
             &rules,
             &removal_plan,
             &resets,
             &target_snapshot,
-        );
-        match found {
-            Ok(found) if found.may_come_back => {
-                // `warnings` may have only problems with a manifest until the next check ends.
-                lost_warnings.extend(found.problems.into_iter().map(|problem| {
-                    format!(
-                        "after the [[remove]] and [[reset]] rules: {problem} press rebrand fails \
-                         after it has changed files, unless a command writes the name."
-                    )
-                }));
-            }
-            Ok(found) => lost_names = found.problems,
+        ) {
+            Ok(found) => found,
             Err(err) => return fail(stderr, &format!("cannot check the names: {err}")),
-        }
+        };
     }
-    let removal_failed = removal.failed() || !lost_names.is_empty();
 
     let mut name_warnings = Vec::new();
-    if !failed && !removal_failed && !after_removal && !receipt_present(&target) {
+    if !failed && !removal.failed() && !after_removal && !receipt_present(&target) {
         match generated_names::find(
             &target,
             &source,
@@ -1338,12 +1333,21 @@ fn check(
 
     // `press` refuses a target that has a receipt, whatever the new names are.
     let mut name_shapes = Vec::new();
-    if !failed && !removal_failed && !after_removal && !receipt_present(&target) {
+    if !failed && !removal.failed() && !after_removal && !receipt_present(&target) {
         match try_name_shapes(&target, &source) {
             Ok(shapes) => name_shapes = shapes,
             Err(err) => return fail(stderr, &format!("cannot try other names: {err}")),
         }
     }
+    // If names that are all alike are refused too, no ordinary name is accepted.
+    let loses_every_name = !lost.names.is_empty()
+        && !lost.may_come_back
+        && name_shapes.iter().any(|shape| {
+            let problem = shape.problem.as_deref().unwrap_or_default();
+            shape.shape == "one word"
+                && (problem.contains(ABSENT) || problem.contains(DISPLAY_NAME_ABSENT))
+        });
+    let removal_failed = removal.failed() || loses_every_name;
     // The shapes have no name in common, so one message for all of them is not about the names.
     let folder_problem = match name_shapes.as_slice() {
         [first, rest @ ..] if rest.iter().all(|s| s.problem == first.problem) => {
@@ -1354,8 +1358,6 @@ fn check(
     if folder_problem.is_some() {
         name_shapes.clear();
     }
-
-    warnings.extend(lost_warnings);
 
     if as_json {
         let payload = VerifyJson {
@@ -1384,7 +1386,7 @@ fn check(
             name_warnings: &name_warnings,
             warnings: &warnings,
             after_removal: removal.after_removal.as_deref(),
-            lost_names: &lost_names,
+            lost_names: &lost.names,
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {
             let _ = writeln!(stdout, "{rendered}");
@@ -1432,6 +1434,11 @@ fn check(
     for warning in &name_warnings {
         let _ = writeln!(stderr, "warning: {warning}");
     }
+    if !loses_every_name {
+        for name in &lost.names {
+            warn_about_lost_name(name, lost.may_come_back, stderr);
+        }
+    }
     for warning in &warnings {
         let _ = writeln!(stderr, "warning: {warning}");
     }
@@ -1467,7 +1474,9 @@ fn check(
     if removal_failed {
         if !as_json {
             removal.write_failure(stderr);
-            write_lost_names(&lost_names, stderr);
+            if loses_every_name {
+                write_lost_names(&lost.names, stderr);
+            }
         }
         return Exit::Runtime;
     }

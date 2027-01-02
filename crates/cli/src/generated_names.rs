@@ -13,7 +13,7 @@ use template_press::{
 
 use crate::rebrand_cmd::add_origin;
 use crate::self_removal::{remove_listed_text, stand_in_for_removed_crates};
-use crate::verify_cmd::{absent_name_problems, absent_names, restage_sandbox, scan_scope};
+use crate::verify_cmd::{absent_names, restage_sandbox, scan_scope};
 
 /// One entry of `name_warnings` in the JSON output of `press verify`.
 #[derive(Serialize)]
@@ -63,12 +63,36 @@ pub(crate) fn outputs_that_may_hold_names<'a>(
     Ok(outputs.map(|rule| &*rule.file).collect())
 }
 
-/// The names that the new project loses with the files of `[[remove]]` and `[[reset]]`, whether or
-/// not it keeps `press`.
+/// A name that is only in files that `[[remove]]` or `[[reset]]` rules delete or replace, whether or
+/// not the new project keeps `press`. It is one entry of `lost_names` in the JSON output.
+#[derive(Serialize)]
+pub(crate) struct LostName {
+    pub(crate) field: String,
+    value: String,
+    files: Vec<String>,
+}
+
+impl std::fmt::Display for LostName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const SHOWN: usize = 5;
+        let shown = &self.files[..self.files.len().min(SHOWN)];
+        write!(
+            f,
+            "{} {} is only in {}",
+            self.field,
+            py_repr(&self.value),
+            shown.join(", ")
+        )?;
+        if self.files.len() > SHOWN {
+            write!(f, " and {} more files", self.files.len() - SHOWN)?;
+        }
+        f.write_str(". [[remove]] or [[reset]] rules delete or replace that text.")
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct LostNames {
-    /// One message for each name.
-    pub(crate) problems: Vec<String>,
+    pub(crate) names: Vec<LostName>,
     /// A command may write the names again.
     pub(crate) may_come_back: bool,
 }
@@ -99,13 +123,36 @@ pub(crate) fn find_lost(
     let _ = apply_removal_plan(&copy, plan, &BTreeMap::new())?;
     restage_sandbox(&copy)?;
     add_origin(&copy, source)?;
-    let problems = match absent_name_problems(&copy, source, rules) {
+    let absent = match absent_names(&copy, source, rules) {
         // A manifest that a command still changes may be unreadable before.
         Err(_) if may_come_back => Vec::new(),
         found => found?,
     };
+    let (_, substring) = scan_scope(&load_verify_config(target)?, source, rules);
+    let removed = plan.members().into_iter().map(|member| &member.file);
+    let files: BTreeSet<&String> = removed.chain(resets.iter().map(|(r, _)| &r.file)).collect();
+    let mut names = Vec::new();
+    for field in absent {
+        let value = source.field_value(&field).unwrap_or_default();
+        let mut holders = Vec::new();
+        for file in &files {
+            let mut only = snapshot.clone();
+            only.entries.retain(|entry| entry.rel_posix() == **file);
+            let needle = [(&*field, &*value)];
+            let absent =
+                find_absent_values_with_snapshot(target, rules, &needle, &substring, Some(&only))?;
+            if absent.is_empty() {
+                holders.push((*file).clone());
+            }
+        }
+        names.push(LostName {
+            field,
+            value,
+            files: holders,
+        });
+    }
     Ok(LostNames {
-        problems,
+        names,
         may_come_back,
     })
 }

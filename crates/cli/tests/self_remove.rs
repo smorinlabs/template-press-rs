@@ -1901,38 +1901,80 @@ fn verify_and_rebrand_agree_about_a_name_that_stays() {
     });
 }
 
-/// Self-removal is not the reason for this problem, so the check after removal does not report it.
-/// `press rebrand` refuses such a template with every flag, so `press verify` does too.
+/// A template that loses its display name with the files of `other`, whether or not it keeps `press`.
+fn display_name_lost_by_other_rules(own: &str, other: &str) -> Project {
+    let project = name_only_in_lost_text(own, other);
+    project.write("Justfile", &format!("test:\n{}", block("# a tool\n")));
+    if project.has("ci/check.txt") {
+        project.write("ci/check.txt", "a tool\n");
+    }
+    project
+}
+
+fn lost_display_name() -> serde_json::Value {
+    serde_json::json!([
+        { "field": "display_name", "value": "Copper Board", "files": ["old/notes.txt"] }
+    ])
+}
+
+/// `Acme Tool` is like the repository name `acme-tool`, so the last check finds it. It does not find
+/// `Quartz Lantern`. Self-removal is not the reason.
 #[test]
-fn verify_refuses_a_name_that_other_rules_take_away() {
+fn verify_warns_about_a_name_that_other_rules_take_away() {
     let check_lost = |own: &str, other: &str, flags: &[&str]| {
-        let project = name_only_in_lost_text(own, other);
-        let text = format!("test:\n{}", block("# a tool\n"));
-        project.write("Justfile", &text);
-        if project.has("ci/check.txt") {
-            project.write("ci/check.txt", "a tool\n");
-        }
-        project.commit();
+        let make = || {
+            let project = display_name_lost_by_other_rules(own, other);
+            project.commit();
+            project
+        };
+        let project = make();
         let out = project.run("verify", &[]);
-        project.refuses_without_writing(&out, Exit::Runtime, "'Copper Board' not found");
-        assert!(
-            !out.stderr.contains("after removing press"),
-            "{}",
-            out.stderr
-        );
-        let data = verify_json(&project, Exit::Runtime);
-        assert!(data.get("after_removal").is_none(), "{data}");
-        let lost = data["lost_names"][0].as_str().expect("lost_names");
-        assert!(lost.contains("'Copper Board' not found"), "{data}");
+        project.refuses_without_writing(&out, Exit::Success, "'Copper Board' is only in");
+        assert!(out.stderr.contains("old/notes.txt"), "{}", out.stderr);
+        for wrong in ["after removing press", "will refuse this template"] {
+            assert!(!out.stderr.contains(wrong), "{}", out.stderr);
+        }
+        let data = verify_json(&project, Exit::Success);
+        assert_eq!(data["lost_names"], lost_display_name(), "{data}");
         for extra in flags {
             let out = project.press_as(UNRELATED, &[extra]);
             project.refuses_without_writing(&out, Exit::Runtime, "'Quartz Lantern' not found");
+        }
+        for extra in flags {
+            check(&make().press(&[extra]), Exit::Success);
         }
     };
     let flags = ["--keep-press", "--remove-press"];
     check_lost(CUT, REMOVE_FILE, &flags);
     check_lost(LISTED, REMOVE_DIR, &flags);
     check_lost("[self_remove]\nenabled = false\n", RESET, &flags[..1]);
+}
+
+/// No other new name is like the author, so `press rebrand` refuses all new names.
+#[test]
+fn verify_refuses_a_lost_name_if_ordinary_names_are_refused() {
+    let project = Project::plain();
+    let manifest = project.read("pyproject.toml");
+    let authors = "authors = [{ name = \"Demo Author\", email = \"demo@example.com\" }]\n";
+    assert!(manifest.contains(authors), "{manifest}");
+    project.write("pyproject.toml", &manifest.replace(authors, ""));
+    project.write("docs/mail.txt", "demo@example.com\n");
+    project.write("old/notes.txt", "Demo Author\n");
+    project.rules(&format!(
+        "{REMOVE_FILE}[verify]\nextra_fields = [\"author\"]\n"
+    ));
+    project.commit();
+    let out = project.run("verify", &[]);
+    project.refuses_without_writing(
+        &out,
+        Exit::Runtime,
+        "'Demo Author' is only in old/notes.txt",
+    );
+    let data = verify_json(&project, Exit::Runtime);
+    assert_eq!(data["verified"], false, "{data}");
+    assert_eq!(data["lost_names"][0]["field"], "author", "{data}");
+    let out = project.press(&[]);
+    project.refuses_without_writing(&out, Exit::Runtime, "author");
 }
 
 /// The name is lost, but a command may write it again, so `press verify` only warns.
@@ -1951,8 +1993,13 @@ fn verify_warns_about_a_lost_name_that_a_command_can_write() {
     project.write("tool.txt", "a tool\n");
     project.commit();
     let data = verify_json(&project, Exit::Success);
-    let warning = data["warnings"][0].as_str().unwrap_or_default();
-    assert!(warning.contains("'Copper Board' not found"), "{data}");
+    assert_eq!(data["lost_names"], lost_display_name(), "{data}");
+    let out = project.run("verify", &[]);
+    assert!(
+        out.stderr.contains("If no command writes"),
+        "{}",
+        out.stderr
+    );
     check(&project.press_as(UNRELATED, &[]), Exit::Success);
 }
 
