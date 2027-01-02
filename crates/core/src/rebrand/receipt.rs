@@ -495,7 +495,7 @@ fn render_receipt(
 
     let removed = data.self_remove.is_some_and(|record| record.removed);
     let press_again = if removed {
-        "To press again, restore press/press-rules.toml and its stubs from Git."
+        "To press again, restore press/press-rules.toml and its stubs from Git, and use --force."
     } else {
         "Delete it (or use --force) to press again."
     };
@@ -883,8 +883,8 @@ pub fn self_removed_problem(target: &Path) -> Result<Option<String>, Substitutio
         "press removed itself from this project (press/press-receipt.toml), \
          so it has no template rules.\n\
          To make another project, start from a fresh copy of the template.\n\
-         To use press here anyway, restore press/press-rules.toml and its stubs. \
-         Find the commit that deleted them with:\n  \
+         To use press here anyway, restore press/press-rules.toml and its stubs, \
+         and run press rebrand with --force. Find the commit that deleted them with:\n  \
          git log --diff-filter=D -1 -- press/press-rules.toml"
             .to_owned(),
     ))
@@ -1210,7 +1210,8 @@ mod tests {
         let expected = PLAIN_RECEIPT
             .replace(
                 "Delete it (or use --force) to press again.",
-                "To press again, restore press/press-rules.toml and its stubs from Git.",
+                "To press again, restore press/press-rules.toml and its stubs from Git, \
+                 and use --force.",
             )
             .replace(
                 "completed_at = \"STAMP\"\n",
@@ -1254,8 +1255,8 @@ mod tests {
             "press removed itself from this project (press/press-receipt.toml), \
              so it has no template rules.",
             "To make another project, start from a fresh copy of the template.",
-            "To use press here anyway, restore press/press-rules.toml and its stubs. \
-             Find the commit that deleted them with:",
+            "To use press here anyway, restore press/press-rules.toml and its stubs, \
+             and run press rebrand with --force. Find the commit that deleted them with:",
             "  git log --diff-filter=D -1 -- press/press-rules.toml",
         ]
         .join("\n");
