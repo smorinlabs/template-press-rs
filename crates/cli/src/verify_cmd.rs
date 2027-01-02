@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use serde::Serialize;
 use template_press::{
     ApplyOptions, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy, HardlinkPolicy,
@@ -22,20 +22,26 @@ use template_press::{
     build_plan_with_snapshot, capture_surface_snapshot, cargo_ident, cargo_identity_problem,
     cargo_problems_with_snapshot, cargo_warnings, check_rules,
     check_target_keep_names_with_snapshot, check_target_languages, core_excludes_from_snapshot,
-    discover, exempt_regenerated_paths, find_absent_values_with_snapshot, git_hardening_args,
-    is_regular_lstat, load_selected_rules, load_source_config, load_stub_content,
-    load_verify_config, make_sandbox_with_options, manifest_warnings, mismatches,
-    plan_removals_with_snapshot, py_repr, receipt_binding_problem, receipt_present,
-    removal_receipt_text, removal_rules_view, removed_files_from_receipt, render_ignored_languages,
-    render_stale, render_undeclared, resolve_target_path, safe_write_with_sync, scan,
-    scrubbed_git_env, sibling_guidance, synthesize_dest, synthesize_shapes, translate_path,
-    validate_keep_names, validate_removal_conflicts,
+    decode_text, discover, exempt_regenerated_paths, find_absent_values_with_snapshot,
+    git_hardening_args, gitlink_path_strings, is_regular_lstat, load_selected_rules,
+    load_source_config, load_stub_content, load_verify_config, make_sandbox_with_options,
+    manifest_warnings, mismatches, plan_removals_with_snapshot, py_repr, receipt_binding_problem,
+    receipt_present, removal_receipt_text, removal_rules_view, removed_files_from_receipt,
+    render_ignored_languages, render_stale, render_undeclared, resolve_target_path,
+    safe_write_with_sync, scan, scrubbed_git_env, sibling_guidance, synthesize_dest,
+    synthesize_shapes, translate_path, validate_keep_names, validate_removal_conflicts,
 };
 use tracing::subscriber::{NoSubscriber, with_default};
 
 use crate::exit::Exit;
+use crate::old_names::{
+    OldNames, files_that_commands_change, find_moved_submodules, find_unreplaced, is_unfinished,
+};
 use crate::rebrand_cmd::preflight_directory_receipt;
 use crate::rehearsal::dry_run_problem;
+
+/// Start of the message for a file that cannot be read, such as a manifest.
+pub(crate) const PREFLIGHT_FAILED: &str = "preflight failed: ";
 
 /// Part of the message for a name that is nowhere in the target.
 pub(crate) const ABSENT: &str = "(undiscoverable and absent)";
@@ -439,6 +445,7 @@ struct VerifyRuleProblemsJson<'a> {
     unavailable_submodules: &'a [String],
     equal_fields_collision: Option<[&'a str; 2]>,
     exempt: &'a [ExemptEntry<'a>],
+    rules_checked: bool,
     rule_problems: &'a [String],
 }
 
@@ -481,7 +488,6 @@ fn char_span_to_byte_span(text: &str, col: usize, val_char_len: usize) -> Option
 fn write_report(
     surviving: &[Finding],
     stale: &[Ignore],
-    unavailable: &[String],
     equal_collision: Option<&(String, String)>,
     source: &Identity,
     stderr: &mut dyn Write,
@@ -498,9 +504,6 @@ fn write_report(
             py_repr(&ignore.file),
             py_repr(&ignore.anchor)
         );
-    }
-    for sub in unavailable {
-        let _ = writeln!(stderr, "  unavailable submodule (could not verify): {sub}");
     }
     if let Some((left, right)) = equal_collision {
         let _ = writeln!(
@@ -574,8 +577,36 @@ pub fn run_verify_with_sync(
     verify(cwd, target_arg, as_json, false, fsync, stdout, stderr)
 }
 
-/// `quiet` sends the list of unchecked files to `stderr`, because the caller drops `stdout`.
+/// Run the check, and print an error as JSON when `as_json` asks for it.
 fn verify(
+    cwd: &Path,
+    target_arg: &Path,
+    as_json: bool,
+    quiet: bool,
+    fsync: FsyncPolicy,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Exit {
+    if !as_json {
+        return check(cwd, target_arg, as_json, quiet, fsync, stdout, stderr);
+    }
+    let (mut json, mut text) = (Vec::new(), Vec::new());
+    let exit = check(cwd, target_arg, as_json, quiet, fsync, &mut json, &mut text);
+    if json.is_empty() {
+        let text = String::from_utf8_lossy(&text);
+        let start = text.find("error: ").unwrap_or_default();
+        let message = text[start..].trim_end();
+        let message = message.strip_prefix("error: ").unwrap_or(message);
+        let payload = serde_json::json!({ "verified": false, "error": { "message": message } });
+        let _ = writeln!(json, "{payload}");
+    }
+    let _ = stdout.write_all(&json);
+    let _ = stderr.write_all(&text);
+    exit
+}
+
+/// `quiet` sends the list of unchecked files to `stderr`, because the caller drops `stdout`.
+fn check(
     cwd: &Path,
     target_arg: &Path,
     as_json: bool,
@@ -673,15 +704,23 @@ fn verify(
         honored_origin,
     ) = match preflight_out {
         Ok(tuple) => tuple,
-        Err(err) => return fail(stderr, &format!("preflight failed: {err}")),
+        Err(err) => return fail(stderr, &format!("{PREFLIGHT_FAILED}{err}")),
     };
 
     if !problems.is_empty() {
         if recorded_but_unbound && let Some(ref reason) = unbound {
             let _ = writeln!(stderr, "error: press receipt not honored: {reason}");
         }
-        for problem in problems {
+        for problem in &problems {
             let _ = writeln!(stderr, "error: {problem}");
+        }
+        if as_json {
+            let payload = serde_json::json!({
+                "verified": false,
+                "error": { "message": problems.join("\n") },
+                "identity_problems": problems,
+            });
+            let _ = writeln!(stdout, "{payload}");
         }
         return Exit::Usage;
     }
@@ -737,13 +776,14 @@ fn verify(
         Ok(pair) => pair,
         Err(err) => return fail(stderr, &format!("sandbox verify failed: {err}")),
     };
+    let submodules: Vec<String> = gitlink_path_strings(&target_snapshot).into_iter().collect();
     if !keep_check.undeclared.is_empty() {
         if as_json {
             let payload = VerifyUndeclaredJson {
                 verified: false,
                 surviving: &[],
                 stale_ignores: &[],
-                unavailable_submodules: &[],
+                unavailable_submodules: &submodules,
                 equal_fields_collision: None,
                 exempt: &[],
                 undeclared_names: &keep_check.undeclared,
@@ -774,8 +814,6 @@ fn verify(
         Err(err) => return fail(stderr, &format!("sandbox verify failed: {err}")),
     };
 
-    // `press` refuses to press a pressed project again, and its rules may name files that the
-    // press renamed or removed.
     let pressed = unbound.is_none();
     let mut rule_problems = Vec::new();
     let mut missing_programs = BTreeSet::new();
@@ -795,44 +833,42 @@ fn verify(
             Some(&source_snapshot),
         )?;
         validate_removal_conflicts(&rules, &removal_plan, &sandbox_plan.renames)?;
-        if !pressed {
-            let checks = check_rules(
-                &target,
-                &ScanContext {
-                    source: &source,
-                    dest: &synth,
-                    rules: &rules,
-                    renames: &sandbox_plan.renames,
-                    rendered_rules: Some(&sandbox_plan.rendered_rules),
-                    table: sandbox_plan.table.as_ref(),
-                },
-                &effective_rules,
-                &removal_plan,
-                &prior_removed.keys().cloned().collect(),
-                &target_snapshot,
-                RuleCheckMode::Verify,
-            )?;
-            rule_problems = rules.baml_problems(&source, &target_snapshot);
-            rule_problems.extend(checks.problems);
-            if !rule_problems.is_empty() {
-                bail!("press rebrand would refuse these rules");
-            }
-            let resets: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
-            preflight_directory_receipt(
-                &source,
-                &synth,
-                &rules,
-                &removal_plan,
-                &prior_removed,
-                &sandbox_plan.renames,
-                &checks.edits,
-                &checks.regenerations,
-                &resets,
-                None,
-                None,
-            )?;
-            missing_programs = checks.missing_programs;
+        let checks = check_rules(
+            &target,
+            &ScanContext {
+                source: &source,
+                dest: &synth,
+                rules: &rules,
+                renames: &sandbox_plan.renames,
+                rendered_rules: Some(&sandbox_plan.rendered_rules),
+                table: sandbox_plan.table.as_ref(),
+            },
+            &effective_rules,
+            &removal_plan,
+            &prior_removed.keys().cloned().collect(),
+            &target_snapshot,
+            RuleCheckMode::Verify,
+        )?;
+        rule_problems = rules.baml_problems(&source, &target_snapshot);
+        rule_problems.extend(checks.problems);
+        if !rule_problems.is_empty() {
+            bail!("press rebrand would refuse these rules");
         }
+        let resets: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
+        preflight_directory_receipt(
+            &source,
+            &synth,
+            &rules,
+            &removal_plan,
+            &prior_removed,
+            &sandbox_plan.renames,
+            &checks.edits,
+            &checks.regenerations,
+            &resets,
+            None,
+            None,
+        )?;
+        missing_programs = checks.missing_programs;
         let report = apply_with_options(
             &sandbox.path,
             &source,
@@ -870,10 +906,10 @@ fn verify(
         }
         let _ = apply_removal_plan(&sandbox.path, &removal_plan, &renamed_map)?;
         restage_sandbox(&sandbox.path)?;
-        Ok((source_snapshot, report, renamed_map))
+        Ok((source_snapshot, sandbox_plan, report, renamed_map))
     })();
 
-    let (source_snapshot, report, renamed_map) = match press_result {
+    let (source_snapshot, sandbox_plan, report, renamed_map) = match press_result {
         Ok(tuple) => tuple,
         Err(_) if !rule_problems.is_empty() => {
             if as_json {
@@ -881,9 +917,10 @@ fn verify(
                     verified: false,
                     surviving: &[],
                     stale_ignores: &[],
-                    unavailable_submodules: &[],
+                    unavailable_submodules: &submodules,
                     equal_fields_collision: None,
                     exempt: &[],
+                    rules_checked: true,
                     rule_problems: &rule_problems,
                 };
                 if let Ok(rendered) = serde_json::to_string(&payload) {
@@ -944,8 +981,7 @@ fn verify(
                     return None;
                 }
                 let bytes = fs::read(&path).ok()?;
-                let text = String::from_utf8(bytes).ok()?;
-                Some(splitlines_py(&text))
+                decode_text(bytes).map(|text| splitlines_py(&text))
             });
             let lines = cached.as_ref()?;
             if line < 1 || line > lines.len() {
@@ -954,11 +990,48 @@ fn verify(
             Some(lines[line - 1].clone())
         };
 
-        let (mut surviving, stale) =
-            apply_ignores(&findings, &cfg.ignores, &forward_map, source_line)?;
+        let (leftovers, stale) = apply_ignores(&findings, &cfg.ignores, &forward_map, source_line)?;
+        let found = OldNames::new(&findings, leftovers);
+        let table = sandbox_plan
+            .table
+            .as_ref()
+            .context("the press has no substitution table")?;
+        let leaks = find_unreplaced(
+            &sandbox.path,
+            &source,
+            &rules,
+            table,
+            &report.renamed,
+            &found,
+            None,
+        )?;
+        let unfinished = files_that_commands_change(&rules, &renamed_map)?;
+        let mut surviving = found.leftovers;
+        for leak in leaks {
+            let reported = surviving
+                .iter()
+                .any(|f| f.path == leak.path && (f.field == leak.field || f.value == leak.value));
+            if !reported && !is_unfinished(&leak.path, &unfinished) {
+                surviving.push(Finding {
+                    path: leak.path,
+                    field: leak.field,
+                    value: leak.value,
+                    where_kind: leak.where_kind,
+                    line: None,
+                    col: None,
+                    context: String::new(),
+                    note: leak.note,
+                });
+            }
+        }
         for finding in &mut surviving {
             finding.path = forward_map(&finding.path)?;
         }
+        surviving.extend(find_moved_submodules(
+            &target,
+            &sandbox.path,
+            &target_snapshot,
+        )?);
         if !surviving.is_empty() {
             let real_untracked: BTreeSet<String> = target_snapshot
                 .entries
@@ -989,13 +1062,10 @@ fn verify(
         Err(err) => return fail(stderr, &err.to_string()),
     };
 
-    let unavailable = sandbox.unavailable_submodules;
     // The template's ignores accept names that the press replaced, so in a pressed project they
     // are expected to match nothing.
-    let failed = !surviving.is_empty()
-        || (!pressed && !stale.is_empty())
-        || !unavailable.is_empty()
-        || equal_collision.is_some();
+    let failed =
+        !surviving.is_empty() || (!pressed && !stale.is_empty()) || equal_collision.is_some();
 
     // `press` refuses a target that has a receipt, whatever the new names are.
     let mut name_shapes = Vec::new();
@@ -1021,7 +1091,7 @@ fn verify(
             verified: !failed,
             surviving: &surviving,
             stale_ignores: &stale,
-            unavailable_submodules: &unavailable,
+            unavailable_submodules: &submodules,
             equal_fields_collision: equal_collision
                 .as_ref()
                 .map(|(l, r)| [l.as_str(), r.as_str()]),
@@ -1036,7 +1106,7 @@ fn verify(
             commands_not_run: &commands_not_run,
             ignored_paths: &not_searched,
             missing_programs: &missing_programs,
-            rules_checked: !pressed,
+            rules_checked: true,
             name_shapes: &name_shapes,
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {
@@ -1058,11 +1128,8 @@ fn verify(
             );
         }
         write_ignored_paths(&not_searched, review);
-        if pressed && !commands_not_run.is_empty() {
-            let _ = writeln!(
-                review,
-                "not verified (already pressed): the rules in {RULES_REL}"
-            );
+        for submodule in &submodules {
+            let _ = writeln!(review, "not verified (submodule): {submodule}");
         }
     }
     let mut warn = |text: &str, problem: &str| {
@@ -1104,7 +1171,6 @@ fn verify(
             write_report(
                 &surviving,
                 &stale,
-                &unavailable,
                 equal_collision.as_ref(),
                 &source,
                 stderr,
@@ -1114,7 +1180,10 @@ fn verify(
     }
 
     if !as_json {
-        let suffix = if exempt.is_empty() && commands_not_run.is_empty() && not_searched.is_empty()
+        let suffix = if exempt.is_empty()
+            && commands_not_run.is_empty()
+            && not_searched.is_empty()
+            && submodules.is_empty()
         {
             ")."
         } else {

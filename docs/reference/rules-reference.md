@@ -104,6 +104,9 @@ stub_file = "press/stubs/readme.md"
 Give exactly one of `stub`, the new text, or `stub_file`, a file that holds it. The reset file must also be
 listed in `extra_exclude_files`, unless it is one of the files that are never rewritten.
 
+In `file`, write `{package_name}` instead of the package name, as in `src/{package_name}/version.txt`. The rules are
+not rewritten, so a path with the old name would not work in the new project, and `press rebrand` refuses it.
+
 ## `[[remove]]`
 
 ```toml
@@ -125,12 +128,12 @@ command = ["uv", "version", "0.1.0", "--frozen"]
 expect = 'version = "0.1.0"'
 ```
 
-| Key       | Meaning                                                                         |
-| --------- | ------------------------------------------------------------------------------- |
-| `file`    | The file to change. Git must track it, and it must have no uncommitted changes. |
-| `command` | The program and its arguments. No shell is used.                                |
-| `expect`  | Text that the file must contain afterwards. Otherwise the press fails.          |
-| `env`     | Names of environment variables to pass to the command.                          |
+| Key       | Meaning                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------ |
+| `file`    | The file to change. Git must track it, and it must have no uncommitted changes. `{package_name}` is allowed. |
+| `command` | The program and its arguments. No shell is used.                                                             |
+| `expect`  | Text that the file must contain afterwards. Otherwise the press fails.                                       |
+| `env`     | Names of environment variables to pass to the command.                                                       |
 
 Don't list the file in `extra_exclude_files`, and don't edit a `.gitignore` this way.
 
@@ -229,30 +232,41 @@ reason = "Code from another project"
 
 | Key                 | Default  | Meaning                                                                              |
 | ------------------- | -------- | ------------------------------------------------------------------------------------ |
-| `extra_fields`      | none     | More names to search for, such as `author` or `email`.                               |
+| `extra_fields`      | none     | More names for `[[verify.ignore]]` and the strict search, such as `author`.          |
 | `substring_fields`  | none     | Names to find even inside longer words.                                              |
 | `equal_fields`      | `"warn"` | What to do when two of the template's names are the same. `"error"` fails the check. |
 | `[[verify.ignore]]` | none     | Leftover names to accept, in files that `press` does not rewrite.                    |
 
 `press verify` always searches for `app_name`, `package_name`, `repo_name`, and `owner`, and for optional
-names such as `display_name` when the template declares them.
+names such as `display_name` when the template declares them. It also reports any other value that `press`
+should have replaced, such as the author or the email address in a folder from `extra_exclude_dirs`. It does not
+look for the author or email address in the folders that are always skipped, such as `dist`. To accept an author's name, list `author` in `extra_fields` and add a `[[verify.ignore]]` entry, or add the folder to `verify_ignore`.
 
-It also checks the rules as `press rebrand` does, and fails if `press rebrand` would refuse them. Two things
-differ. Uncommitted changes are allowed, and a program that is not installed gives only a warning.
+Text files in UTF-16 are searched if they start with a byte order mark. `press` does not rewrite them.
+
+It also checks the rules as `press rebrand` does, and fails if `press rebrand` would refuse them. This includes
+projects that `press` made, which must work as templates too. Three things differ:
+
+- Uncommitted changes are allowed.
+- A program that is not installed gives only a warning.
+- An `[[edit]]` or `[[reset]]` path that contains the old package name gives only a warning. Write `{package_name}`
+  in the path to fix it.
 
 ### What a pass does not cover
 
 `press verify` prints a `not verified` line for everything it skipped. With `--json`, the same information is in these keys:
 
-| Key                | Meaning                                                                           |
-| ------------------ | --------------------------------------------------------------------------------- |
-| `exempt`           | Files that were not searched because a command rebuilds them.                     |
-| `commands_not_run` | The `[[edit]]` and `[[regenerate]]` rules, whose commands never run.              |
-| `ignored_paths`    | Each `verify_ignore` name that matched, and how many files it hides.              |
-| `missing_programs` | Programs that `press rebrand` needs and this computer does not have.              |
-| `rules_checked`    | `false` in a project that `press` made, because its rules have already been used. |
-| `rule_problems`    | Why `press rebrand` would refuse the rules. Present only in that case.            |
-| `name_shapes`      | Whether `press rebrand` accepts one word for every name, and unrelated names.     |
+| Key                      | Meaning                                                                                                                     |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `exempt`                 | Files that were not searched because a command rebuilds them.                                                               |
+| `commands_not_run`       | The `[[edit]]` and `[[regenerate]]` rules, whose commands never run.                                                        |
+| `ignored_paths`          | Each `verify_ignore` name that matched, and how many files it hides.                                                        |
+| `missing_programs`       | Programs that `press rebrand` needs and this computer does not have.                                                        |
+| `unavailable_submodules` | Git submodules, whose files are never searched. `press` cannot move one, so it refuses a path that it would have to rename. |
+| `rules_checked`          | `true` when the rules were checked. Absent if the check stopped earlier.                                                    |
+| `identity_problems`      | Names in `press/press-source.toml` that do not match the project. Present only in that case.                                |
+| `rule_problems`          | Why `press rebrand` would refuse the rules. Present only in that case.                                                      |
+| `name_shapes`            | Whether `press rebrand` accepts one word for every name, and unrelated names.                                               |
 
 `press verify` gives the copy made-up names, which are equal where the template's own names are equal. It then tries two
 more shapes: one word for every name, and names that are unrelated. If `press rebrand` would refuse a shape,

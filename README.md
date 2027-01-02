@@ -280,7 +280,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.0.0
-      - run: uvx --from template-press==6.1.0 press verify
+      - run: uvx --from template-press==7.1.0 press verify # x-release-please-version
 ```
 
 `press verify` also checks your rules, as `press rebrand` does. It never runs your `[[edit]]` and
@@ -323,6 +323,7 @@ Run `press <command> --help` for every option, or read the
   or `Cargo.toml`. Other projects need a `press/press-source.toml` that lists their names.
 - **Names inside longer words need a look.** `press` treats `acme-widgets` as a different name from
   `acme-widget`, and does not always report it. Search for such names yourself.
+- **Files in Git submodules are not searched.** `press verify` lists each submodule as `not verified`.
 - **Keeping the package name while changing only the repository name** can fail when the two match
   ([#40](https://github.com/smorinlabs/template-press-rs/issues/40)).
 - **It is a one-time change.** Later template updates don't reach projects you have already made.

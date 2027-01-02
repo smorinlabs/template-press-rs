@@ -10,6 +10,7 @@ use template_press::{git_hardening_args, resolve_target_path, scrubbed_git_env};
 use template_press_cli::{CliRuntime, Exit, MapEnv, execute_cli};
 
 const RECEIPT: &str = "press/press-receipt.toml";
+const RULES: &str = "press/press-rules.toml";
 
 struct Out {
     exit: Exit,
@@ -852,5 +853,467 @@ fn related_names_work_in_every_place() {
         assert_eq!(out.exit, Exit::Success, "{case}: {}", out.all());
         let after = template.verify_as_new_project("janedev", repo);
         assert_eq!(after.exit, Exit::Success, "{case}: {}", after.all());
+    }
+}
+
+fn utf16(text: &str, unit: fn(u16) -> [u8; 2]) -> Vec<u8> {
+    std::iter::once(0xfeff)
+        .chain(text.encode_utf16())
+        .flat_map(unit)
+        .collect()
+}
+
+/// `press verify` finds a leftover in `file`, and `press rebrand` refuses before it writes.
+fn assert_leftover(template: &Template, file: &str) {
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Runtime, "{file}: {}", verify.all());
+    assert!(verify.stderr.contains(file), "{file}: {}", verify.all());
+    let before = template.status();
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{file}: {}", out.all());
+    assert!(out.stderr.contains(file), "{file}: {}", out.all());
+    assert!(
+        out.stderr.contains("nothing written"),
+        "{file}: {}",
+        out.all()
+    );
+    assert_eq!(template.status(), before, "{file}");
+}
+
+#[test]
+fn old_names_in_utf16_files_are_found() {
+    for (file, text, unit) in [
+        (
+            "little.rc",
+            "run acmectl\r\n",
+            u16::to_le_bytes as fn(u16) -> [u8; 2],
+        ),
+        ("big.rc", "run acmectl\r\n", u16::to_be_bytes),
+        ("author.rc", "by Ann Smith\r\n", u16::to_le_bytes),
+    ] {
+        let template = Template::python(&[(file, &utf16(text, unit))]);
+        template.commit();
+        assert_leftover(&template, file);
+    }
+}
+
+#[test]
+fn verify_ignore_reads_the_lines_of_utf16_files() {
+    let template = Template::python(&[(
+        "app.rc",
+        &utf16("first\r\nRun acmectl\r\n", u16::to_le_bytes),
+    )])
+    .rules("[[verify.ignore]]\nfield = \"app_name\"\nfile = \"app.rc\"\nanchor = \"Run\"\n");
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+#[test]
+fn verify_finds_the_author_that_rebrand_refuses() {
+    for text in ["by Ann Smith\n", "ann@example.com\n"] {
+        let template = Template::python(&[("vendor/a.txt", text.as_bytes())])
+            .rules("[rules]\nextra_exclude_dirs = [\"vendor\"]\n");
+        template.commit();
+        assert_leftover(&template, "vendor/a.txt");
+    }
+}
+
+#[test]
+fn an_accepted_author_passes_verify_and_rebrand() {
+    let template = Template::python(&[("vendor/a.txt", b"by Ann Smith\n")]).rules(
+        "[rules]\nextra_exclude_dirs = [\"vendor\"]\n\n[verify]\nextra_fields = [\"author\"]\n\n\
+         [[verify.ignore]]\nfield = \"author\"\nfile = \"vendor/a.txt\"\n",
+    );
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+#[test]
+fn files_that_rules_replace_may_name_the_author() {
+    let template = Template::python(&[
+        ("built.txt", b"Ann Smith\n"),
+        ("generated/a.txt", b"Ann Smith\n"),
+        ("log.txt", b"Ann Smith\n"),
+        ("notes.txt", b"Ann Smith\n"),
+    ])
+    .rules(
+        "[rules]\nextra_exclude_files = [\"built.txt\", \"log.txt\", \"notes.txt\"]\n\
+         extra_exclude_dirs = [\"generated\"]\n\n\
+         [[regenerate]]\nfile = \"built.txt\"\ncommand = [\"press-test-absent\"]\n\n\
+         [[regenerate]]\ndir = \"generated\"\ncommand = [\"press-test-absent\"]\n\n\
+         [[reset]]\nfile = \"log.txt\"\nstub = \"new\"\n\n\
+         [[remove]]\nfile = \"notes.txt\"\nreason = \"maintainers only\"\n",
+    );
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+}
+
+fn add_submodule(template: &Template, path: &str) {
+    fs::create_dir_all(template.repo.join(path)).expect("mkdir");
+    let entry = format!("160000,{},{path}", "1".repeat(40));
+    git(
+        &template.repo,
+        &["update-index", "--add", "--cacheinfo", &entry],
+    );
+    git(&template.repo, &["commit", "-q", "-m", "submodule"]);
+}
+
+#[test]
+fn a_template_with_a_submodule_passes_and_lists_it() {
+    let template = Template::python(&[]);
+    template.commit();
+    add_submodule(&template, "vendor/sub");
+    let line = "not verified (submodule): vendor/sub";
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    assert!(verify.stdout.contains(line), "{}", verify.all());
+    assert!(
+        verify.stdout.contains("exemptions listed above"),
+        "{}",
+        verify.all()
+    );
+    let quiet = template.verify(&["--quiet"]);
+    assert!(quiet.stderr.contains(line), "{}", quiet.all());
+    let json = template.verify(&["--json"]);
+    let data: serde_json::Value = serde_json::from_str(&json.stdout).expect("json");
+    assert_eq!(data["verified"], true);
+    assert_eq!(data["unavailable_submodules"][0], "vendor/sub");
+
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+/// A private copy holds a made-up file in place of a submodule, which must not look like a name.
+#[test]
+fn a_template_named_like_press_can_have_a_submodule() {
+    let template = Template::python(&[]);
+    for file in ["press/press-source.toml", "pyproject.toml"] {
+        template.write(file, template.read(file).replace("acmectl", "press"));
+    }
+    template.commit();
+    add_submodule(&template, "vendor/sub");
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+#[test]
+fn a_submodule_does_not_hide_an_old_name_elsewhere() {
+    let template = Template::python(&[("a.bin", b"\xff acme-widget")]);
+    template.commit();
+    add_submodule(&template, "vendor/sub");
+    assert_leftover(&template, "a.bin");
+}
+
+#[test]
+fn verify_prints_one_json_object_on_every_exit() {
+    let object = |out: &Out| -> serde_json::Value {
+        serde_json::from_str(&out.stdout).unwrap_or_else(|err| panic!("{err}: {}", out.all()))
+    };
+    for (rules, expected) in [
+        ("[rules]\ntypo = 1\n", "typo"),
+        (
+            "[[remove]]\nfile = \"absent\"\nreason = \"maintainers only\"\n",
+            "absent",
+        ),
+        ("[[reset]]\nfile = \"absent\"\nstub = \"new\"\n", "absent"),
+        (
+            "[verify]\nextra_fields = [\"no_such_field\"]\n",
+            "no_such_field",
+        ),
+    ] {
+        let template = Template::python(&[]).rules(rules);
+        template.commit();
+        let out = template.verify(&["--json"]);
+        assert_eq!(out.exit, Exit::Usage, "{rules}: {}", out.all());
+        let data = object(&out);
+        assert_eq!(data["verified"], false, "{rules}");
+        assert!(data.to_string().contains(expected), "{rules}: {data}");
+        assert!(out.stderr.contains(expected), "{rules}: {}", out.all());
+    }
+
+    let template = Template::python(&[]);
+    fs::remove_file(template.repo.join("press/press-source.toml")).expect("remove");
+    template.commit();
+    let out = template.verify(&["--json"]);
+    assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+    let error = object(&out)["error"]["message"].to_string();
+    assert!(error.contains("no source-config"), "{error}");
+    assert_eq!(template.verify(&[]).stdout, "");
+}
+
+/// A template with every kind of rule whose target changes in a press.
+fn template_with_used_rules() -> Template {
+    let template = Template::python(&[
+        ("CHANGELOG.md", b"old\n"),
+        ("press/stubs/log.md", b"new\n"),
+        ("LOG.md", b"old\n"),
+        ("notes.txt", b"plain\n"),
+        ("internal/a.txt", b"plain\n"),
+        ("internal/b/c.txt", b"plain\n"),
+        ("edited.txt", b"x\n"),
+    ])
+    .rules(&format!(
+        "[rules]\nextra_exclude_files = [\"CHANGELOG.md\", \"LOG.md\"]\n\n\
+         [[reset]]\nfile = \"CHANGELOG.md\"\nstub = \"new\"\n\n\
+         [[reset]]\nfile = \"LOG.md\"\nstub_file = \"press/stubs/log.md\"\n\n\
+         [[remove]]\nfile = \"notes.txt\"\nreason = \"maintainers only\"\n\n\
+         [[remove]]\ndir = \"internal\"\nreason = \"maintainers only\"\n\n\
+         [[edit]]\nfile = \"edited.txt\"\ncommand = {PROGRAM}\nexpect = \"x\"\n"
+    ));
+    template.commit();
+    template
+}
+
+#[test]
+fn a_pressed_project_passes_with_working_rules() {
+    let template = template_with_used_rules();
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "orbit-tools");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    assert!(!after.stdout.contains("already pressed"), "{}", after.all());
+    let json = template.verify(&["--json"]);
+    let data: serde_json::Value = serde_json::from_str(&json.stdout).expect("json");
+    assert_eq!(data["rules_checked"], true);
+}
+
+#[test]
+fn a_pressed_project_with_a_broken_rule_fails() {
+    for file in ["CHANGELOG.md", "press/stubs/log.md", "edited.txt"] {
+        let template = template_with_used_rules();
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        fs::remove_file(template.repo.join(file)).expect("remove");
+        let after = template.verify_as_new_project("janedev", "orbit-tools");
+        assert_eq!(after.exit, Exit::Usage, "{file}: {}", after.all());
+        assert!(after.stderr.contains(file), "{file}: {}", after.all());
+    }
+}
+
+/// Only a receipt excuses a file that a `[[remove]]` rule names, and a pressed project has one.
+#[test]
+fn a_project_can_be_pressed_twice() {
+    let template = template_with_used_rules();
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "orbit-tools");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    let out = template.rebrand(
+        &answers("comet_tools", "comet-tools", "cometctl"),
+        &["--force"],
+    );
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "comet-tools");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_template_can_run_its_own_script() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let template = Template::python(&[
+        ("version.txt", b"1\n"),
+        ("scripts/set.sh", b"#!/bin/sh\necho 2 > version.txt\n"),
+    ])
+    .rules("[[edit]]\nfile = \"version.txt\"\ncommand = [\"scripts/set.sh\"]\nexpect = \"2\"\n");
+    let script = template.repo.join("scripts/set.sh");
+    fs::set_permissions(script, fs::Permissions::from_mode(0o755)).expect("chmod");
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "orbit-tools");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+}
+
+/// The rules are not rewritten, so the old name in a rule's path is wrong after the press.
+#[test]
+fn a_rule_that_names_a_renamed_path_is_refused_before_writing() {
+    for (rule, literal_works) in [
+        (
+            format!("[[edit]]\nfile = \"PATH\"\ncommand = {PROGRAM}\nexpect = \"x\"\n"),
+            false,
+        ),
+        (
+            "[rules]\nextra_exclude_files = [\"PATH\"]\n\n\
+             [[reset]]\nfile = \"PATH\"\nstub = \"x\"\n"
+                .to_owned(),
+            false,
+        ),
+        (
+            "[[remove]]\nfile = \"PATH\"\nreason = \"maintainers only\"\n".to_owned(),
+            true,
+        ),
+    ] {
+        // The receipt records the removal at the old path, so `[[remove]]` needs no placeholder.
+        for (package, works) in [("acme_widget", literal_works), ("{package_name}", true)]
+            .into_iter()
+            .take(if literal_works { 1 } else { 2 })
+        {
+            let path = format!("src/{package}/version.txt");
+            let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")])
+                .rules(&rule.replace("PATH", &path));
+            template.commit();
+            let case = rule.replace("PATH", &path);
+            let verify = template.verify(&[]);
+            assert_eq!(verify.exit, Exit::Success, "{case}: {}", verify.all());
+            let warned = verify.stderr.contains("press rebrand refuses new names");
+            assert_eq!(warned, !works, "{case}: {}", verify.all());
+            let out = template.rebrand(&orbit(), &[]);
+            if works {
+                assert_eq!(out.exit, Exit::Success, "{case}: {}", out.all());
+                let after = template.verify_as_new_project("janedev", "orbit-tools");
+                assert_eq!(after.exit, Exit::Success, "{case}: {}", after.all());
+            } else {
+                assert_eq!(out.exit, Exit::Runtime, "{case}: {}", out.all());
+                assert!(
+                    out.stderr.contains("nothing written"),
+                    "{case}: {}",
+                    out.all()
+                );
+                assert_eq!(template.status(), "", "{case}");
+            }
+        }
+    }
+}
+
+/// No command can repair a rule, so a pending one must not turn the refusal into a warning.
+#[test]
+fn a_manifest_edit_does_not_hide_a_broken_rule() {
+    let edit = |path: &str, expect: &str| {
+        format!("[[edit]]\nfile = \"{path}\"\ncommand = {PROGRAM}\nexpect = \"{expect}\"\n\n")
+    };
+    let manifest = edit("pyproject.toml", "project");
+    for rules in [
+        edit("src/acme_widget/version.txt", "x"),
+        format!(
+            "[rules]\nextra_exclude_dirs = [\"orbit_tools\"]\n\n{}",
+            edit("src/{package_name}/version.txt", "x")
+        ),
+        "[rules]\nextra_exclude_files = [\"log.txt\"]\n\n[[reset]]\nfile = \"log.txt\"\n\
+         stub_file = \"src/acme_widget/stub.txt\"\n\n"
+            .to_owned(),
+    ] {
+        let template = Template::python(&[
+            ("src/acme_widget/version.txt", b"x\n"),
+            ("src/acme_widget/stub.txt", b"new\n"),
+            ("log.txt", b"old\n"),
+        ])
+        .rules(&format!("{rules}{manifest}"));
+        template.commit();
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(out.exit, Exit::Runtime, "{rules}: {}", out.all());
+        assert!(
+            out.stderr.contains("nothing written"),
+            "{rules}: {}",
+            out.all()
+        );
+        assert_eq!(template.status(), "", "{rules}");
+    }
+}
+
+/// The press cannot move a submodule, so its path must not contain an old name.
+#[test]
+fn a_submodule_path_with_an_old_name_is_refused_before_writing() {
+    let excluded = "[rules]\nextra_exclude_dirs = [\"vendor\"]\nverify_ignore = [\"vendor\"]\n";
+    for (path, rules, exit) in [
+        ("vendor/acmectl", "", Exit::Runtime),
+        ("vendor/acmectl", excluded, Exit::Runtime),
+        ("src/acme_widget/vendored", "", Exit::Usage),
+    ] {
+        let template = Template::python(&[]).rules(rules);
+        let modules =
+            format!("[submodule \"lib\"]\n\tPath = {path} # a = b\n\turl = https://x.test/l\n");
+        template.write(".gitmodules", modules);
+        template.commit();
+        add_submodule(&template, path);
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Runtime, "{}", verify.all());
+        assert!(verify.stderr.contains(path), "{}", verify.all());
+        let before = template.status();
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(out.exit, exit, "{}", out.all());
+        assert!(out.stderr.contains(path), "{}", out.all());
+        assert_eq!(template.status(), before, "{path}");
+    }
+}
+
+/// The package name can turn a harmless path into the path of the rules themselves.
+#[test]
+fn a_rule_cannot_write_a_press_file_through_the_package_name() {
+    let path = "press/press-{package_name}.toml";
+    for rule in [
+        format!(
+            "[rules]\nextra_exclude_files = [\"{path}\"]\n\n\
+             [[reset]]\nfile = \"{path}\"\nstub = \"x\"\n"
+        ),
+        format!("[[edit]]\nfile = \"{path}\"\ncommand = {PROGRAM}\nexpect = \"x\"\n"),
+    ] {
+        let template = Template::python(&[]).rules(&rule);
+        for file in ["press/press-source.toml", "pyproject.toml"] {
+            let text = template.read(file);
+            let text = text.replace("acme_widget", "rules");
+            template.write(
+                file,
+                text.replace(
+                    "name = \"acme-widget\"\nauthors",
+                    "name = \"rules\"\nauthors",
+                ),
+            );
+        }
+        fs::rename(
+            template.repo.join("src/acme_widget"),
+            template.repo.join("src/rules"),
+        )
+        .expect("rename");
+        template.commit();
+        let out = template.verify(&[]);
+        assert_eq!(out.exit, Exit::Usage, "{rule}: {}", out.all());
+        let error = format!("may not target press-owned control file {RULES:?}");
+        assert!(out.stderr.contains(&error), "{rule}: {}", out.all());
+    }
+}
+
+#[test]
+fn verify_json_keeps_its_details_when_it_refuses() {
+    let template = Template::python(&[]).rules("[verify]\nextra_fields = [\"a\\nerror: abc\"]\n");
+    template.commit();
+    let out = template.verify(&["--json"]);
+    let data: serde_json::Value = serde_json::from_str(&out.stdout).expect("json");
+    let message = data["error"]["message"].as_str().expect("message");
+    assert!(message.starts_with("preflight failed"), "{message}");
+    assert!(message.contains("error: abc"), "{message}");
+
+    for (file, rules, key) in [
+        (
+            "a.txt",
+            "[[reset]]\nfile = \"CHANGELOG.md\"\nstub = \"x\"\n",
+            "rule_problems",
+        ),
+        ("Acmectl-er.txt", "", "undeclared_names"),
+    ] {
+        let template = Template::python(&[(file, b"Acmectl-er\n")]).rules(rules);
+        if key == "rule_problems" {
+            template.write(file, "plain\n");
+        }
+        template.commit();
+        add_submodule(&template, "vendor/sub");
+        let out = template.verify(&["--json"]);
+        let data: serde_json::Value = serde_json::from_str(&out.stdout).expect("json");
+        assert!(data[key].is_array(), "{key}: {data}");
+        assert_eq!(data["unavailable_submodules"][0], "vendor/sub", "{data}");
+        if key == "rule_problems" {
+            assert_eq!(data["rules_checked"], true, "{data}");
+        }
     }
 }

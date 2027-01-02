@@ -13,21 +13,21 @@ use std::process::Command;
 use anyhow::{Result, bail};
 use serde::Serialize;
 use template_press::{
-    ApplyOptions, DestOrigin, DirectoryRemoval, Discovered, EditPlan, FindLeaksOptions,
-    FsyncPolicy, Identity, Language, LanguageDecision, NodeManifest, OriginDecision, OwnedSandbox,
-    PressHistoryState, RECEIPT_REL, RULES_REL, ReceiptData, RegenerationPlan, RemovalPlan,
-    RemoveMode, RenamePreflight, ReplaceRule, ResetRule, RuleCheckMode, Rules, SOURCE_CONFIG_REL,
-    SafeRelPath, SafetyError, ScanContext, SelectedRules, SubstitutionError, SubstitutionTable,
-    SurfaceSnapshot, apply_removal_plan, apply_resets, apply_with_options,
-    build_plan_with_snapshot, capture_surface_snapshot, cargo_ident, cargo_identity_problem,
-    cargo_problems_with_snapshot, cargo_proposal, cargo_role_table, cargo_split_problems,
-    cargo_split_roles, cargo_split_target_problems_with_snapshot, cargo_warnings, check_rules,
+    ApplyOptions, DestOrigin, DirectoryRemoval, Discovered, EditPlan, FsyncPolicy, Identity,
+    Language, LanguageDecision, NodeManifest, OriginDecision, OwnedSandbox, PressHistoryState,
+    RECEIPT_REL, RULES_REL, ReceiptData, RegenerationPlan, RemovalPlan, RemoveMode,
+    RenamePreflight, ReplaceRule, ResetRule, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath,
+    SafetyError, ScanContext, SelectedRules, SubstitutionError, SubstitutionTable, SurfaceSnapshot,
+    apply_removal_plan, apply_resets, apply_with_options, build_plan_with_snapshot,
+    capture_surface_snapshot, cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot,
+    cargo_proposal, cargo_role_table, cargo_split_problems, cargo_split_roles,
+    cargo_split_target_problems_with_snapshot, cargo_warnings, check_rules,
     check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv, discover,
-    execute_edits, execute_regenerations, final_validation_pass, find_leaks_with_snapshot,
-    frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt, load_answers,
-    load_selected_rules, load_source_config, make_sandbox_with_sync, manifest_warnings, mismatches,
-    node_proposal, plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace,
-    py_repr, receipt_present, removal_receipt_metadata, removal_receipt_text, removal_rules_view,
+    execute_edits, execute_regenerations, final_validation_pass, frozen_remove_command_conflicts,
+    git_hardening_args, invalidate_receipt, load_answers, load_selected_rules, load_source_config,
+    make_sandbox_with_sync, manifest_warnings, mismatches, node_proposal,
+    plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace, py_repr,
+    receipt_present, removal_receipt_metadata, removal_receipt_text, removal_rules_view,
     removed_files_from_receipt, render_edit_plan, render_frozen_remove_plan,
     render_ignored_languages, render_leak_report, render_regenerate_plan, render_reset_plan,
     render_source_config, render_stale, render_undeclared, resolve_target_path,
@@ -39,7 +39,7 @@ use template_press::{
 };
 
 use crate::exit::Exit;
-use crate::old_names::OldNameSearch;
+use crate::old_names::{OldNameSearch, find_unreplaced};
 use crate::rehearsal::Rehearsal;
 use crate::verify_cmd::{ignored_paths, run_verify, write_ignored_paths};
 
@@ -1226,36 +1226,16 @@ fn run_press_apply(
             None => capture_surface_snapshot(target)?,
         };
 
-        let defaults = Rules::default();
-        let mut doctor_rules = Rules {
-            exclude_dirs: defaults
-                .exclude_dirs
-                .union(&rules.verify_ignore)
-                .cloned()
-                .collect(),
-            exclude_files: defaults.exclude_files,
-            regenerate: rules.regenerate.clone(),
-            verify_ignore: rules.verify_ignore.clone(),
-            keep_names: rules.keep_names.clone(),
-            ..Rules::default()
-        };
-        doctor_rules.display_forms.clone_from(&rules.display_forms);
         let found = old_names.run(target, source, dest, rules, &report.renamed)?;
-        let mut leaks = find_leaks_with_snapshot(
+        let leaks = find_unreplaced(
             target,
             source,
-            &doctor_rules,
-            &FindLeaksOptions {
-                dest: Some(dest),
-                display_form_names: Some(&rules.display_forms),
-                substring_fields: rules.substring_rewrite_fields.clone(),
-                rendered_rules,
-                renamed: &report.renamed,
-                table: Some(active_table),
-            },
+            rules,
+            active_table,
+            &report.renamed,
+            &found,
             Some(&post_snapshot),
         )?;
-        leaks.retain(|leak| !found.accepts(leak));
         if !leaks.is_empty() {
             let _ = writeln!(stderr, "{}", render_leak_report(&leaks, 20));
             let _ = writeln!(stderr, "{}", report.render());

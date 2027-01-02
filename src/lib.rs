@@ -120,7 +120,7 @@ pub use template_press_core::{
     build_plan_with_snapshot, cargo_path_splits, cargo_problems, cargo_problems_with_snapshot,
     cargo_split_target_problems, cargo_split_target_problems_with_snapshot, cargo_warnings,
     check_rules, check_target_keep_names, check_target_keep_names_with_snapshot, copy_paths,
-    discover, execute_edits, execute_regenerations, find_absent_values,
+    decode_text, discover, execute_edits, execute_regenerations, find_absent_values,
     find_absent_values_with_snapshot, find_leaks, find_leaks_with_snapshot,
     git_visibility_state_from_snapshot, ignore_near_miss, iter_target_files, make_sandbox,
     make_sandbox_with_options, make_sandbox_with_sync, plan_removals, plan_removals_with_snapshot,

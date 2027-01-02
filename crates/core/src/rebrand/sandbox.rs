@@ -17,7 +17,8 @@ use super::safety::{
     path_to_git_bytes, refuse_unsafe_root, safe_mkdir, scrubbed_git_env,
 };
 
-const SUBMODULE_PLACEHOLDER: &str = ".press-submodule-unavailable";
+/// Has no letters or digits, so that it never contains a name.
+const SUBMODULE_PLACEHOLDER: &str = "_";
 
 /// Result of [`make_sandbox`] / [`make_sandbox_with_sync`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +90,20 @@ fn run_sandbox_git(
                 String::from_utf8_lossy(&output.stderr).trim()
             ),
         });
+    }
+    Ok(())
+}
+
+/// Rules can name a script of the repository, which must stay executable in the copy.
+#[cfg(unix)]
+fn copy_executable_bit(from: &Path, to: &Path) -> Result<(), SafetyError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let meta = std::fs::symlink_metadata(from).map_err(|source| SafetyError::Io {
+        context: format!("lstat {}", from.display()),
+        source,
+    })?;
+    if meta.permissions().mode() & 0o111 != 0 {
+        super::safety::chmod_nofollow(to, 0o755)?;
     }
     Ok(())
 }
@@ -177,6 +192,8 @@ pub fn make_sandbox_with_options(
         for &rel in chunk {
             let data = src_cache.read_regular_nofollow(rel)?;
             dst_cache.create_exclusive_file(rel, &data, fsync)?;
+            #[cfg(unix)]
+            copy_executable_bit(&target.join(rel), &sandbox.join(rel))?;
         }
         Ok(())
     };
@@ -339,11 +356,7 @@ mod tests {
             fs::read_link(sb.path.join("dangling_ext")).expect("readlink ext"),
             Path::new("/etc/does-not-matter")
         );
-        assert!(
-            sb.path
-                .join("vendor/submod/.press-submodule-unavailable")
-                .is_file()
-        );
+        assert!(sb.path.join("vendor/submod/_").is_file());
 
         // SkipSync fast path also works cleanly.
         let owned2 = OwnedSandbox::new(Some(&target)).expect("owned2");
