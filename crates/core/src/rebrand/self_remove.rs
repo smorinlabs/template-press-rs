@@ -130,12 +130,13 @@ pub struct LeftoverCall {
 
 static BROKEN_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?:^|[^\p{L}\p{N}_-])(?:press\s+(?:verify|clean|check-tools)|press-verify|press-rules\.toml|press/stubs)",
+        r"(?:^|[^\p{L}\p{N}_-])(?:press\s+(?:verify|clean|check-tools)(?:$|[^\p{L}\p{N}_-])|press-verify|press-rules\.toml|press/stubs)",
     )
     .expect("valid broken call regex")
 });
 static SETUP_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[^\p{L}\p{N}_-])press\s+rebrand").expect("valid setup call regex")
+    Regex::new(r"(?:^|[^\p{L}\p{N}_-])press\s+rebrand(?:$|[^\p{L}\p{N}_-])")
+        .expect("valid setup call regex")
 });
 
 fn is_dependency_file(path: &str) -> bool {
@@ -600,6 +601,23 @@ mod tests {
     }
 
     #[test]
+    fn leftovers_mark_warnings_in_edit_targets_as_may_remain() {
+        let rules = "[[edit]]\nfile = \"GUIDE.md\"\ncommand = [\"true\"]\nexpect = \"x\"\n\
+                     [[edit]]\nfile = \"setup.sh\"\ncommand = [\"true\"]\nexpect = \"x\"\n";
+        let (_td, repo) = template(
+            rules,
+            &[
+                ("GUIDE.md", "x\npress verify\n"),
+                ("setup.sh", "x\npress rebrand\n"),
+            ],
+        );
+        assert_eq!(
+            found(&planned(&repo)),
+            [("GUIDE.md", 2, MayRemain), ("setup.sh", 2, MayRemain)]
+        );
+    }
+
+    #[test]
     fn leftovers_skip_regenerate_targets() {
         let rules = "[rules]\nextra_exclude_files = [\"uv.lock\"]\n\
                      [[regenerate]]\nfile = \"uv.lock\"\ncommand = [\"uv\", \"lock\"]\n\
@@ -645,6 +663,25 @@ mod tests {
                       \u{e9}press verify\n";
         let (_td, repo) = template("", &[("ci.sh", script)]);
         assert_eq!(found(&planned(&repo)), []);
+    }
+
+    #[test]
+    fn leftovers_match_commands_as_whole_words() {
+        let other_words = "the press cleans up\npress verifying\npress clean-up\n\
+                           press verify_all\npress check-tools2\npress rebranding\n";
+        let calls = "press verify\nrun: \"press verify\"\npress verify;\npress clean.\n\
+                     press check-tools)\npress-verify.yml\npress-verify:\npress-verify-job\n";
+        let (_td, repo) = template(
+            "",
+            &[
+                ("calls.sh", calls),
+                ("other.sh", other_words),
+                ("setup.sh", "press rebrand\npress rebrand.\n"),
+            ],
+        );
+        let mut expected: Vec<_> = (1..=8).map(|line| ("calls.sh", line, Blocking)).collect();
+        expected.extend([("setup.sh", 1, Warning), ("setup.sh", 2, Warning)]);
+        assert_eq!(found(&planned(&repo)), expected);
     }
 
     #[test]
