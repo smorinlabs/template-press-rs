@@ -117,11 +117,11 @@ pub use rebrand::press_config::{
 #[cfg(feature = "config")]
 pub use rebrand::receipt::{
     OriginDecision, RECEIPT_REL, REMOVE_HISTORY_MAX_BYTES, REMOVE_HISTORY_MAX_DIRS,
-    REMOVE_HISTORY_MAX_MEMBERS, REMOVE_HISTORY_MAX_TEXT_BYTES, ReceiptData,
+    REMOVE_HISTORY_MAX_MEMBERS, REMOVE_HISTORY_MAX_TEXT_BYTES, ReceiptData, SelfRemoveRecord,
     accepted_origin_from_receipt, directory_history_from_receipt, invalidate_receipt,
     preflight_receipt, read_receipt, receipt_binding_problem, receipt_present,
-    removed_files_from_receipt, selected_directory_history, validate_directory_history,
-    write_receipt,
+    removed_files_from_receipt, selected_directory_history, self_remove_from_receipt,
+    self_removed_problem, validate_directory_history, write_receipt,
 };
 #[cfg(feature = "config")]
 pub use rebrand::regen::{

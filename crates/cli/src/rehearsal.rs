@@ -167,6 +167,7 @@ impl Rehearsal<'_> {
                 clean: &[],
                 remove_dirs: &remove_dirs,
                 keep_names: &self.rules.keep_names,
+                self_remove: None,
             };
             write_receipt(root, self.source, self.dest, &report, &data)
         })?;

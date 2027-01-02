@@ -939,6 +939,7 @@ pub(crate) fn preflight_directory_receipt(
         clean: &clean_paths,
         remove_dirs: &directories,
         keep_names: &rules.keep_names,
+        self_remove: None,
     };
     let _ = preflight_receipt(source, dest, &data, Some(renames))?;
     Ok(())
@@ -1279,6 +1280,7 @@ fn run_press_apply(
                 clean: &clean_paths,
                 remove_dirs: &all_directories,
                 keep_names: &rules.keep_names,
+                self_remove: None,
             };
             write_receipt(root, source, dest, &report, &data)
         };
