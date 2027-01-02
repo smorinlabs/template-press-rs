@@ -1746,3 +1746,101 @@ fn a_missing_program_that_nothing_ignores_is_a_mistake_in_the_rule() {
         "executable '.tools/gen' not found",
     );
 }
+
+/// A rule that runs `command`, next to a rule that removes `removed`.
+#[cfg(unix)]
+fn template_with_removal(command: &str, removed: &str) -> Template {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let script = b"#!/bin/sh\necho new > out.txt\n".as_slice();
+    let rules = format!(
+        "{OUT}command = {command}\n\n[[remove]]\n{removed}\nreason = \"maintainers only\"\n"
+    );
+    let template = Template::python(&[
+        ("out.txt", b"old\n"),
+        ("tools/t.sh", script),
+        ("packages/web/tools/t.sh", script),
+    ])
+    .rules(&rules);
+    for path in ["tools/t.sh", "packages/web/tools/t.sh"] {
+        let mode = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(template.repo.join(path), mode).expect("chmod");
+    }
+    symlink("tools/t.sh", template.repo.join("rel")).expect("symlink");
+    template.commit();
+    template
+}
+
+#[cfg(unix)]
+const REMOVED_FILE: &str = "file = \"tools/t.sh\"";
+
+#[cfg(unix)]
+const REMOVED_FOLDER: &str = "dir = \"tools\"";
+
+#[cfg(unix)]
+#[test]
+fn a_program_may_not_link_to_a_removed_file() {
+    for (removed, name) in [(REMOVED_FILE, "tools/t.sh,"), (REMOVED_FOLDER, "tools/,")] {
+        let cause = format!("argument './rel' uses {name} which [[remove]] deletes");
+        check_refused(|| template_with_removal("[\"./rel\"]", removed), &cause);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_argument_may_not_reach_a_removed_file() {
+    for (command, argument) in [
+        (r#"["sh", "tools/t.sh"]"#, "tools/t.sh"),
+        (r#"["sh", "rel"]"#, "rel"),
+        (r#"["sh", "-c", "sh tools/t.sh"]"#, "sh tools/t.sh"),
+    ] {
+        let cause = format!("argument '{argument}' uses tools/t.sh, which [[remove]] deletes");
+        check_refused(|| template_with_removal(command, REMOVED_FILE), &cause);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_argument_may_not_reach_a_removed_folder() {
+    let cause = "argument 'sh tools/t.sh' uses tools/, which [[remove]] deletes";
+    let command = r#"["sh", "-c", "sh tools/t.sh"]"#;
+    check_refused(|| template_with_removal(command, REMOVED_FOLDER), cause);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_may_use_a_file_with_the_same_path_in_another_folder() {
+    let command =
+        r#"["sh", "-c", "(cd packages/web && sh tools/t.sh && cp out.txt ../../out.txt)"]"#;
+    check_accepted(|| template_with_removal(command, REMOVED_FILE));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_may_write_a_removed_path_again() {
+    let command =
+        r#"["sh", "-c", "mkdir -p tools && echo new > tools/t.sh && cp tools/t.sh out.txt"]"#;
+    check_accepted(|| template_with_removal(command, REMOVED_FOLDER));
+}
+
+/// The command names the removed file without its folder, so this is not certain.
+#[cfg(unix)]
+#[test]
+fn both_commands_warn_about_the_name_of_a_removed_file() {
+    let command = r#"["sh", "-c", "cd tools && sh t.sh || echo new > ../out.txt"]"#;
+    let template = template_with_removal(command, REMOVED_FILE);
+    let warning = "may need tools/t.sh, which [[remove]] deletes before the command runs.";
+    let outputs = [
+        template.verify(&[]),
+        template.rebrand(&orbit(), &["--dry-run", "--quiet", "--keep-press"]),
+        template.rebrand(&orbit(), &["--dry-run", "--quiet"]),
+    ];
+    for out in outputs {
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        assert_eq!(out.stderr.matches(warning).count(), 1, "{}", out.all());
+    }
+    let json = template.verify(&["--json"]);
+    let data: serde_json::Value = serde_json::from_str(&json.stdout).expect("JSON");
+    let warning = &data["command_warnings"][0];
+    assert_eq!(warning["listed_file"], "tools/t.sh", "{data}");
+    assert_eq!(warning["table"], "[[remove]]", "{data}");
+}

@@ -41,7 +41,7 @@ use crate::old_names::{
 };
 use crate::rebrand_cmd::preflight_directory_receipt;
 use crate::rehearsal::dry_run_problem;
-use crate::self_removal::{LeftoverJson, RemovalCheck};
+use crate::self_removal::{LeftoverJson, RemovalCheck, warn_about_commands};
 
 /// Start of the message for a file that cannot be read, such as a manifest.
 pub(crate) const PREFLIGHT_FAILED: &str = "preflight failed: ";
@@ -920,6 +920,7 @@ fn check(
     let pressed = unbound.is_none();
     let mut rule_problems = Vec::new();
     let mut missing_programs = BTreeSet::new();
+    let mut command_warnings = Vec::new();
     let removes_press = !after_removal && rules.self_remove.enabled && !receipt_present(&target);
     let mut removal = RemovalCheck::default();
 
@@ -1000,6 +1001,8 @@ fn check(
             None,
         )?;
         missing_programs = checks.missing_programs;
+        command_warnings = checks.command_warnings;
+        command_warnings.append(&mut removal.commands);
         let report = apply_with_options(
             &sandbox.path,
             &source,
@@ -1254,7 +1257,7 @@ fn check(
             rules_checked: true,
             name_shapes: &name_shapes,
             leftover_calls: removal.calls_json(),
-            command_warnings: &removal.commands,
+            command_warnings: &command_warnings,
             after_removal: removal.after_removal.as_deref(),
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {
@@ -1299,6 +1302,7 @@ fn check(
         }
     }
     removal.warn(stderr);
+    warn_about_commands(&command_warnings, stderr);
     for program in &missing_programs {
         let _ = writeln!(
             stderr,

@@ -4,13 +4,14 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::inventory::{SurfaceSnapshot, core_excludes_from_snapshot, ignored_directories};
+use super::listed_commands::{CommandWarning, removed_command_problems, removed_command_warnings};
 use super::regen::{
     EditPlan, RegenerationPlan, ScanContext, check_edit_targets, check_regenerate_outputs,
     command_env, plan_edits, plan_regenerate_commands, preflight_excluded_files_with_snapshot,
     resolve_executable, stale_argv_elements,
 };
 use super::removal_types::RemovalPlan;
-use super::remove::{check_remove_targets, frozen_remove_command_conflicts};
+use super::remove::check_remove_targets;
 use super::reset::{ResetPreview, check_reset_targets};
 use super::rules::Rules;
 use super::safety::SafetyError;
@@ -39,6 +40,8 @@ pub struct RuleChecks {
     pub problems: Vec<String>,
     /// Programs that are not installed here. Always empty for [`RuleCheckMode::Press`].
     pub missing_programs: BTreeSet<String>,
+    /// Commands that may need a file that `[[remove]]` deletes.
+    pub command_warnings: Vec<CommandWarning>,
 }
 
 /// Check the declared rules against `target` without changing it.
@@ -126,11 +129,13 @@ pub fn check_rules(
             .files
             .retain(|member| !rules.self_remove.files.contains(&member.file));
     }
-    problems.extend(frozen_remove_command_conflicts(
+    problems.extend(removed_command_problems(
+        target,
         rules,
         &ordinary,
         ctx.renames,
     )?);
+    checks.command_warnings = removed_command_warnings(target, rules, &ordinary, ctx.renames)?;
     if let Some(table) = ctx.table {
         let stubs: Vec<(String, String)> = checks
             .resets

@@ -463,7 +463,6 @@ impl RemovalCheck {
 
     pub(crate) fn warn(&self, stderr: &mut dyn Write) {
         warn_about_leftovers(&self.calls, false, stderr);
-        warn_about_commands(&self.commands, stderr);
     }
 
     /// Print why the check failed, if it did.

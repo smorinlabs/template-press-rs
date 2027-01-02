@@ -1652,6 +1652,7 @@ pub(crate) fn run_rebrand(
             return Ok(Exit::Usage);
         }
 
+        self_removal::warn_about_commands(&checks.command_warnings, stderr);
         if rules.self_remove.enabled {
             let warnings = listed_command_warnings(&target, &rules, &plan.renames)?;
             self_removal::warn_about_commands(&warnings, stderr);
