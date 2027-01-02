@@ -21,7 +21,8 @@ use super::identity::{
     CARGO_BIN_ENV_TAG, CARGO_EXACT_PREFIX, CARGO_IDENT_PREFIX, DISPLAY_FORM_NAMES, Identity,
     ValidationError, cargo_bin_env_pairs, cargo_field_values, cargo_ident, cargo_name_pairs,
     cargo_split_roles, display_forms, distinct_hyphen_form, exact_name_rank, field_renames_paths,
-    find_token_span_from, is_cargo_field, occurs, pair_renames_paths, replace_token,
+    find_token_span_from, find_token_spans, is_cargo_field, occurs, pair_renames_paths,
+    replace_token,
 };
 use super::inventory::{
     IndexKind, SurfaceEntry, SurfaceSnapshot, VisibilityInput, WorktreeKind,
@@ -29,9 +30,9 @@ use super::inventory::{
     select_rename_entries, select_symlink_entries,
 };
 use super::keep_names::{
-    KeepCheck, RewrittenForms, RowTokenMatcher, Span, check_keep_surfaces, component_kept_spans,
-    disjoint_from_kept, disjoint_matches, find_outside_kept, kept_spans, loses_kept_name,
-    matches_outside_kept, splice_outside_kept,
+    KeepCheck, RewrittenForms, RowTokenMatcher, Span, check_keep_surfaces_covered,
+    component_kept_spans, disjoint_from_kept, disjoint_matches, find_outside_kept, kept_spans,
+    loses_kept_name, matches_outside_kept, splice_outside_kept,
 };
 use super::languages::Language;
 use super::matcher::{MatchMode, find_occurrence_from, find_occurrences};
@@ -3612,6 +3613,40 @@ fn identity_row_matcher(row: &RenderedSubstitution) -> RowTokenMatcher {
     }
 }
 
+/// The surface and the path that decide which rows rewrite `text`. `None` if it is a link that
+/// leaves the target, which no row rewrites.
+pub(super) fn rewrite_scope(
+    path: &str,
+    where_found: &str,
+    text: &str,
+) -> Option<(Surface, String)> {
+    if where_found == "content" {
+        return Some((Surface::Content, path.to_owned()));
+    }
+    if where_found != "symlink" {
+        return Some((Surface::Path, path.to_owned()));
+    }
+    let scope_path = symlink_target_posix(path, text);
+    let leaves_target = Path::new(text).is_absolute()
+        || text.starts_with('/')
+        || scope_path == ".."
+        || scope_path.starts_with("../");
+    (!leaves_target).then_some((Surface::Path, scope_path))
+}
+
+/// Where an identity row matches `text`.
+fn row_spans(row: &RenderedSubstitution, text: &str) -> Vec<Span> {
+    match &row.matcher.identity_field {
+        Some(field) if !row.matcher.substring => {
+            find_token_spans(text, field, &row.from_value).unwrap_or_default()
+        }
+        _ => text
+            .match_indices(row.from_value.as_str())
+            .map(|(start, found)| (start, start + found.len()))
+            .collect(),
+    }
+}
+
 fn checked_dependency_names(
     target: &Path,
     rules: &Rules,
@@ -3698,22 +3733,9 @@ pub fn check_target_keep_names_with_snapshot(
     let cargo_dep_names = checked_cargo_dependency_names(target, source, removed, languages)?;
 
     let rewritten = |path: &str, where_found: &str, text: &str| -> RewrittenForms {
-        let mut scope_path = path.to_owned();
-        let surface = if where_found == "content" {
-            Surface::Content
-        } else {
-            Surface::Path
+        let Some((surface, scope_path)) = rewrite_scope(path, where_found, text) else {
+            return RewrittenForms::default();
         };
-        if where_found == "symlink" {
-            scope_path = symlink_target_posix(path, text);
-            if Path::new(text).is_absolute()
-                || text.starts_with('/')
-                || scope_path == ".."
-                || scope_path.starts_with("../")
-            {
-                return RewrittenForms::default();
-            }
-        }
         let mut tokens = BTreeSet::new();
         let mut literals = BTreeSet::new();
         for row in &rows {
@@ -3744,11 +3766,48 @@ pub fn check_target_keep_names_with_snapshot(
         }
     };
 
-    let mut result = check_keep_surfaces(
+    // A longer name that a row rewrites, such as `orbit-tools-core` for the repository name, is not
+    // an undeclared extension of the command name `orbit`. Nor is `zephyr-core` when the command
+    // and the package have the same old name and get the same new one.
+    let covered = |path: &str, where_found: &str, text: &str, field: &str| -> Vec<Span> {
+        let (Some(old), Some(new)) = (source.field_value(field), destination.field_value(field))
+        else {
+            return Vec::new();
+        };
+        if !matches!(field, "cli_name" | "npm_name") {
+            return Vec::new();
+        }
+        let Some((surface, scope_path)) = rewrite_scope(path, where_found, text) else {
+            return Vec::new();
+        };
+        let mut spans = Vec::new();
+        for row in &compiled {
+            let same_name = field == "cli_name"
+                && row.from_value.len() == old.len()
+                && (row.to_value == new
+                    || (row.provenance[0].name == "app_name_upper"
+                        && source.app_name == old
+                        && destination.app_name == new));
+            if (row.from_value.len() > old.len() || same_name)
+                && !matches!(
+                    row.provenance[0].kind,
+                    ProvenanceKind::ReplaceRule | ProvenanceKind::ManifestName
+                )
+                && row.rewrite_surfaces.contains(&surface)
+                && row_matches_scope(row, &scope_path)
+            {
+                spans.extend(row_spans(row, text));
+            }
+        }
+        spans
+    };
+
+    let mut result = check_keep_surfaces_covered(
         &surfaces,
         source,
         &rules.keep_names,
         Some(&rewritten),
+        covered,
         &dep_names,
         &cargo_dep_names,
     );

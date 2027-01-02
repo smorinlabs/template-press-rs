@@ -16,7 +16,7 @@ use serde::Serialize;
 use template_press::{
     ApplyOptions, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy, HardlinkPolicy,
     Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, OwnedSandbox, RemoveMode, Rules,
-    SOURCE_CONFIG_REL, SafeRelPath, ScanOptions, SurfaceSnapshot, UndeclaredName,
+    SOURCE_CONFIG_REL, SafeRelPath, ScanOptions, SurfaceSnapshot, UndeclaredName, VerifyConfig,
     accepted_origin_from_receipt, apply_ignores, apply_removal_plan, apply_with_options,
     attach_ignore_hints, build_forward_map, build_plan_with_snapshot, capture_surface_snapshot,
     cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot, cargo_warnings,
@@ -63,6 +63,33 @@ fn effective_scan_fields(
         }
     }
     out
+}
+
+/// The fields to search for, and which of them also count inside longer words.
+pub(crate) fn scan_scope(
+    cfg: &VerifyConfig,
+    source: &Identity,
+    rules: &Rules,
+) -> (Vec<String>, BTreeSet<String>) {
+    let mut fields = cfg.fields.clone();
+    for (field, value) in [
+        ("display_name", &source.display_name),
+        ("npm_name", &source.npm_name),
+        ("cli_name", &source.cli_name),
+    ] {
+        if value.is_some() && !fields.iter().any(|f| f == field) {
+            fields.push(field.to_owned());
+        }
+    }
+    let substring = cfg
+        .substring_fields
+        .union(&rules.substring_rewrite_fields)
+        .cloned()
+        .collect();
+    (
+        effective_scan_fields(&fields, &rules.substring_rewrite_fields),
+        substring,
+    )
 }
 
 fn honor_accepted_origin(
@@ -233,7 +260,7 @@ fn equal_pair(source: &Identity) -> Option<(String, String)> {
     None
 }
 
-fn splitlines_py(text: &str) -> Vec<String> {
+pub(crate) fn splitlines_py(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let bytes = text.as_bytes();
     let mut start = 0usize;
@@ -339,8 +366,30 @@ fn write_report(
         stderr,
         "verify FAILED \u{2014} source identity survived the hermetic self-press:"
     );
+    write_findings(surviving, source, stderr);
+    for ignore in stale {
+        let _ = writeln!(
+            stderr,
+            "  stale ignore (suppressed nothing): file={} anchor={}",
+            py_repr(&ignore.file),
+            py_repr(&ignore.anchor)
+        );
+    }
+    for sub in unavailable {
+        let _ = writeln!(stderr, "  unavailable submodule (could not verify): {sub}");
+    }
+    if let Some((left, right)) = equal_collision {
+        let _ = writeln!(
+            stderr,
+            "  equal_fields=error: {left} and {right} share a value"
+        );
+    }
+}
+
+/// List findings by file.
+pub(crate) fn write_findings(findings: &[Finding], source: &Identity, stderr: &mut dyn Write) {
     let mut by_file: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
-    for finding in surviving {
+    for finding in findings {
         by_file
             .entry(finding.path.as_str())
             .or_default()
@@ -372,23 +421,6 @@ fn write_report(
                 let _ = writeln!(stderr, "      note: {note}");
             }
         }
-    }
-    for ignore in stale {
-        let _ = writeln!(
-            stderr,
-            "  stale ignore (suppressed nothing): file={} anchor={}",
-            py_repr(&ignore.file),
-            py_repr(&ignore.anchor)
-        );
-    }
-    for sub in unavailable {
-        let _ = writeln!(stderr, "  unavailable submodule (could not verify): {sub}");
-    }
-    if let Some((left, right)) = equal_collision {
-        let _ = writeln!(
-            stderr,
-            "  equal_fields=error: {left} and {right} share a value"
-        );
     }
 }
 
@@ -443,22 +475,7 @@ pub fn run_verify_with_sync(
         let languages = check_target_languages(&target, rules.languages.as_deref(), &remove_files)?;
         let cfg = load_verify_config(&target)?;
 
-        let mut scan_fields = cfg.fields.clone();
-        if source.display_name.is_some() && !scan_fields.iter().any(|f| f == "display_name") {
-            scan_fields.push("display_name".to_owned());
-        }
-        if source.npm_name.is_some() && !scan_fields.iter().any(|f| f == "npm_name") {
-            scan_fields.push("npm_name".to_owned());
-        }
-        if source.cli_name.is_some() && !scan_fields.iter().any(|f| f == "cli_name") {
-            scan_fields.push("cli_name".to_owned());
-        }
-        scan_fields = effective_scan_fields(&scan_fields, &rules.substring_rewrite_fields);
-        let scan_substring: BTreeSet<String> = cfg
-            .substring_fields
-            .union(&rules.substring_rewrite_fields)
-            .cloned()
-            .collect();
+        let (scan_fields, scan_substring) = scan_scope(&cfg, &source, &rules);
 
         let target_snapshot = capture_surface_snapshot(&target)?;
         let receipt_text = removal_receipt_text(&target, &rules)?;
@@ -756,10 +773,13 @@ pub fn run_verify_with_sync(
         Ok(tuple) => tuple,
         Err(err) => return fail(stderr, &format!("sandbox verify failed: {err}")),
     };
+    // The template's ignores accept names that the press replaced, so in a pressed project they
+    // are expected to match nothing.
+    let pressed = unbound.is_none();
 
     let unavailable = sandbox.unavailable_submodules;
     let failed = !surviving.is_empty()
-        || !stale.is_empty()
+        || (!pressed && !stale.is_empty())
         || !unavailable.is_empty()
         || equal_collision.is_some();
 
@@ -788,6 +808,15 @@ pub fn run_verify_with_sync(
         for (file, reason) in &exempt {
             let _ = writeln!(stdout, "not verified (exempt): {file} \u{2014} {reason}");
         }
+    }
+
+    if pressed && !stale.is_empty() {
+        let _ = writeln!(
+            stderr,
+            "note: {} [[verify.ignore]] entry(ies) from the template matched nothing in this \
+             pressed project",
+            stale.len()
+        );
     }
 
     if failed {

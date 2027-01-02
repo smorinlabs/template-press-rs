@@ -198,7 +198,7 @@ pub use rebrand::synthesize::synthesize_dest;
 #[cfg(feature = "config")]
 pub use rebrand::verifier::{
     Finding, ScanOptions, attach_ignore_hints, find_absent_values,
-    find_absent_values_with_snapshot, ignore_near_miss, scan,
+    find_absent_values_with_snapshot, ignore_near_miss, scan, scan_pressed,
 };
 #[cfg(feature = "config")]
 pub use rebrand::verify_config::{

@@ -1,0 +1,459 @@
+//! `press verify` and `press rebrand` must agree about the same template (P04).
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use tempfile::TempDir;
+use template_press::{git_hardening_args, resolve_target_path, scrubbed_git_env};
+use template_press_cli::{CliRuntime, Exit, MapEnv, execute_cli};
+
+const RECEIPT: &str = "press/press-receipt.toml";
+
+struct Out {
+    exit: Exit,
+    stdout: String,
+    stderr: String,
+}
+
+impl Out {
+    fn all(&self) -> String {
+        format!("{:?}\n{}\n{}", self.exit, self.stdout, self.stderr)
+    }
+}
+
+fn press(args: &[&str]) -> Out {
+    let env = MapEnv::default();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut rt = CliRuntime {
+        env: &env,
+        cwd: std::env::temp_dir(),
+        stderr_is_tty: false,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+    };
+    let argv: Vec<OsString> = std::iter::once(&"press")
+        .chain(args)
+        .map(OsString::from)
+        .collect();
+    let exit = execute_cli(&mut rt, &argv).expect("press runs");
+    Out {
+        exit,
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+    }
+}
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(repo)
+        .env_clear()
+        .envs(scrubbed_git_env(None, None))
+        .args(git_hardening_args())
+        .args(args)
+        .output()
+        .expect("spawn git");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// `[identity]` or `[answers]` values, in file order.
+type Names<'a> = [(&'a str, &'a str)];
+
+/// A small template in its own folder, next to the answers file.
+struct Template {
+    _dir: TempDir,
+    repo: PathBuf,
+}
+
+impl Template {
+    fn new(repo_url: &str, identity: &Names<'_>, files: &[(&str, &[u8])]) -> Self {
+        let dir = TempDir::new().expect("tempdir");
+        let repo = resolve_target_path(Path::new("."), dir.path()).join("repo");
+        fs::create_dir_all(repo.join("press")).expect("press dir");
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["config", "user.name", "Test"]);
+        git(&repo, &["config", "user.email", "test@example.com"]);
+        git(&repo, &["remote", "add", "origin", repo_url]);
+        let template = Self { _dir: dir, repo };
+        template.write("press/press-source.toml", names("identity", identity));
+        for (path, bytes) in files {
+            template.write(path, bytes);
+        }
+        template
+    }
+
+    /// A Python template whose names are all spelled `acme-widget` or `acmectl`.
+    fn python(files: &[(&str, &[u8])]) -> Self {
+        let template = Self::new(
+            "https://github.com/acme-labs/acme-widget.git",
+            &[
+                ("package_name", "acme_widget"),
+                ("repo_name", "acme-widget"),
+                ("app_name", "acmectl"),
+                ("author", "Ann Smith"),
+                ("email", "ann@example.com"),
+                ("owner", "acme-labs"),
+            ],
+            files,
+        );
+        template.write(
+            "pyproject.toml",
+            "[project]\nname = \"acme-widget\"\n\
+             authors = [{ name = \"Ann Smith\", email = \"ann@example.com\" }]\n\n\
+             [project.scripts]\nacmectl = \"acme_widget.cli:main\"\n",
+        );
+        template.write("src/acme_widget/__init__.py", "NAME = 'acme-widget'\n");
+        template
+    }
+
+    /// A Node template that declares `cli_name`, like `ts-launch-blueprint`.
+    fn node(files: &[(&str, &[u8])]) -> Self {
+        let template = Self::new(
+            "https://github.com/acme-labs/acme-widget.git",
+            &[
+                ("package_name", "acme_widget"),
+                ("repo_name", "acme-widget"),
+                ("app_name", "acme_ctl"),
+                ("cli_name", "acme-ctl"),
+                ("author", "Ann Smith"),
+                ("email", "ann@example.com"),
+                ("owner", "acme-labs"),
+            ],
+            files,
+        );
+        template.write(
+            "package.json",
+            "{\n  \"name\": \"acme-widget\",\n  \"author\": \"Ann Smith <ann@example.com>\",\n  \
+             \"bin\": { \"acme-ctl\": \"src/cli.js\" }\n}\n",
+        );
+        template.write(
+            "src/cli.js",
+            "import 'acme-widget-core';\nprocess.env.ACME_CTL_LOG_LEVEL; // acme_ctl acme-ctl\n",
+        );
+        template
+    }
+
+    fn write(&self, rel: &str, bytes: impl AsRef<[u8]>) {
+        let path = self.repo.join(rel);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, bytes).expect("write");
+    }
+
+    fn rules(self, text: &str) -> Self {
+        self.write("press/press-rules.toml", text);
+        self
+    }
+
+    fn commit(&self) {
+        git(&self.repo, &["add", "-A", "-f"]);
+        git(&self.repo, &["commit", "-q", "-m", "template"]);
+    }
+
+    fn verify(&self, extra: &[&str]) -> Out {
+        let target = self.repo.to_string_lossy();
+        press(&[&["verify", "--target", &target], extra].concat())
+    }
+
+    fn rebrand(&self, answers: &Names<'_>, extra: &[&str]) -> Out {
+        let file = self.repo.with_file_name("answers.toml");
+        fs::write(&file, names("answers", answers)).expect("answers");
+        let (target, file) = (self.repo.to_string_lossy(), file.to_string_lossy());
+        press(&[&["rebrand", "--target", &target, "--config", &file], extra].concat())
+    }
+
+    /// Run `press verify` in the new project, as its first CI run would.
+    fn verify_as_new_project(&self, owner: &str, repo: &str) -> Out {
+        let url = format!("https://github.com/{owner}/{repo}.git");
+        git(&self.repo, &["remote", "set-url", "origin", &url]);
+        git(&self.repo, &["add", "-A"]);
+        git(&self.repo, &["commit", "-q", "-m", "pressed"]);
+        self.verify(&[])
+    }
+
+    fn has_receipt(&self) -> bool {
+        self.repo.join(RECEIPT).exists()
+    }
+
+    fn read(&self, rel: &str) -> String {
+        fs::read_to_string(self.repo.join(rel)).expect("read")
+    }
+}
+
+fn names(table: &str, values: &Names<'_>) -> String {
+    let lines: Vec<String> = values
+        .iter()
+        .map(|(key, value)| format!("{key} = \"{value}\"\n"))
+        .collect();
+    format!("[{table}]\n{}", lines.concat())
+}
+
+const PEOPLE: [(&str, &str); 3] = [
+    ("author", "Jane Dev"),
+    ("email", "jane@example.com"),
+    ("owner", "janedev"),
+];
+
+fn answers<'a>(package: &'a str, repo: &'a str, app: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut out = vec![
+        ("package_name", package),
+        ("repo_name", repo),
+        ("app_name", app),
+    ];
+    out.extend(PEOPLE);
+    out
+}
+
+fn orbit() -> Vec<(&'static str, &'static str)> {
+    answers("orbit_tools", "orbit-tools", "orbit")
+}
+
+#[test]
+fn rebrand_refuses_a_receipt_while_old_names_remain() {
+    // Each case is an old name that the rewriter cannot see.
+    for (path, bytes) in [
+        ("notes.txt", b"AcmeWidget acmewidget\n".as_slice()),
+        ("logo.bin", b"\xff acme-widget".as_slice()),
+        ("latin1.txt", b"\xe9 acme_widget\n".as_slice()),
+        ("dist/out.txt", b"acme-widget\n".as_slice()),
+        ("build/out.txt", b"acme-widget\n".as_slice()),
+    ] {
+        let template = Template::python(&[(path, bytes)]);
+        template.commit();
+        assert_eq!(template.verify(&[]).exit, Exit::Runtime, "{path}");
+
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(out.exit, Exit::Runtime, "{path}: {}", out.all());
+        assert!(out.stderr.contains(path), "{path}: {}", out.all());
+        assert!(!out.stderr.contains("__init__"), "{path}: {}", out.all());
+        assert!(!out.stdout.contains("verified: no identity leftovers"));
+        assert!(!template.has_receipt(), "{path}");
+    }
+}
+
+#[test]
+fn rebrand_honors_every_way_to_accept_an_old_name() {
+    let template = Template::python(&[
+        ("kept.txt", b"uses acme-widget-action\n"),
+        ("skipped/a.bin", b"\xff acme-widget"),
+        ("vendor/v.txt", b"first line\nupstream Acme.Widget\n"),
+    ])
+    .rules(
+        "[rules]\nkeep_names = [\"acme-widget-action\"]\nverify_ignore = [\"skipped\"]\n\
+         extra_exclude_dirs = [\"vendor\"]\n\n\
+         [[verify.ignore]]\nfield = \"repo_name\"\nfile = \"vendor/v.txt\"\nanchor = \"upstream\"\n\n\
+         [[verify.ignore]]\nfield = \"package_name\"\nfile = \"vendor/v.txt\"\nanchor = \"upstream\"\n",
+    );
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "orbit-tools");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+}
+
+#[test]
+fn rebrand_accepts_new_names_that_contain_or_reuse_the_old_ones() {
+    // The old name is part of the new email address, equal to the new owner, or unchanged.
+    for (field, value) in [
+        ("email", "jane@acmewidget.example.com"),
+        ("owner", "acmewidget"),
+        ("author", "Acme Widget Team"),
+        ("app_name", "acmectl"),
+    ] {
+        let mut names = orbit();
+        for name in &mut names {
+            if name.0 == field {
+                name.1 = value;
+            }
+        }
+        let template = Template::python(&[(
+            "README.md",
+            b"# acme-widget\nRun acmectl, by Ann Smith (ann@example.com) of acme-labs\n",
+        )]);
+        template.commit();
+        let out = template.rebrand(&names, &[]);
+        assert_eq!(out.exit, Exit::Success, "{field}: {}", out.all());
+        assert!(template.read("README.md").contains(value), "{field}");
+        assert!(template.has_receipt());
+    }
+}
+
+#[test]
+fn related_command_names_can_be_pressed_and_then_verified() {
+    for (package, repo, app, cli) in [
+        ("zephyr", "zephyr", "zephyr", "zephyr"),
+        ("orbit_tools", "orbit-tools", "orbit", "orbit"),
+        ("orbit_tools", "orbit-tools", "orbit_tools", "orbit-tools"),
+    ] {
+        let template = Template::node(&[]);
+        template.commit();
+        let mut names = answers(package, repo, app);
+        names.push(("cli_name", cli));
+        let out = template.rebrand(&names, &[]);
+        assert_eq!(out.exit, Exit::Success, "{repo}/{cli}: {}", out.all());
+        assert!(
+            template
+                .read("src/cli.js")
+                .contains(&format!("{repo}-core"))
+        );
+
+        let after = template.verify_as_new_project("janedev", repo);
+        assert_eq!(after.exit, Exit::Success, "{repo}/{cli}: {}", after.all());
+    }
+}
+
+#[test]
+fn a_late_refusal_does_not_claim_that_nothing_was_written() {
+    // `zephyr-core` could be another npm package, so the new project cannot pass `press verify`.
+    let template = Template::node(&[]);
+    let source = template.read("press/press-source.toml");
+    let source = format!("{source}npm_name = \"acme-js\"\n");
+    template.write("press/press-source.toml", source);
+    let manifest = template.read("package.json");
+    template.write(
+        "package.json",
+        manifest.replace("\"acme-widget\"", "\"acme-js\""),
+    );
+    template.commit();
+    assert_eq!(template.verify(&[]).exit, Exit::Success);
+    let mut names = answers("zephyr", "zephyr", "zephyr");
+    names.extend([("cli_name", "zephyr"), ("npm_name", "zephyr")]);
+    let out = template.rebrand(&names, &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("zephyr-core"), "{}", out.all());
+    assert!(out.stderr.contains("PARTIALLY rewritten"), "{}", out.all());
+    assert!(!out.stderr.to_lowercase().contains("nothing written"));
+}
+
+#[test]
+fn rebrand_finds_old_names_in_a_renamed_file_that_git_ignores() {
+    let template = Template::python(&[
+        ("acme_widget.bin", b"\xff acme-widget"),
+        (".gitignore", b"*.bin\n"),
+    ]);
+    template.commit();
+    assert_eq!(template.verify(&[]).exit, Exit::Runtime);
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("orbit_tools.bin"), "{}", out.all());
+    assert!(!template.has_receipt());
+}
+
+#[test]
+fn rebrand_accepts_an_exact_old_name_that_verify_ignore_lists() {
+    let template = Template::python(&[("vendor/v.txt", b"first line\nupstream acme-widget\n")])
+        .rules(
+            "[rules]\nextra_exclude_dirs = [\"vendor\"]\n\n\
+             [[verify.ignore]]\nfield = \"repo_name\"\nfile = \"vendor/v.txt\"\nanchor = \"upstream\"\n\n\
+             [[verify.ignore]]\nfield = \"package_name\"\nfile = \"vendor/v.txt\"\nanchor = \"upstream\"\n",
+        );
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+#[test]
+fn accepting_one_replaced_text_does_not_accept_another() {
+    let vendor = b"allowedacme_ctltail\nblock\nacme_ctltail\n";
+    let template = Template::node(&[("vendor/v.txt", vendor)]).rules(
+        "[rules]\nextra_exclude_dirs = [\"vendor\"]\n\n\
+         [[replace]]\npattern = \"allowed{app_name}tail\"\nreason = \"test\"\ncontent = true\n\n\
+         [[replace]]\npattern = \"block\\n{app_name}tail\"\nreason = \"test\"\ncontent = true\n\n\
+         [[verify.ignore]]\nfield = \"replace_rule\"\nfile = \"vendor/v.txt\"\nanchor = \"allowed\"\n",
+    );
+    template.commit();
+    let mut names = orbit();
+    names.push(("cli_name", "orbit"));
+    let out = template.rebrand(&names, &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("vendor/v.txt"), "{}", out.all());
+    assert!(!template.has_receipt());
+}
+
+#[test]
+fn a_replaced_text_is_accepted_only_where_its_rule_writes() {
+    let template = Template::python(&[
+        ("docs/a.md", b"AcmeWidget Ann Smith\n"),
+        ("logo.bin", b"\xff\xfeAcmeWidget Jane Dev"),
+    ])
+    .rules(
+        "[[replace]]\npattern = \"AcmeWidget {author}\"\nreason = \"test\"\nfiles = [\"docs/*.md\"]\ncontent = true\n",
+    );
+    template.commit();
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("logo.bin"), "{}", out.all());
+    assert!(!out.stderr.contains("docs/a.md"), "{}", out.all());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_replaced_text_is_accepted_only_in_links_that_its_rule_covers() {
+    for (scope, link) in [
+        ("files = [\"docs/**\"]\n", "absent/AcmeWidget Jane Dev"),
+        ("", "/absent/AcmeWidget Jane Dev"),
+        ("", "../AcmeWidget Jane Dev"),
+    ] {
+        let rules = format!(
+            "[[replace]]\npattern = \"AcmeWidget {{author}}\"\nreason = \"test\"\n\
+             {scope}paths = true\n"
+        );
+        let template = Template::python(&[("docs/a.md", b"plain\n")]).rules(&rules);
+        std::os::unix::fs::symlink(link, template.repo.join("link")).expect("symlink");
+        template.commit();
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(out.exit, Exit::Runtime, "{link}: {}", out.all());
+        assert!(out.stderr.contains("old names remain"), "{}", out.all());
+        assert!(!template.has_receipt());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_file_with_a_related_name_can_be_pressed() {
+    let template = Template::node(&[("src/acme-widget-core.js", b"// core\n")]);
+    std::os::unix::fs::symlink("src/acme-widget-core.js", template.repo.join("core.js"))
+        .expect("symlink");
+    template.commit();
+    let mut names = answers("zephyr", "zephyr", "zephyr");
+    names.push(("cli_name", "zephyr"));
+    let out = template.rebrand(&names, &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "zephyr");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+}
+
+#[test]
+fn scoped_npm_names_can_be_pressed() {
+    let mut word = answers("zephyr", "zephyr", "zephyr");
+    word.push(("cli_name", "zephyr"));
+    let mut scoped = answers("orbit_tools", "orbit-tools", "orbit");
+    scoped.extend([("cli_name", "orbit"), ("npm_name", "@orbit/acmewidget")]);
+    for (names, repo, npm) in [(word, "zephyr", false), (scoped, "orbit-tools", true)] {
+        let template = Template::node(&[("src/use.js", b"import '@acme-labs/acme-widget';\n")]);
+        if npm {
+            let source = template.read("press/press-source.toml");
+            let source = format!("{source}npm_name = \"@acme-labs/acme-js\"\n");
+            template.write("press/press-source.toml", source);
+            let manifest = template.read("package.json");
+            let manifest = manifest.replace("\"acme-widget\"", "\"@acme-labs/acme-js\"");
+            template.write("package.json", manifest);
+        }
+        template.commit();
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+        let out = template.rebrand(&names, &[]);
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        let after = template.verify_as_new_project("janedev", repo);
+        assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    }
+}

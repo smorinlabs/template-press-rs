@@ -42,6 +42,7 @@ use template_press::{
 };
 
 use crate::exit::Exit;
+use crate::old_names::OldNameSearch;
 use crate::verify_cmd::run_verify;
 
 const EXISTING_RECEIPT_PROBLEM: &str =
@@ -1000,7 +1001,11 @@ fn pressed_tree_fails_verify(
     match run_res {
         Ok(Exit::Success) => return false,
         Ok(_) => {
-            let _ = stderr.write_all(&captured);
+            // "Nothing written" is true of the private copy, not of the project.
+            let text = String::from_utf8_lossy(&captured)
+                .replace("; nothing written, no receipt.", ".")
+                .replace(" Nothing written, no receipt.", "");
+            let _ = stderr.write_all(text.as_bytes());
         }
         Err(err) => {
             let _ = writeln!(
@@ -1085,6 +1090,8 @@ fn run_press_apply(
             revalidate_substitution_table(target, active_table)?;
             validate_reset_visibility(target, &active_table.rename_plan, &reset_pairs)?;
         }
+
+        let old_names = OldNameSearch::prepare(target)?;
 
         mutation_incomplete = true;
         let reset_done = apply_resets(target, resets)?;
@@ -1222,7 +1229,8 @@ fn run_press_apply(
             ..Rules::default()
         };
         doctor_rules.display_forms.clone_from(&rules.display_forms);
-        let leaks = find_leaks_with_snapshot(
+        let found = old_names.run(target, source, dest, rules, &report.renamed)?;
+        let mut leaks = find_leaks_with_snapshot(
             target,
             source,
             &doctor_rules,
@@ -1236,9 +1244,18 @@ fn run_press_apply(
             },
             Some(&post_snapshot),
         )?;
+        leaks.retain(|leak| !found.accepts(leak));
         if !leaks.is_empty() {
             let _ = writeln!(stderr, "{}", render_leak_report(&leaks, 20));
             let _ = writeln!(stderr, "{}", report.render());
+            return Ok(Exit::Runtime);
+        }
+
+        if !found.leftovers.is_empty() {
+            found.write(source, stderr);
+            let _ = writeln!(stderr, "{}", partial_rewrite_restore_hint(target));
+            let _ = writeln!(stderr, "{}", report.render());
+            write_skipped_review(stderr, &report.skipped);
             return Ok(Exit::Runtime);
         }
 
