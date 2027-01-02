@@ -2639,6 +2639,25 @@ mod tests {
         assert_eq!(attempts, 3);
     }
 
+    /// Old Git versions could write `HEAD` as a symlink to the branch.
+    #[cfg(unix)]
+    #[test]
+    fn capture_notices_a_head_that_becomes_a_symlink() {
+        let (_td, base) = canonical_tempdir();
+        let repo = base.join("repo");
+        init_repo(&repo);
+        git(&repo, &["checkout", "-q", "--detach"]);
+        let (result, attempts) = capture_during(&repo, |attempt| {
+            if attempt == 1 {
+                fs::remove_file(repo.join(".git/HEAD")).expect("remove HEAD");
+                create_symlink_auto("refs/heads/main", &repo.join(".git/HEAD"), false)
+                    .expect("symlink HEAD");
+            }
+        });
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(attempts, 2);
+    }
+
     #[test]
     fn capture_notices_a_replaced_git_folder() {
         let (_td, base) = canonical_tempdir();
