@@ -114,7 +114,7 @@ impl Rehearsal<'_> {
             .retain(|finding| !is_unfinished(&finding.path, &unfinished));
         found
             .leftovers
-            .extend(find_moved_submodules(self.target, &copy, self.snapshot));
+            .extend(find_moved_submodules(self.target, &copy, self.snapshot)?);
         let mut message = Vec::new();
         if !found.leftovers.is_empty() {
             found.write(self.source, &mut message);

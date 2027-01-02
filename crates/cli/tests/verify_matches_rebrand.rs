@@ -10,6 +10,7 @@ use template_press::{git_hardening_args, resolve_target_path, scrubbed_git_env};
 use template_press_cli::{CliRuntime, Exit, MapEnv, execute_cli};
 
 const RECEIPT: &str = "press/press-receipt.toml";
+const RULES: &str = "press/press-rules.toml";
 
 struct Out {
     exit: Exit,
@@ -1231,7 +1232,8 @@ fn a_submodule_path_with_an_old_name_is_refused_before_writing() {
         ("src/acme_widget/vendored", "", Exit::Usage),
     ] {
         let template = Template::python(&[]).rules(rules);
-        let modules = format!("[submodule \"lib\"]\n\tpath = {path}\n\turl = https://x.test/l\n");
+        let modules =
+            format!("[submodule \"lib\"]\n\tPath = {path} # a = b\n\turl = https://x.test/l\n");
         template.write(".gitmodules", modules);
         template.commit();
         add_submodule(&template, path);
@@ -1243,6 +1245,42 @@ fn a_submodule_path_with_an_old_name_is_refused_before_writing() {
         assert_eq!(out.exit, exit, "{}", out.all());
         assert!(out.stderr.contains(path), "{}", out.all());
         assert_eq!(template.status(), before, "{path}");
+    }
+}
+
+/// The package name can turn a harmless path into the path of the rules themselves.
+#[test]
+fn a_rule_cannot_write_a_press_file_through_the_package_name() {
+    let path = "press/press-{package_name}.toml";
+    for rule in [
+        format!(
+            "[rules]\nextra_exclude_files = [\"{path}\"]\n\n\
+             [[reset]]\nfile = \"{path}\"\nstub = \"x\"\n"
+        ),
+        format!("[[edit]]\nfile = \"{path}\"\ncommand = {PROGRAM}\nexpect = \"x\"\n"),
+    ] {
+        let template = Template::python(&[]).rules(&rule);
+        for file in ["press/press-source.toml", "pyproject.toml"] {
+            let text = template.read(file);
+            let text = text.replace("acme_widget", "rules");
+            template.write(
+                file,
+                text.replace(
+                    "name = \"acme-widget\"\nauthors",
+                    "name = \"rules\"\nauthors",
+                ),
+            );
+        }
+        fs::rename(
+            template.repo.join("src/acme_widget"),
+            template.repo.join("src/rules"),
+        )
+        .expect("rename");
+        template.commit();
+        let out = template.verify(&[]);
+        assert_eq!(out.exit, Exit::Usage, "{rule}: {}", out.all());
+        let error = format!("may not target press-owned control file {RULES:?}");
+        assert!(out.stderr.contains(&error), "{rule}: {}", out.all());
     }
 }
 

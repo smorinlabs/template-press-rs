@@ -1031,7 +1031,7 @@ fn check(
             &target,
             &sandbox.path,
             &target_snapshot,
-        ));
+        )?);
         if !surviving.is_empty() {
             let real_untracked: BTreeSet<String> = target_snapshot
                 .entries

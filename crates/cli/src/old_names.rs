@@ -3,13 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
+use std::process::Command;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use template_press::{
     FindLeaksOptions, Finding, Identity, Leak, Rules, ScanOptions, SubstitutionTable,
     SurfaceSnapshot, VerifyConfig, apply_ignores, build_forward_map, capture_surface_snapshot,
-    decode_text, find_leaks_with_snapshot, gitlink_path_strings, is_regular_lstat,
-    load_verify_config, scan_pressed, translate_path,
+    decode_text, find_leaks_with_snapshot, git_hardening_args, gitlink_path_strings,
+    is_regular_lstat, load_verify_config, scan_pressed, scrubbed_git_env, translate_path,
 };
 
 use crate::verify_cmd::{scan_scope, splitlines_py, write_findings};
@@ -126,18 +127,9 @@ pub(crate) fn find_moved_submodules(
     target: &Path,
     pressed: &Path,
     snapshot: &SurfaceSnapshot,
-) -> Vec<Finding> {
-    let listed = |root: &Path| -> BTreeSet<String> {
-        std::fs::read_to_string(root.join(".gitmodules"))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| line.split_once('='))
-            .filter(|(key, _)| key.trim() == "path")
-            .map(|(_, path)| path.trim().trim_matches('"').to_owned())
-            .collect()
-    };
-    let (before, after) = (listed(target), listed(pressed));
-    gitlink_path_strings(snapshot)
+) -> Result<Vec<Finding>> {
+    let (before, after) = (submodule_paths(target)?, submodule_paths(pressed)?);
+    Ok(gitlink_path_strings(snapshot)
         .into_iter()
         .filter(|path| {
             !pressed.join(path).exists() || (before.contains(path) && !after.contains(path))
@@ -152,7 +144,35 @@ pub(crate) fn find_moved_submodules(
             context: String::new(),
             note: Some("press cannot move a submodule to a path with the new name".to_owned()),
         })
-        .collect()
+        .collect())
+}
+
+/// The paths that `.gitmodules` lists.
+fn submodule_paths(root: &Path) -> Result<BTreeSet<String>> {
+    if !is_regular_lstat(&root.join(".gitmodules")) {
+        return Ok(BTreeSet::new());
+    }
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(git_hardening_args())
+        .args(["config", "--file", ".gitmodules", "--null"])
+        .args(["--get-regexp", r"^submodule\..*\.path$"])
+        .env_clear()
+        .envs(scrubbed_git_env(None, None))
+        .output()?;
+    // Git exits with 1 when nothing matches.
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        bail!(
+            "cannot read .gitmodules: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .split('\0')
+        .filter_map(|entry| entry.split_once('\n'))
+        .map(|(_, path)| path.to_owned())
+        .collect())
 }
 
 /// The files and folders that the commands in the rules change, at their new paths.
