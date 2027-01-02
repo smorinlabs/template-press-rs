@@ -523,6 +523,54 @@ fn declared_path_problems(
     )
 }
 
+/// Advice for a crate that has the same old name as several fields, which now get different names.
+///
+/// A `cargo_names` table cannot help, because its role must match each of those fields.
+fn names_that_must_match(facts: &CargoFacts, source: &Identity, dest: &Identity) -> Option<String> {
+    let new: BTreeMap<&str, String> = dest.as_ordered_fields().into_iter().collect();
+    facts.names.iter().find_map(|name| {
+        let fields: Vec<(&str, String)> = source
+            .as_ordered_fields()
+            .into_iter()
+            .filter(|(field, old)| {
+                *field != "app_name_upper" && (old == name || *old == cargo_ident(name))
+            })
+            .collect();
+        let values: BTreeSet<String> = fields
+            .iter()
+            .filter_map(|(field, _)| new.get(field).map(|value| cargo_ident(value)))
+            .collect();
+        if values.len() < 2 {
+            return None;
+        }
+        // Keep the spelling of each field, such as hyphens in `repo_name`.
+        let model = fields
+            .iter()
+            .find(|(_, old)| old == name)
+            .or(fields.first())?;
+        let model = new.get(model.0)?;
+        let example: Vec<String> = fields
+            .iter()
+            .map(|(field, old)| {
+                let value = if old == name {
+                    model.clone()
+                } else {
+                    cargo_ident(model)
+                };
+                format!("{field} = {}", toml_string(&value))
+            })
+            .collect();
+        let fields: Vec<&str> = fields.iter().map(|(field, _)| *field).collect();
+        Some(format!(
+            "The crate {} has the same name as {}, so their new names must match each other too. \
+             For example: {}",
+            py_repr(name),
+            fields.join(" and "),
+            example.join(", ")
+        ))
+    })
+}
+
 fn undeclared_lock_problem(
     target: &Path,
     rules: &Rules,
@@ -612,6 +660,13 @@ pub fn cargo_problems_with_snapshot(
         }
         if broken.is_empty() {
             return declared_path_problems(target, source, d, rules, snapshot);
+        }
+        if let Some(advice) = names_that_must_match(&facts, source, d) {
+            return Ok(vec![format!(
+                "cargo_names: the identity rows would rewrite crate name(s) {} inconsistently, \
+                 so the press would leave a broken crate name. {advice}",
+                format_py_list(&broken)
+            )]);
         }
         let remedy = if unloadable_names(&facts).is_empty() {
             "Declare the table:\n"
