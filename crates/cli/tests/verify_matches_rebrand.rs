@@ -2038,3 +2038,64 @@ fn a_command_can_remove_the_entry_of_a_removed_crate() {
         },
     );
 }
+
+/// A rule whose command writes these bytes.
+#[cfg(unix)]
+fn rule_that_writes(data: &[u8]) -> String {
+    let octal: String = data.iter().map(|byte| format!("\\{byte:03o}")).collect();
+    format!(
+        "{OUT}command = ['sh', '-c', \"printf '{}' > out.txt\"]\n",
+        octal.replace('\\', "\\\\")
+    )
+}
+
+/// The new project may also have such a file as its committed text.
+#[cfg(unix)]
+#[test]
+fn a_command_can_write_utf16_text() {
+    let check = |committed: &[u8], data: &[u8]| {
+        let template = Template::python(&[("out.txt", committed)]).rules(&rule_that_writes(data));
+        template.commit();
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+        let out = template.rebrand(&orbit(), &["--keep-press"]);
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        assert_eq!(fs::read(template.repo.join("out.txt")).expect("read"), data);
+        let after = template.verify_as_new_project("janedev", "orbit-tools");
+        assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    };
+    let little = utf16("made\n", u16::to_le_bytes);
+    let big = utf16("made\n", u16::to_be_bytes);
+    std::thread::scope(|scope| {
+        scope.spawn(|| check(b"old\n", &little));
+        scope.spawn(|| check(b"old\n", &big));
+        scope.spawn(|| check(&little, &little));
+    });
+}
+
+/// `press verify` does not run the command, so only `press rebrand` can find the old name.
+#[cfg(unix)]
+#[test]
+fn rebrand_finds_an_old_name_that_a_command_writes() {
+    let text = "Run acmectl\n";
+    std::thread::scope(|scope| {
+        for data in [
+            text.as_bytes().to_vec(),
+            utf16(text, u16::to_le_bytes),
+            utf16(text, u16::to_be_bytes),
+        ] {
+            scope.spawn(move || {
+                let template =
+                    Template::python(&[("out.txt", b"old\n")]).rules(&rule_that_writes(&data));
+                template.commit();
+                let verify = template.verify(&[]);
+                assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+                assert!(verify.stdout.contains("out.txt"), "{}", verify.all());
+                let out = template.rebrand(&orbit(), &[]);
+                assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+                let cause = "output still carries source app_name 'acmectl'";
+                assert!(out.all().contains(cause), "{}", out.all());
+            });
+        }
+    });
+}

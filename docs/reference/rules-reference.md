@@ -164,6 +164,9 @@ A rebuilt `file` must be listed in `extra_exclude_files`, unless it is one of th
 rewritten. A `dir` is deleted and rebuilt, and needs no such entry. The command must not change anything
 else in the repository.
 
+After the command, `press rebrand` searches the result for the old names and fails if it finds one. The result must be
+text in UTF-8, or in UTF-16 with a byte order mark. `press verify` cannot see this, because it does not run the command.
+
 If a folder follows the package name, write `dir = "generated/{package_name}"`. A literal path such as
 `generated/acme_widget` would keep the old package name in every generated file path. When the final scan
 would reject that name, `press verify` flags the rule and `press rebrand` stops before writing. A project

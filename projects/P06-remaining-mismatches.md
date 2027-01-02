@@ -30,8 +30,8 @@ Both commands give the same answer with and without `--keep-press`.
 - [x] [P06-T04] Accept `{package_name}` in `stub_file`, and refuse a fixed old name
 - [x] [P06-TS05] A command that reaches a file of `[[remove]]` inside an argument or through a link
 - [x] [P06-T05] Check `[[remove]]` like `[self_remove] files`, and accept `cd folder && sh file` for another file
-- [ ] [P06-TS06] Generated UTF-16 text with and without an old name
-- [ ] [P06-T06] Search generated UTF-16 files
+- [x] [P06-TS06] Generated UTF-16 text with and without an old name
+- [x] [P06-T06] Search generated UTF-16 files
 - [ ] [P06-TS07] A name that the new project has only if a command writes it
 - [ ] [P06-T07] Warn about such a name, also in the JSON output
 - [ ] [P06-TS08] A listed path that contains the new package name in a generated folder

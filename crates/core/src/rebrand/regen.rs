@@ -34,6 +34,7 @@ use super::safety::{
 use super::substitutions::{
     HuntConsumer, ProvenanceKind, SubstitutionError, SubstitutionTable, Surface, matching_hunts,
 };
+use super::verifier::decode_text;
 
 /// Fixed platform-specific deny-by-default child environment base variables.
 #[cfg(not(windows))]
@@ -1019,9 +1020,9 @@ pub(super) fn check_regenerate_outputs(
             continue;
         }
         let bytes = read_bytes_io(&path, "read regenerate output")?;
-        if std::str::from_utf8(&bytes).is_err() {
+        if decode_text(bytes).is_none() {
             problems.push(format!(
-                "{prefix}tracked pre-state is not valid UTF-8 \u{2014} a file the text scan \
+                "{prefix}tracked pre-state is not valid UTF-8, or UTF-16 with a byte order mark \u{2014} a file the text scan \
                  cannot read cannot earn the exemption (fail closed; use verify_ignore for \
                  deliberate binaries)"
             ));
@@ -1390,7 +1391,12 @@ fn postcondition_problems(
         )]);
     }
     let data = read_bytes_io(&path, "read postcondition output")?;
-    let Ok(text) = std::str::from_utf8(&data) else {
+    let text = if expect.is_some() {
+        String::from_utf8(data).ok()
+    } else {
+        decode_text(data)
+    };
+    let Some(text) = text else {
         return Ok(vec![if expect.is_some() {
             format!(
                 "{translated_rel} is not valid UTF-8 after the command \u{2014} a declared \
@@ -1398,7 +1404,8 @@ fn postcondition_problems(
             )
         } else {
             format!(
-                "{translated_rel} is not valid UTF-8 after the command \u{2014} the \
+                "{translated_rel} is not valid UTF-8, or UTF-16 with a byte order mark, after the \
+                 command \u{2014} the \
                  exemption is bought with the text scan, fail closed"
             )
         }]);
@@ -1415,7 +1422,7 @@ fn postcondition_problems(
         ));
     }
     problems.extend(scan_regenerated_output(
-        text,
+        &text,
         translated_rel,
         ctx,
         scan_mode,
@@ -2046,7 +2053,7 @@ mod tests {
         init_repo(&repo);
         write(&repo.join("Cargo.lock"), "clean\n");
         write(&repo.join("dirty.lock"), "a\n");
-        fs::write(repo.join("bin.lock"), b"\xff\xfe").expect("bin");
+        fs::write(repo.join("bin.lock"), b"\xff\x00").expect("bin");
         write(&repo.join("hard.lock"), "a\n");
         fs::hard_link(repo.join("hard.lock"), repo.join("hard_alias.lock")).expect("hardlink");
         create_symlink_auto("Cargo.lock", &repo.join("sym.lock"), false).expect("sym");
