@@ -793,7 +793,7 @@ reason = "test ignore"
     let out = run_in_process(&base, &["verify", "--target", &rs.to_string_lossy()]);
     assert_eq!(out.exit, Exit::Runtime);
     assert!(out.stderr.contains("equal_fields=error"));
-    assert!(out.stderr.contains("unavailable submodule"));
+    assert!(out.stdout.contains("not verified (submodule): vendor/sub"));
 
     // Stale [[remove]] declaration without receipt -> exit 2.
     fs::remove_file(rs.join("DROP.md")).expect("rm drop");

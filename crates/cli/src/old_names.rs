@@ -6,9 +6,10 @@ use std::path::Path;
 
 use anyhow::Result;
 use template_press::{
-    Finding, Identity, Leak, Rules, ScanOptions, SurfaceSnapshot, VerifyConfig, apply_ignores,
-    build_forward_map, capture_surface_snapshot, is_regular_lstat, load_verify_config,
-    scan_pressed,
+    FindLeaksOptions, Finding, Identity, Leak, Rules, ScanOptions, SubstitutionTable,
+    SurfaceSnapshot, VerifyConfig, apply_ignores, build_forward_map, capture_surface_snapshot,
+    decode_text, find_leaks_with_snapshot, is_regular_lstat, load_verify_config, scan_pressed,
+    translate_path,
 };
 
 use crate::verify_cmd::{scan_scope, splitlines_py, write_findings};
@@ -28,7 +29,7 @@ impl OldNameSearch {
         for ignore in &config.ignores {
             let path = target.join(&ignore.file);
             if is_regular_lstat(&path)
-                && let Ok(text) = String::from_utf8(std::fs::read(&path)?)
+                && let Some(text) = decode_text(std::fs::read(&path)?)
             {
                 ignored_files.insert(ignore.file.clone(), splitlines_py(&text));
             }
@@ -75,15 +76,7 @@ impl OldNameSearch {
                     .cloned()
             },
         )?;
-        let place = |f: &Finding| Place::new(&f.path, &f.field, &f.value);
-        let mut accepted: BTreeSet<Place> = findings.iter().map(place).collect();
-        for finding in &leftovers {
-            accepted.remove(&place(finding));
-        }
-        Ok(OldNames {
-            leftovers,
-            accepted,
-        })
+        Ok(OldNames::new(&findings, leftovers))
     }
 }
 
@@ -106,6 +99,48 @@ impl Place {
     }
 }
 
+/// Find every value that `press` should have replaced, such as the author, in excluded files too.
+///
+/// Leaves out the places that `found` accepts.
+pub(crate) fn find_unreplaced(
+    target: &Path,
+    source: &Identity,
+    rules: &Rules,
+    table: &SubstitutionTable,
+    renamed: &[(String, String)],
+    found: &OldNames,
+    snapshot: Option<&SurfaceSnapshot>,
+) -> Result<Vec<Leak>> {
+    let options = FindLeaksOptions {
+        renamed,
+        table: Some(table),
+        ..FindLeaksOptions::default()
+    };
+    let mut leaks = find_leaks_with_snapshot(target, source, rules, &options, snapshot)?;
+    leaks.retain(|leak| !found.accepts(leak));
+    Ok(leaks)
+}
+
+/// The files and folders that the commands in the rules change, at their new paths.
+pub(crate) fn files_that_commands_change(
+    rules: &Rules,
+    renamed: &BTreeMap<String, String>,
+) -> Result<BTreeSet<String>> {
+    let edits = rules.edit.iter().map(|r| &r.file);
+    let outputs = rules.regenerate.iter().map(|r| &r.file);
+    edits
+        .chain(outputs)
+        .map(|file| Ok(translate_path(file, renamed)?))
+        .collect()
+}
+
+/// Whether a command writes `path`, or a folder above it.
+pub(crate) fn is_unfinished(path: &str, unfinished: &BTreeSet<String>) -> bool {
+    Path::new(path)
+        .ancestors()
+        .any(|p| p.to_str().is_some_and(|p| unfinished.contains(p)))
+}
+
 /// Old names found in a pressed project.
 pub(crate) struct OldNames {
     pub(crate) leftovers: Vec<Finding>,
@@ -114,7 +149,20 @@ pub(crate) struct OldNames {
 }
 
 impl OldNames {
-    pub(crate) fn accepts(&self, leak: &Leak) -> bool {
+    /// `leftovers` are the `findings` that no `[[verify.ignore]]` accepts.
+    pub(crate) fn new(findings: &[Finding], leftovers: Vec<Finding>) -> Self {
+        let place = |f: &Finding| Place::new(&f.path, &f.field, &f.value);
+        let mut accepted: BTreeSet<Place> = findings.iter().map(place).collect();
+        for finding in &leftovers {
+            accepted.remove(&place(finding));
+        }
+        Self {
+            leftovers,
+            accepted,
+        }
+    }
+
+    fn accepts(&self, leak: &Leak) -> bool {
         self.accepted
             .contains(&Place::new(&leak.path, &leak.field, &leak.value))
     }
