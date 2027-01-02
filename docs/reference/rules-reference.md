@@ -252,16 +252,17 @@ differ. Uncommitted changes are allowed, and a program that is not installed giv
 
 `press verify` prints a `not verified` line for everything it skipped. With `--json`, the same information is in these keys:
 
-| Key                      | Meaning                                                                                   |
-| ------------------------ | ----------------------------------------------------------------------------------------- |
-| `exempt`                 | Files that were not searched because a command rebuilds them.                             |
-| `commands_not_run`       | The `[[edit]]` and `[[regenerate]]` rules, whose commands never run.                      |
-| `ignored_paths`          | Each `verify_ignore` name that matched, and how many files it hides.                      |
-| `missing_programs`       | Programs that `press rebrand` needs and this computer does not have.                      |
-| `unavailable_submodules` | Git submodules, whose files are never searched. Their paths must not contain an old name. |
-| `rules_checked`          | `true` when the rules were checked. Absent if the check stopped earlier.                  |
-| `rule_problems`          | Why `press rebrand` would refuse the rules. Present only in that case.                    |
-| `name_shapes`            | Whether `press rebrand` accepts one word for every name, and unrelated names.             |
+| Key                      | Meaning                                                                                      |
+| ------------------------ | -------------------------------------------------------------------------------------------- |
+| `exempt`                 | Files that were not searched because a command rebuilds them.                                |
+| `commands_not_run`       | The `[[edit]]` and `[[regenerate]]` rules, whose commands never run.                         |
+| `ignored_paths`          | Each `verify_ignore` name that matched, and how many files it hides.                         |
+| `missing_programs`       | Programs that `press rebrand` needs and this computer does not have.                         |
+| `unavailable_submodules` | Git submodules, whose files are never searched. Their paths must not contain an old name.    |
+| `rules_checked`          | `true` when the rules were checked. Absent if the check stopped earlier.                     |
+| `identity_problems`      | Names in `press/press-source.toml` that do not match the project. Present only in that case. |
+| `rule_problems`          | Why `press rebrand` would refuse the rules. Present only in that case.                       |
+| `name_shapes`            | Whether `press rebrand` accepts one word for every name, and unrelated names.                |
 
 `press verify` gives the copy made-up names, which are equal where the template's own names are equal. It then tries two
 more shapes: one word for every name, and names that are unrelated. If `press rebrand` would refuse a shape,

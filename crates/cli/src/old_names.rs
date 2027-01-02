@@ -121,27 +121,38 @@ pub(crate) fn find_unreplaced(
     Ok(leaks)
 }
 
-/// Find submodules that a press would have to move, which it cannot do.
+/// Find submodules whose path the press changed in `.gitmodules`, because it cannot move them.
 pub(crate) fn find_moved_submodules(
+    target: &Path,
+    pressed: &Path,
     snapshot: &SurfaceSnapshot,
-    renamed: &BTreeMap<String, String>,
-) -> Result<Vec<Finding>> {
-    let mut findings = Vec::new();
-    for path in gitlink_path_strings(snapshot) {
-        if translate_path(&path, renamed)? != path {
-            findings.push(Finding {
-                field: "submodule".to_owned(),
-                value: path.clone(),
-                path,
-                where_kind: "filename".to_owned(),
-                line: None,
-                col: None,
-                context: String::new(),
-                note: Some("press cannot move a submodule to a path with the new name".to_owned()),
-            });
-        }
-    }
-    Ok(findings)
+) -> Vec<Finding> {
+    let listed = |root: &Path| -> BTreeSet<String> {
+        std::fs::read_to_string(root.join(".gitmodules"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .filter(|(key, _)| key.trim() == "path")
+            .map(|(_, path)| path.trim().trim_matches('"').to_owned())
+            .collect()
+    };
+    let (before, after) = (listed(target), listed(pressed));
+    gitlink_path_strings(snapshot)
+        .into_iter()
+        .filter(|path| {
+            !pressed.join(path).exists() || (before.contains(path) && !after.contains(path))
+        })
+        .map(|path| Finding {
+            field: "submodule".to_owned(),
+            value: path.clone(),
+            path,
+            where_kind: "filename".to_owned(),
+            line: None,
+            col: None,
+            context: String::new(),
+            note: Some("press cannot move a submodule to a path with the new name".to_owned()),
+        })
+        .collect()
 }
 
 /// The files and folders that the commands in the rules change, at their new paths.

@@ -5,11 +5,11 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use template_press::{
-    ApplyOptions, FsyncPolicy, Identity, OriginDecision, OwnedSandbox, RULES_REL, ReceiptData,
-    RemovalPlan, ResetRule, RuleCheckMode, Rules, SurfaceSnapshot, apply_resets,
-    apply_with_options, build_plan_with_snapshot, capture_surface_snapshot,
-    make_sandbox_with_options, removal_receipt_metadata, render_leak_report, toml_string,
-    translate_removal_plan, write_receipt,
+    ApplyOptions, FsyncPolicy, Identity, OriginDecision, OwnedSandbox, ReceiptData, RemovalPlan,
+    ResetRule, RuleCheckMode, Rules, SurfaceSnapshot, apply_resets, apply_with_options,
+    build_plan_with_snapshot, capture_surface_snapshot, make_sandbox_with_options,
+    removal_receipt_metadata, render_leak_report, toml_string, translate_removal_plan,
+    write_receipt,
 };
 
 use crate::exit::Exit;
@@ -19,7 +19,7 @@ use crate::old_names::{
 };
 use crate::rebrand_cmd::{RebrandOptions, prepare_pressed_copy, run_rebrand};
 use crate::verify_cmd::{
-    ABSENT, DISPLAY_NAME_ABSENT, PREFLIGHT_FAILED, PRESS_FAILED, restage_sandbox, run_verify,
+    ABSENT, DISPLAY_NAME_ABSENT, PREFLIGHT_FAILED, restage_sandbox, run_verify,
 };
 
 /// A planned press.
@@ -114,7 +114,7 @@ impl Rehearsal<'_> {
             .retain(|finding| !is_unfinished(&finding.path, &unfinished));
         found
             .leftovers
-            .extend(find_moved_submodules(self.snapshot, &renamed)?);
+            .extend(find_moved_submodules(self.target, &copy, self.snapshot));
         let mut message = Vec::new();
         if !found.leftovers.is_empty() {
             found.write(self.source, &mut message);
@@ -180,38 +180,36 @@ impl Rehearsal<'_> {
         let _ = run_verify(&copy, &copy, false, false, &mut Vec::new(), &mut message);
         let message = String::from_utf8_lossy(&message).into_owned();
         Ok(Some(Problem {
-            may_be_fixed: !names_collide(&json)
-                && !rules_are_broken(&json, &message)
-                && a_command_may_fix(&message, &unfinished),
+            may_be_fixed: a_command_may_fix(&json, &message, &unfinished),
             message,
         }))
     }
 }
 
 /// Whether the check failed on something that a command can still write: a new name that is nowhere
-/// yet, or the names in a manifest.
-fn a_command_may_fix(message: &str, unfinished: &BTreeSet<String>) -> bool {
-    let missing_name = message.contains(ABSENT) || message.contains(DISPLAY_NAME_ABSENT);
-    let manifest = |path: &String| {
-        ["pyproject.toml", "package.json", "Cargo.toml"]
-            .iter()
-            .any(|name| path.rsplit('/').next() == Some(name))
-    };
-    (missing_name && !unfinished.is_empty()) || unfinished.iter().any(manifest)
+/// yet, or a manifest. Nothing else can be fixed, because commands may change only declared files.
+fn a_command_may_fix(json: &[u8], message: &str, unfinished: &BTreeSet<String>) -> bool {
+    let manifests: Vec<&String> = unfinished
+        .iter()
+        .filter(|path| {
+            ["pyproject.toml", "package.json", "Cargo.toml"]
+                .iter()
+                .any(|name| path.rsplit('/').next() == Some(name))
+        })
+        .collect();
+    let identity_problem = serde_json::from_slice::<serde_json::Value>(json)
+        .is_ok_and(|data| !data["identity_problems"].is_null());
+    if identity_problem {
+        let missing_name = message.contains(ABSENT) || message.contains(DISPLAY_NAME_ABSENT);
+        return !manifests.is_empty() || (missing_name && !unfinished.is_empty());
+    }
+    message.contains(PREFLIGHT_FAILED) && manifests.iter().any(|path| message.contains(*path))
 }
 
 /// Whether `press verify --json` failed because the template does not allow equal names.
 fn names_collide(json: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Value>(json)
         .is_ok_and(|data| !data["equal_fields_collision"].is_null())
-}
-
-/// Whether `press verify --json` failed because of the rules, which no command changes.
-fn rules_are_broken(json: &[u8], message: &str) -> bool {
-    message.contains(PRESS_FAILED)
-        || message.contains(&format!("{PREFLIGHT_FAILED}{RULES_REL}"))
-        || serde_json::from_slice::<serde_json::Value>(json)
-            .is_ok_and(|data| !data["rule_problems"].is_null())
 }
 
 /// Whether the findings of a failed `press verify --json` are all in `unfinished` files.
