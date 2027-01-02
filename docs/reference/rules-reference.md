@@ -319,8 +319,9 @@ Before it writes anything, `press` searches the planned result for text that sti
 | `press rebrand`, in any file | A warning. It is a setup instruction, and a finished project does not run it.     |
 | The file of an `[[edit]]`    | Listed as "may remain", because the command may still remove the text.            |
 
-Files that a command changes are searched again after all commands have run. `press verify` runs no commands, so it can
-pass although this second search fails. See [When `press verify` passes and `press rebrand` fails](#when-press-verify-passes-and-press-rebrand-fails).
+After all commands have run, `press rebrand` searches the files of `[[edit]]` rules and the output of `[[regenerate]]` rules
+for such text again. It does not do this for other files that a command changes. `press verify` runs no commands, so it can
+pass although this search fails. See [When `press verify` passes and `press rebrand` fails](#when-press-verify-passes-and-press-rebrand-fails).
 
 If the search finds something, add the file to `files`, mark the lines, or reword them. Someone who only uses the
 template can run `press rebrand --keep-press`.
@@ -356,13 +357,23 @@ This check has limits as well:
 | The file of an `[[edit]]` rule still calls `press` after the command. Markdown files only give a warning. | Exits with `1`                      | Yes            | Yes: "these calls to press may remain"      | Remove the text, mark it, or make the command remove it. |
 | A command creates a file from `files` again.                                                              | Exits with `1`                      | Yes            | No                                          | Change the command, or take the file out of `files`.     |
 | A `[[regenerate]]` command writes a call to `press` into a file that is not Markdown.                     | Exits with `1`                      | Yes            | No. It only lists the file as not verified. | Change what the command writes.                          |
+| The file of an `[[edit]]` rule does not contain the `expect` text after the command.                      | Exits with `1`                      | Yes            | No. It only lists the command as not run.   | Correct the command or the `expect` text.                |
 | A command needs a file from `files`, and an argument contains only its name or a Python module.           | Exits with `1` if the command fails | Yes            | Yes: "may need"                             | Take the file out of `files`, or change the command.     |
 | A command needs a file from `files`, but builds its name while it runs.                                   | Exits with `1` if the command fails | Yes            | No                                          | Take the file out of `files`.                            |
 | Git does not track a file from `files` or `blocks`.                                                       | Exits with `2`                      | No             | No                                          | Commit the file.                                         |
 | A file from `files` or `blocks` has uncommitted changes.                                                  | Exits with `2`                      | No             | No                                          | Commit or undo the changes.                              |
 
-If files were changed, there is no receipt, and `press` prints the Git command that restores the repository. Other cases
-may exist. To be sure, press a copy of your template in CI.
+Other cases may exist. To be sure, press a copy of your template in CI.
+
+If files were changed, there is no receipt. `press` usually prints the command that restores the repository. It does not print
+it if a `[[regenerate]]` command fails or its output is refused. You can then run the same command yourself, with the path of your repository:
+
+```bash
+git -C ./my-project checkout -- . && git -C ./my-project clean -fd
+```
+
+**This also discards your own work.** It undoes every change that is not staged or committed, and deletes every untracked file
+and folder that Git does not ignore. Save what you need first.
 
 ### Afterward
 
