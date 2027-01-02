@@ -6,21 +6,27 @@
 ### Features
 
 * check rules and list skipped work in verify ([ba908d6](https://github.com/smorinlabs/template-press-rs/commit/ba908d61012784c5c4695a75ea7c997c1e6fc0fc))
-* refuse names that cannot work before writing ([71c0685](https://github.com/smorinlabs/template-press-rs/commit/71c0685c392583d0f1c50c2deea6b5fc6f78653c))
 * refuse names that cannot work before writing ([601da50](https://github.com/smorinlabs/template-press-rs/commit/601da50a501b90fd3cf85acaa2e376738b19fc21))
 
 
 ### Bug Fixes
 
-* check the target of a link for replaced text ([4c193dc](https://github.com/smorinlabs/template-press-rs/commit/4c193dca19ea3d09b503d082cfd0c2b507b4e3a3))
-* check the target of a link for replaced text ([0f086d9](https://github.com/smorinlabs/template-press-rs/commit/0f086d9e80a500f67d24a1218a75ec5efc526064))
+* accept new names with an npm scope ([e264490](https://github.com/smorinlabs/template-press-rs/commit/e26449063d6b57905bbf0c428ff8edb3d020f9c4))
+* accept replaced text only where its rule writes ([678783a](https://github.com/smorinlabs/template-press-rs/commit/678783aa1c1eb73a6ea6582b812e6dfd70bb26de))
+* accept rule files not yet added to Git ([e95e002](https://github.com/smorinlabs/template-press-rs/commit/e95e00226728c6f945b179b6c93fe7532690402a))
 * check the target of a link for replaced text ([b5606ef](https://github.com/smorinlabs/template-press-rs/commit/b5606ef28beec84f687f79a7a6fb40731bf105e8))
+* close three gaps in the old name search ([deed1f7](https://github.com/smorinlabs/template-press-rs/commit/deed1f7c5629a63c9051e458c7d0fb0288d8b393))
 * judge the trial press more exactly ([65c71cc](https://github.com/smorinlabs/template-press-rs/commit/65c71ccc518e38862dd6b13ef3741ca0d4a2b116))
-* never accept replaced text in an outside link ([b25bc8b](https://github.com/smorinlabs/template-press-rs/commit/b25bc8b9e1528de3486110adbed1b5a11ff8c704))
-* never accept replaced text in an outside link ([dc94f6d](https://github.com/smorinlabs/template-press-rs/commit/dc94f6dd6a16df8497151a722e6d704d2c0e36b7))
+* list skipped files with --quiet and renames ([41c9773](https://github.com/smorinlabs/template-press-rs/commit/41c9773824181e0934362813d90c98f1c01bc4d5))
 * never accept replaced text in an outside link ([21ea17d](https://github.com/smorinlabs/template-press-rs/commit/21ea17d7a38f0141d0fd00bb83c6312f9df023c9))
 * say when the folder blocks every new name ([12c9843](https://github.com/smorinlabs/template-press-rs/commit/12c98434726601d2a32325b5af581877419a9b26))
 * search pressed projects for the old names ([11f6b53](https://github.com/smorinlabs/template-press-rs/commit/11f6b5343ce8cbc73158f8cc97824866cb3f3560))
+
+
+### Documentation
+
+* audit what press verify checks and misses ([ba52ffc](https://github.com/smorinlabs/template-press-rs/commit/ba52ffccdac541f69a542d781e487b4196e71e8f))
+* correct the press verify audit after review ([91971aa](https://github.com/smorinlabs/template-press-rs/commit/91971aa70fd5400bb89c0b1b004d5a6e291d38dd))
 
 ## [7.0.2](https://github.com/smorinlabs/template-press-rs/compare/v7.0.1...v7.0.2) (2027-01-01)
 
