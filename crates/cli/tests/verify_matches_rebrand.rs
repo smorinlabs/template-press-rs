@@ -819,41 +819,66 @@ fn rebrand_names_the_files_that_its_last_check_skipped() {
     }
 }
 
-/// Every relation between the new names, with longer names in every place that `press` rewrites.
-#[test]
-fn related_names_work_in_every_place() {
+/// Press a template with longer names in every place that `press` rewrites. The tests below cover every
+/// relation between the new names. Each case is a test of its own, because it runs `press` three times.
+fn check_names_in_every_place(package: &str, repo: &str, app: &str, cli: &str) {
     let text = "acme-widget-core acme_widget_core @acme-labs/acme-widget @acme-labs/acme-widget-ui\n\
                 acme-ctl acme_ctl ACME_CTL ACME_CTL_LOG_LEVEL acme-widget.config acme-widget/core\n\
                 https://github.com/acme-labs/acme-widget/issues \"acme-ctl\" 'acme_ctl_x'\n";
-    for (package, repo, app, cli) in [
-        ("zephyr", "zephyr", "zephyr", "zephyr"),
-        ("orbit_tools", "orbit-tools", "orbit", "orbit"),
-        ("orbit_tools", "orbit-tools", "orbit_tools", "orbit-tools"),
-        ("orbit", "orbit", "orbit_tools", "orbit-tools"),
-        ("orbit_tools", "tools", "orbit", "tools"),
-        ("alpha_beta", "gamma-delta", "epsilon", "zeta"),
-        ("orbit", "my-orbit", "orbit_cli", "orbit"),
-    ] {
-        let template = Template::node(&[
-            ("docs/all.md", text.as_bytes()),
-            ("lib/acme-widget-core.js", b"// file\n"),
-            ("packages/acme-widget-ui/index.js", b"// folder\n"),
-            ("packages/@acme/acme-widget/index.js", b"// scoped folder\n"),
-        ]);
-        #[cfg(unix)]
-        std::os::unix::fs::symlink("lib/acme-widget-core.js", template.repo.join("link.js"))
-            .expect("symlink");
-        template.commit();
-        let case = format!("{package} {repo} {app} {cli}");
-        let verify = template.verify(&[]);
-        assert_eq!(verify.exit, Exit::Success, "{case}: {}", verify.all());
-        let mut names = answers(package, repo, app);
-        names.push(("cli_name", cli));
-        let out = template.rebrand(&names, &[]);
-        assert_eq!(out.exit, Exit::Success, "{case}: {}", out.all());
-        let after = template.verify_as_new_project("janedev", repo);
-        assert_eq!(after.exit, Exit::Success, "{case}: {}", after.all());
-    }
+    let template = Template::node(&[
+        ("docs/all.md", text.as_bytes()),
+        ("lib/acme-widget-core.js", b"// file\n"),
+        ("packages/acme-widget-ui/index.js", b"// folder\n"),
+        ("packages/@acme/acme-widget/index.js", b"// scoped folder\n"),
+    ]);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("lib/acme-widget-core.js", template.repo.join("link.js"))
+        .expect("symlink");
+    template.commit();
+    let case = format!("{package} {repo} {app} {cli}");
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{case}: {}", verify.all());
+    let mut names = answers(package, repo, app);
+    names.push(("cli_name", cli));
+    let out = template.rebrand(&names, &[]);
+    assert_eq!(out.exit, Exit::Success, "{case}: {}", out.all());
+    let after = template.verify_as_new_project("janedev", repo);
+    assert_eq!(after.exit, Exit::Success, "{case}: {}", after.all());
+}
+
+#[test]
+fn one_new_name_works_in_every_place() {
+    check_names_in_every_place("zephyr", "zephyr", "zephyr", "zephyr");
+}
+
+#[test]
+fn a_short_command_name_works_in_every_place() {
+    check_names_in_every_place("orbit_tools", "orbit-tools", "orbit", "orbit");
+}
+
+#[test]
+fn an_app_name_equal_to_the_package_works_in_every_place() {
+    check_names_in_every_place("orbit_tools", "orbit-tools", "orbit_tools", "orbit-tools");
+}
+
+#[test]
+fn a_command_name_longer_than_the_package_works_in_every_place() {
+    check_names_in_every_place("orbit", "orbit", "orbit_tools", "orbit-tools");
+}
+
+#[test]
+fn a_command_name_equal_to_the_repository_works_in_every_place() {
+    check_names_in_every_place("orbit_tools", "tools", "orbit", "tools");
+}
+
+#[test]
+fn unrelated_names_work_in_every_place() {
+    check_names_in_every_place("alpha_beta", "gamma-delta", "epsilon", "zeta");
+}
+
+#[test]
+fn a_repository_name_that_contains_the_package_works_in_every_place() {
+    check_names_in_every_place("orbit", "my-orbit", "orbit_cli", "orbit");
 }
 
 fn utf16(text: &str, unit: fn(u16) -> [u8; 2]) -> Vec<u8> {
