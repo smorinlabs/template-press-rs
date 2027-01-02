@@ -162,6 +162,11 @@ A rebuilt `file` must be listed in `extra_exclude_files`, unless it is one of th
 rewritten. A `dir` is deleted and rebuilt, and needs no such entry. The command must not change anything
 else in the repository.
 
+If a folder follows the package name, write `dir = "generated/{package_name}"`. A literal path such as
+`generated/acme_widget` would keep the old package name in every generated file path. When the final scan
+would reject that name, `press verify` flags the rule and `press rebrand` stops before writing. A project
+that keeps its package name can still use the literal path.
+
 `press verify` never runs these commands, or those of `[[edit]]`. It lists each one as not verified, so a wrong
 `expect` or a failing command shows up only in a real press. It also skips `uv.lock`, `bun.lock`,
 `package-lock.json`, and `pnpm-lock.yaml` when a rule rebuilds them.

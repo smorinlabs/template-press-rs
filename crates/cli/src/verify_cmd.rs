@@ -36,6 +36,7 @@ use tracing::subscriber::{NoSubscriber, with_default};
 use crate::exit::Exit;
 use crate::old_names::{
     OldNames, files_that_commands_change, find_moved_submodules, find_unreplaced, is_unfinished,
+    stale_generated_folders,
 };
 use crate::rebrand_cmd::preflight_directory_receipt;
 use crate::rehearsal::dry_run_problem;
@@ -876,16 +877,17 @@ fn check(
             Some(&source_snapshot),
         )?;
         validate_removal_conflicts(&rules, &removal_plan, &sandbox_plan.renames)?;
+        let scan_ctx = ScanContext {
+            source: &source,
+            dest: &synth,
+            rules: &rules,
+            renames: &sandbox_plan.renames,
+            rendered_rules: Some(&sandbox_plan.rendered_rules),
+            table: sandbox_plan.table.as_ref(),
+        };
         let checks = check_rules(
             &target,
-            &ScanContext {
-                source: &source,
-                dest: &synth,
-                rules: &rules,
-                renames: &sandbox_plan.renames,
-                rendered_rules: Some(&sandbox_plan.rendered_rules),
-                table: sandbox_plan.table.as_ref(),
-            },
+            &scan_ctx,
             &effective_rules,
             &removal_plan,
             &prior_removed.keys().cloned().collect(),
@@ -896,6 +898,7 @@ fn check(
         rule_problems.extend(checks.problems);
         // A project that `press` made keeps its names, and a press that keeps them works.
         if !pressed {
+            rule_problems.extend(stale_generated_folders(&scan_ctx)?);
             rule_problems.extend(outdated_rule_paths(
                 &load_selected_rules(&target, None)?.rules,
                 &rules,
