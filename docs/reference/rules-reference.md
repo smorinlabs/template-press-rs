@@ -310,15 +310,17 @@ Before it writes anything, `press` searches the planned result for text that sti
 - `template-press` in files that list dependencies: `pyproject.toml`, `package.json`, `Cargo.toml`, `mise.toml`,
   `.flox/env/manifest.toml`, `requirements*.txt`, `requirements*.in`, and lockfiles
 
-| Where the text is            | What happens                                                                           |
-| ---------------------------- | -------------------------------------------------------------------------------------- |
-| Any file except Markdown     | `press rebrand` exits with `2` and writes nothing. `press verify` exits with `1`.      |
-| Markdown                     | A warning, with the number of lines in each file. An old sentence breaks nothing.      |
-| `press rebrand`, in any file | A warning. It is a setup instruction, and a finished project does not run it.          |
-| The file of an `[[edit]]`    | Listed as "may remain". If it is still there after the command, `press rebrand` fails. |
+| Where the text is            | What happens                                                                      |
+| ---------------------------- | --------------------------------------------------------------------------------- |
+| Any file except Markdown     | `press rebrand` exits with `2` and writes nothing. `press verify` exits with `1`. |
+| Markdown                     | A warning, with the number of lines in each file. An old sentence breaks nothing. |
+| `press rebrand`, in any file | A warning. It is a setup instruction, and a finished project does not run it.     |
+| The file of an `[[edit]]`    | Listed as "may remain". See below.                                                |
 
-The file of a `[[regenerate]]` rule is searched only after its command has run. `press verify` runs no commands, so it
-cannot check these files.
+A command may still change the file of an `[[edit]]` rule, so `press verify` passes and only warns about it. If the text is still
+there after the command, `press rebrand` exits with `1`, **after it has changed files**. Do not leave a "may remain" warning
+unless your command removes that text. The file of a `[[regenerate]]` rule is searched only after its command has run, and
+`press verify` cannot check it.
 
 If the search finds something, add the file to `files`, mark the lines, or reword them. Someone who only uses the
 template can run `press rebrand --keep-press`.

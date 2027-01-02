@@ -201,7 +201,8 @@ verified: no identity leftovers. receipt: ./orbit-tools/press/press-receipt.toml
 **5. Review and commit.** Open the new project with `cd orbit-tools`. Check `git diff`, run your
 tests, then commit, including the new `press/` folder. It holds the project's current names and the receipt.
 
-`press` removes its own rules from the new project, because most projects are not templates. Add `--keep-press` to the
+If the template has rules in `press/press-rules.toml`, `press` removes them from the new project, because most projects
+are not templates. Add `--keep-press` to the
 command if yours will be one.
 
 If you cloned the template, also point `origin` at the new repository, from inside that folder:

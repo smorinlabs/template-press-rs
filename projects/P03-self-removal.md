@@ -72,9 +72,36 @@ The same results held for all four:
 
 "Change the acceptance test" means that the test that presses a copy must no longer expect `press verify` to work there.
 
+The complete tables:
+
+`py-launch-blueprint`:
+
+- `files`: `.github/workflows/press-verify.yml`, `tests/meta/test_press_platform.py`
+- `blocks`: `AGENTS.md`, `Justfile`, `docs/PROJECT_SETUP.md`, `docs/source/about/design_decisions.md`, `docs/source/tasks/using_ci_cd.md`, `docs/source/web/index.md`, `lefthook.yml`, `llms.txt`, `pyproject.toml`, `tests/meta/test_ci_change_detection.py`, `tests/meta/test_pre_push_hook.py`
+
+`rs-launch-blueprint`:
+
+- `files`: `.github/workflows/press-verify.yml`, `press/requirements.in`, `press/requirements.txt`, `tests/contracts/press_verify.rs`
+- `blocks`: `.github/workflows/ci.yml`, `Justfile`, `docs/PROJECT_SETUP.md`, `docs/tasks/ci-cd-and-security.md`, `lychee.toml`, `scripts/remove_web_crate.py`, `scripts/test_remove_web_crate.py`, `tests/contracts/community_contract.rs`, `tests/contracts/docs_contract.rs`, `tests/contracts/main.rs`
+
+`ts-launch-blueprint`:
+
+- `files`: `.github/workflows/press-verify.yml`, `press/press-answers.example.toml`, `tests/press-rules.test.ts`
+- `blocks`: `.flox/env/manifest.toml`, `AGENTS.md`, `Justfile`, `docs/PROJECT_SETUP.md`, `docs/tasks/setting-up-development.md`, `docs/tasks/using-ci-cd.md`, `lefthook.yml`, `mise.toml`, `scripts/test-changed.mjs`, `tests/repo-hygiene.test.ts`
+
+`mcp-launch-blueprint`:
+
+- `files`: `press/press-answers.example.toml`
+- `blocks`: `.github/dependabot.yml`, `.github/workflows/ci.yml`, `Justfile`, `README.md`
+
 ### Before the release
 
-- The blueprints use `template-press@latest` in their own checks. Their checks fail, and they cannot make new projects, from the
+- During the trials, `main` moved in three blueprints: `py` to `fa20eb8`, `rs` to `f03365fd`, and `ts` to `ca99fe5`. The prepared
+  changes conflict with these commits and need a rebase. The newer commits were not tried.
+- At those newer commits, the blueprints use `template-press@latest` in their own checks. Their checks fail, and they cannot make new projects, from the
   moment 8.0.0 is published until their pull requests are merged. Those pull requests cannot pass before the release, because
   earlier versions refuse the `[self_remove]` table.
 - Places that name a version, such as lockfiles and `press/requirements.txt`, need 8.0.0 in the same pull request.
+- **Open decision:** if an `[[edit]]` target still calls `press` after its command, `press verify` passes with a warning, but
+  `press rebrand` fails after it has changed files. A copy of `py-launch-blueprint` with one such comment in `pyproject.toml` showed
+  this. It follows the design, but not the rule that `press rebrand` must work whenever `press verify` passes.
