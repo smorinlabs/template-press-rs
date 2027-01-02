@@ -121,6 +121,24 @@ Give exactly one of `file` or `dir`, and a `reason`. Patterns such as `*` are no
 be committed to Git and have no uncommitted changes, even with `--allow-dirty`. For a folder, `press`
 deletes the files that Git tracks and then any folder left empty.
 
+`press` deletes the files before it runs any command. Both `press verify` and `press rebrand` refuse a command if an
+argument is the path of such a file, or if a simple `sh -c` script surely fails without it. Examples are
+`cat docs/notes.md` and `cd docs && cat notes.md`. A link to the file counts too. If a command only may need the file,
+both print a warning. Examples are `if` and `||`, file patterns such as `docs/*.md`, variables such as `docs/$NAME.md`,
+options such as `--exclude=docs`, and everything after another program, such as `npm run build && node dist/cli.js`.
+
+The same applies to `[self_remove] files`. Those files may also not come back, so both commands refuse a script that
+surely writes one, and print a warning if it may write one.
+
+`press` does not find a path that is joined to a short option, such as `-fdocs/notes.md`. Write `-f docs/notes.md`.
+
+A rule may delete a crate of a Cargo workspace if a pattern in `members`, such as `crates/*`, still matches another
+crate. Both commands refuse the rules if `members`, `default-members`, or a path dependency names the deleted crate, or
+if the pattern matches nothing any more, because Cargo could not load the new project. If an `[[edit]]` or
+`[[regenerate]]` command changes that `Cargo.toml`, both only print a warning, because `press verify` runs no commands.
+If the command does not remove the entry, `press rebrand` fails. The same applies to crates in `[self_remove] files`,
+where a block can also remove the entry.
+
 ## `[[edit]]`
 
 ```toml
@@ -461,6 +479,8 @@ contains a name that `press` replaces, because the rule would not find the file 
 | `rule_problems`          | Why `press rebrand` would refuse the rules. Present only in that case.                                                                                                     |
 | `leftover_calls`         | Text that still needs a removed `press`: `path`, `line`, `text`, and `kind`, which is `blocking`, `warning`, or `may_remain`. Present only if there is some.               |
 | `command_warnings`       | Commands that may need a removed file: `rule`, `file`, `argument`, and `listed_file`. Present only if there are some.                                                      |
+| `name_warnings`          | Names that a new project has only if a command writes them. Present only in that case.                                                                                     |
+| `warnings`               | Problems with deleted Cargo crates that a command may still fix. Present only in that case.                                                                                |
 | `after_removal`          | Why the template fails the check without its `[self_remove]` files and blocks. Without `--json`, this is printed after `after removing press:`. Present only in that case. |
 | `name_shapes`            | Whether `press rebrand` accepts one word for every name, and unrelated names.                                                                                              |
 
@@ -472,6 +492,13 @@ or when the template declares `cargo_names`.
 
 If `press` removes itself from new projects, `press verify` checks the template twice: first with every file, as
 `--keep-press` leaves it, and then without the files and blocks that [`[self_remove]`](#self_remove) lists.
+
+A `[[verify.ignore]]` entry may accept a name in a file that `[[regenerate]]` builds. If the new project has that name
+nowhere else, for example because `[self_remove]`, `[[remove]]`, or `[[reset]]` takes away the other places,
+`press verify` prints a warning and still passes. `press rebrand` fails if the command does not write the new name.
+
+If Git tracks a file that an ignore rule matches, and `press` renames that file, `press verify` passes but
+`press rebrand` fails. Delete the ignore rule, or add an exception such as `!/src/` for the file.
 
 A pass also does not prove that `press rebrand` works. See
 [When `press verify` passes and `press rebrand` fails](#when-press-verify-passes-and-press-rebrand-fails).
