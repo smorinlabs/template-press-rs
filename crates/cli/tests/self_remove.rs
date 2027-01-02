@@ -2078,6 +2078,8 @@ fn a_press_file_that_changes_during_the_run_is_kept() {
         let expected = format!("{file}: changed while press was running");
         assert!(out.stderr.contains(&expected), "{}", out.stderr);
         assert!(out.stderr.contains("Save them first"), "{}", out.stderr);
+        let advice = "If a command of the template changes them";
+        assert!(out.stderr.contains(advice), "{}", out.stderr);
     }
 }
 
@@ -2215,4 +2217,37 @@ fn verify_says_nothing_about_changed_rules_or_the_remove_option() {
     check(&project.run("verify", &[]), Exit::Success);
     let out = project.press(&["--remove-press"]);
     project.refuses_without_writing(&out, Exit::Usage, "Makefile:2: press verify");
+}
+
+#[test]
+fn a_removed_file_that_is_a_folder_needs_dir() {
+    let project = Project::plain();
+    project.write("tools/gate.sh", "true\n");
+    project.rules("[[remove]]\nfile = \"tools\"\nreason = \"template only\"\n");
+    project.commit();
+    let out = project.run("verify", &[]);
+    let advice = "remove target tools: is a folder. Write dir = \"tools\" instead of file";
+    project.refuses_without_writing(&out, Exit::Usage, advice);
+}
+
+/// `press` puts its rules file back, so it must say that an edit is lost.
+#[test]
+fn a_restored_rules_file_is_named() {
+    for exit in ["", " && exit 1"] {
+        let project = Project::plain();
+        project.write("out.txt", "old\n");
+        let command = shell_cmd_toml(
+            &format!("echo new > out.txt && echo '# mine' >> press/press-rules.toml{exit}"),
+            &format!("echo new> out.txt && echo # mine>> press\\press-rules.toml{exit}"),
+        );
+        let rules =
+            format!("[[edit]]\nfile = \"out.txt\"\nexpect = \"new\"\ncommand = {command}\n");
+        project.rules(&rules);
+        project.commit();
+        let out = project.press(&[]);
+        check(&out, Exit::Runtime);
+        assert_eq!(project.read(RULES), rules);
+        let lost = "Changes to them during the run are lost:\n  press/press-rules.toml\n";
+        assert!(out.stderr.contains(lost), "{}", out.stderr);
+    }
 }

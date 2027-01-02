@@ -553,6 +553,9 @@ the same pull request.
 A template without `press/press-rules.toml` is refused too if it still calls `press`. Create that file with a
 `[self_remove]` table. With `enabled = false` in it, or with `press rebrand --keep-press`, the calls may stay.
 
+A command may not change a stub, for example by formatting the whole repository. `press rebrand` then fails after it has
+changed files, and writes no receipt. Exclude `press/stubs/` and every other stub file from such a command.
+
 If your template runs the latest version, for example with `template-press@latest`, its checks fail as soon as 8.0.0 is
 published, and `press rebrand` refuses to make a project. To avoid that, limit the version first, for example with
 `template-press<8`. Remove the limit in the pull request that adds the table.

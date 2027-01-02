@@ -123,6 +123,41 @@ fn report_control_restore_problems(problems: &[String], stderr: &mut dyn Write) 
     }
 }
 
+/// What [`restore_controls`] did.
+#[derive(Default)]
+struct RestoredControls {
+    /// The files that had changed and have their old content again.
+    discarded: Vec<String>,
+    problems: Vec<String>,
+}
+
+fn restore_controls(
+    target: &Path,
+    snapshot: &BTreeMap<String, Option<Vec<u8>>>,
+) -> RestoredControls {
+    let is_changed =
+        |(rel, old): &(&String, &Option<Vec<u8>>)| std::fs::read(target.join(rel)).ok() != **old;
+    let changed: Vec<_> = snapshot.iter().filter(is_changed).collect();
+    let problems = restore_control_files(target, snapshot);
+    let discarded = changed.into_iter().filter(|entry| !is_changed(entry));
+    RestoredControls {
+        discarded: discarded.map(|(rel, _)| rel.clone()).collect(),
+        problems,
+    }
+}
+
+fn report_restored_controls(restored: &RestoredControls, stderr: &mut dyn Write) {
+    if !restored.discarded.is_empty() {
+        let _ = writeln!(
+            stderr,
+            "press put these files back as they were before the commands. Changes to them during \
+             the run are lost:\n  {}",
+            restored.discarded.join("\n  ")
+        );
+    }
+    report_control_restore_problems(&restored.problems, stderr);
+}
+
 fn empty_dir_paths(findings: &[(String, String)]) -> Vec<String> {
     let mut dirs: Vec<String> = findings
         .iter()
@@ -1170,7 +1205,7 @@ fn run_press_apply(
 
         let failed_edits = execute_edits(target, edit_plans, &scan_ctx, &mut report)?;
         if !failed_edits.is_empty() {
-            let restore_problems = restore_control_files(target, &control_snapshot);
+            let restored = restore_controls(target, &control_snapshot);
             let _ = writeln!(
                 stderr,
                 "error: declared edit failed for {} \u{2014} the file did not reach the state its \
@@ -1179,7 +1214,7 @@ fn run_press_apply(
                 failed_edits.join(", "),
                 partial_rewrite_restore_hint(target)
             );
-            report_control_restore_problems(&restore_problems, stderr);
+            report_restored_controls(&restored, stderr);
             if !report.skipped.is_empty() {
                 let _ = writeln!(stderr, "skipped (review):");
                 for entry in &report.skipped {
@@ -1192,13 +1227,13 @@ fn run_press_apply(
 
         let failed_locks = execute_regenerations(target, regen_plans, &scan_ctx, &mut report)?;
         if !failed_locks.is_empty() {
-            let restore_problems = restore_control_files(target, &control_snapshot);
+            let restored = restore_controls(target, &control_snapshot);
             let _ = writeln!(
                 stderr,
                 "error: regeneration of {} failed. No receipt written. Review the output before retrying.",
                 failed_locks.join(", ")
             );
-            report_control_restore_problems(&restore_problems, stderr);
+            report_restored_controls(&restored, stderr);
             if !report.skipped.is_empty() {
                 let _ = writeln!(stderr, "skipped (review):");
                 for entry in &report.skipped {
@@ -1231,7 +1266,7 @@ fn run_press_apply(
                 }
             }
             if !post_problems.is_empty() {
-                let restore_problems = restore_control_files(target, &control_snapshot);
+                let restored = restore_controls(target, &control_snapshot);
                 let _ = writeln!(
                     stderr,
                     "error: post-regeneration validation failed \u{2014} no receipt written:"
@@ -1239,7 +1274,7 @@ fn run_press_apply(
                 for problem in &post_problems {
                     let _ = writeln!(stderr, "  {problem}");
                 }
-                report_control_restore_problems(&restore_problems, stderr);
+                report_restored_controls(&restored, stderr);
                 let _ = writeln!(stderr, "{}", partial_rewrite_restore_hint(target));
                 let _ = writeln!(stderr, "{}", report.render());
                 return Ok(Exit::Runtime);
@@ -1362,7 +1397,9 @@ fn run_press_apply(
                 self_removal::write_changed_files(&changed, stderr);
                 let _ = writeln!(
                     stderr,
-                    "No receipt written. Save them first if you need them, because the next \
+                    "No receipt written. If a command of the template changes them, change that \
+                     command: it may not change a stub, and the next run would fail too. \
+                     Otherwise, press again. Save them first if you need them, because the next \
                      command replaces them. {}",
                     partial_rewrite_restore_hint(target)
                 );
@@ -1401,10 +1438,10 @@ fn run_press_apply(
     match run_body() {
         Ok(exit) => exit,
         Err(err) => {
-            let restore_problems = if restore_controls_on_error {
-                restore_control_files(target, &control_snapshot)
+            let restored = if restore_controls_on_error {
+                restore_controls(target, &control_snapshot)
             } else {
-                Vec::new()
+                RestoredControls::default()
             };
             if let Some(closure) = extract_closure_refusal(&err) {
                 let msg = err.to_string();
@@ -1425,7 +1462,7 @@ fn run_press_apply(
                 }
                 let _ = writeln!(stderr, "{message}");
             }
-            report_control_restore_problems(&restore_problems, stderr);
+            report_restored_controls(&restored, stderr);
             Exit::Runtime
         }
     }

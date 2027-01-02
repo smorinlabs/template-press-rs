@@ -1201,7 +1201,12 @@ pub fn check_remove_targets(
         }
         if !tracked.contains(&rule.file) {
             if path.is_dir() {
-                problems.push(format!("{prefix}is a folder. List each file in it"));
+                let advice = if by_press {
+                    "List each file in it".to_owned()
+                } else {
+                    format!("Write dir = \"{}\" instead of file", rule.file)
+                };
+                problems.push(format!("{prefix}is a folder. {advice}"));
                 continue;
             }
             let mut folders = path.ancestors().skip(1).take_while(|dir| *dir != target);
