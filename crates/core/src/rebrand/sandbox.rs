@@ -9,8 +9,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::engine::{PathEntryKind, copy_paths, copy_paths_from_snapshot};
-use super::inventory::{SurfaceSnapshot, repository_ignore_rules};
+use super::engine::{PathEntryKind, copy_paths_from_snapshot};
+use super::inventory::{SurfaceSnapshot, capture_surface_snapshot, repository_ignore_rules};
 use super::press_config::assert_control_real;
 use super::safety::{
     DirFdCache, FsyncPolicy, SafeRelPath, SafetyError, git_hardening_args, parallel_worker_count,
@@ -108,9 +108,9 @@ fn copy_executable_bit(from: &Path, to: &Path) -> Result<(), SafetyError> {
     Ok(())
 }
 
-/// Git must ignore the same files in the copy as in `target`.
-fn copy_ignore_rules(target: &Path, sandbox: &Path) -> Result<(), SafetyError> {
-    let rules = repository_ignore_rules(target)?;
+/// Git must ignore the same files in the copy as in the original.
+fn copy_ignore_rules(original: &SurfaceSnapshot, sandbox: &Path) -> Result<(), SafetyError> {
+    let rules = repository_ignore_rules(original)?;
     let info = sandbox.join(".git/info");
     std::fs::create_dir_all(&info)
         .and_then(|()| std::fs::write(info.join("exclude"), rules))
@@ -154,10 +154,15 @@ pub fn make_sandbox_with_options(
     let src_cache = DirFdCache::open(target)?;
     let dst_cache = DirFdCache::open(&sandbox)?;
 
-    let entries = match snapshot {
-        Some(snap) => copy_paths_from_snapshot(snap),
-        None => copy_paths(target)?,
+    let owned;
+    let snapshot = match snapshot {
+        Some(snap) => snap,
+        None => {
+            owned = capture_surface_snapshot(target)?;
+            &owned
+        }
     };
+    let entries = copy_paths_from_snapshot(snapshot);
     tracing::debug!(entries = entries.len(), sandbox = %sandbox.display(), "copying to a sandbox");
 
     let mut added_bytes: Vec<Vec<u8>> = Vec::with_capacity(entries.len());
@@ -237,7 +242,7 @@ pub fn make_sandbox_with_options(
 
     let env = synthetic_git_env();
     run_sandbox_git(&sandbox, &env, &["init", "-q"], None)?;
-    copy_ignore_rules(target, &sandbox)?;
+    copy_ignore_rules(snapshot, &sandbox)?;
     if !added_bytes.is_empty() {
         let mut payload = Vec::new();
         for (idx, item) in added_bytes.iter().enumerate() {

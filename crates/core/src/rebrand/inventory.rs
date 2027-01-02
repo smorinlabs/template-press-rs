@@ -1226,23 +1226,6 @@ fn repository_paths(target: &Path) -> Result<RepositoryPaths, SafetyError> {
     })
 }
 
-/// The ignore rules that the repository keeps outside its worktree, in the order Git applies them.
-///
-/// They come from the configured `core.excludesFile` and from `info/exclude`, which a linked worktree
-/// shares with its main checkout.
-pub(super) fn repository_ignore_rules(target: &Path) -> Result<Vec<u8>, SafetyError> {
-    let mut rules = Vec::new();
-    let files = [
-        core_excludes_path(target)?,
-        Some(repository_paths(target)?.info_exclude),
-    ];
-    for path in files.into_iter().flatten().filter(|path| path.is_file()) {
-        rules.extend(read_regular_nofollow(&path)?);
-        rules.push(b'\n');
-    }
-    Ok(rules)
-}
-
 fn config_source_state(target: &Path) -> Result<ConfigSourceState, SafetyError> {
     let (sources, includes, effective_sha256, has_core_excludes) = config_source_paths(target)?;
     let mut parents = BTreeSet::new();
@@ -1769,6 +1752,25 @@ pub fn core_excludes_from_snapshot(snapshot: &SurfaceSnapshot) -> Option<&Path> 
         .iter()
         .find(|v| v.origin == VisibilityOrigin::CoreExcludesFile)
         .map(|v| v.path.as_path())
+}
+
+/// The ignore rules that the repository keeps outside its worktree, in the order Git applies them.
+///
+/// They come from the configured `core.excludesFile` and from `info/exclude`, which a linked worktree
+/// shares with its main checkout.
+pub(super) fn repository_ignore_rules(snapshot: &SurfaceSnapshot) -> Result<Vec<u8>, SafetyError> {
+    let info_exclude = snapshot
+        .visibility_inputs
+        .iter()
+        .find(|v| v.origin == VisibilityOrigin::InfoExclude)
+        .map(|v| v.path.as_path());
+    let files = [core_excludes_from_snapshot(snapshot), info_exclude];
+    let mut rules = Vec::new();
+    for path in files.into_iter().flatten().filter(|path| path.is_file()) {
+        rules.extend(read_regular_nofollow(path)?);
+        rules.push(b'\n');
+    }
+    Ok(rules)
 }
 
 // Directory exclusions carry a trailing slash so siblings with a shared prefix remain visible.
