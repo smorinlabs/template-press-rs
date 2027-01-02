@@ -1189,15 +1189,36 @@ fn a_rule_that_names_a_renamed_path_is_refused_before_writing() {
 /// No command can repair a rule, so a pending one must not turn the refusal into a warning.
 #[test]
 fn a_manifest_edit_does_not_hide_a_broken_rule() {
-    let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")]).rules(&format!(
-        "[[edit]]\nfile = \"src/acme_widget/version.txt\"\ncommand = {PROGRAM}\nexpect = \"x\"\n\n\
-         [[edit]]\nfile = \"pyproject.toml\"\ncommand = {PROGRAM}\nexpect = \"project\"\n"
-    ));
-    template.commit();
-    let out = template.rebrand(&orbit(), &[]);
-    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
-    assert!(out.stderr.contains("nothing written"), "{}", out.all());
-    assert_eq!(template.status(), "");
+    let edit = |path: &str, expect: &str| {
+        format!("[[edit]]\nfile = \"{path}\"\ncommand = {PROGRAM}\nexpect = \"{expect}\"\n\n")
+    };
+    let manifest = edit("pyproject.toml", "project");
+    for rules in [
+        edit("src/acme_widget/version.txt", "x"),
+        format!(
+            "[rules]\nextra_exclude_dirs = [\"orbit_tools\"]\n\n{}",
+            edit("src/{package_name}/version.txt", "x")
+        ),
+        "[rules]\nextra_exclude_files = [\"log.txt\"]\n\n[[reset]]\nfile = \"log.txt\"\n\
+         stub_file = \"src/acme_widget/stub.txt\"\n\n"
+            .to_owned(),
+    ] {
+        let template = Template::python(&[
+            ("src/acme_widget/version.txt", b"x\n"),
+            ("src/acme_widget/stub.txt", b"new\n"),
+            ("log.txt", b"old\n"),
+        ])
+        .rules(&format!("{rules}{manifest}"));
+        template.commit();
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(out.exit, Exit::Runtime, "{rules}: {}", out.all());
+        assert!(
+            out.stderr.contains("nothing written"),
+            "{rules}: {}",
+            out.all()
+        );
+        assert_eq!(template.status(), "", "{rules}");
+    }
 }
 
 /// The press cannot move a submodule, so its path must not contain an old name.
@@ -1225,13 +1246,13 @@ fn a_submodule_path_with_an_old_name_is_refused_before_writing() {
 
 #[test]
 fn verify_json_keeps_its_details_when_it_refuses() {
-    let template = Template::python(&[]).rules("[verify]\nextra_fields = [\"error: abc\"]\n");
+    let template = Template::python(&[]).rules("[verify]\nextra_fields = [\"a\\nerror: abc\"]\n");
     template.commit();
     let out = template.verify(&["--json"]);
     let data: serde_json::Value = serde_json::from_str(&out.stdout).expect("json");
     let message = data["error"]["message"].as_str().expect("message");
     assert!(message.starts_with("preflight failed"), "{message}");
-    assert!(message.contains("'error: abc'"), "{message}");
+    assert!(message.contains("error: abc"), "{message}");
 
     for (file, rules, key) in [
         (
