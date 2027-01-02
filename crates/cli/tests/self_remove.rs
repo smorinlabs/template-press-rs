@@ -1483,13 +1483,17 @@ fn a_script_may_mention_a_listed_file() {
 #[cfg(unix)]
 #[test]
 fn a_press_that_warned_can_fail_after_writing() {
-    let command = r#"["sh", "-c", "F=t; cat tools/$F.sh > out.txt"]"#;
-    let project = with_command("regenerate", command, "tools/t.sh");
-    project.commit();
-    let out = project.press(&[]);
-    check(&out, Exit::Runtime);
-    assert_eq!(command_warnings(&out).len(), 1, "{}", out.stderr);
-    assert_ne!(project.status(), "", "the command failed after writing");
+    for command in [
+        r#"["sh", "-c", "F=t; cat tools/$F.sh > out.txt"]"#,
+        r#"["sh", "-c", "D=tools; cat \"$D\"/*.sh > out.txt"]"#,
+    ] {
+        let project = with_command("regenerate", command, "tools/t.sh");
+        project.commit();
+        let out = project.press(&[]);
+        check(&out, Exit::Runtime);
+        assert_eq!(command_warnings(&out).len(), 1, "{}", out.stderr);
+        assert_ne!(project.status(), "", "the command failed after writing");
+    }
 }
 
 #[test]

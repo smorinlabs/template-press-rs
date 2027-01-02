@@ -717,14 +717,16 @@ fn mentions(
     let is_elsewhere = |word: &Word| {
         (is_simple || script.is_none()) && names_other_file(target, word, entry, original)
     };
-    let words = words_in(&text);
-    words.iter().any(|word| {
-        may_need(word)
-            && !is_elsewhere(word)
-            && (is_reached(&word.path) || is_reached(&word.in_folder()))
-    }) || (entry.by == RemovedBy::SelfRemove && is_copied_to_folder(&words, entry))
-        || quoted_texts(&text).any(is_reached)
-        || words_in(&simple_patterns(&text)).iter().any(|word| {
+    let has_path = |text: &str| {
+        let words = words_in(text);
+        words.iter().any(|word| {
+            may_need(word)
+                && !is_elsewhere(word)
+                && (is_reached(&word.path) || is_reached(&word.in_folder()))
+        }) || (entry.by == RemovedBy::SelfRemove && is_copied_to_folder(&words, entry))
+    };
+    let has_pattern = |text: &str| {
+        words_in(text).iter().any(|word| {
             let pattern = control_alias_key(&word.in_folder());
             may_need(word)
                 && pattern.contains(['*', '?'])
@@ -735,6 +737,33 @@ fn mentions(
                         || (pattern.contains("**") && fnmatch_case(path, &pattern))
                 })
         })
+    };
+    // `"$folder"/*.sh` and `"folder"/file` are one word.
+    let joined = without_inner_quotes(&text);
+    has_path(&text)
+        || has_path(&joined)
+        || quoted_texts(&text).any(is_reached)
+        || has_pattern(&simple_patterns(&text))
+        || has_pattern(&without_inner_quotes(&simple_patterns(&joined)))
+}
+
+/// `text` without the quotes around parts that have no space. Other quotes may hold a script.
+fn without_inner_quotes(text: &str) -> String {
+    let Some(start) = text.find(['\'', '"']) else {
+        return text.to_owned();
+    };
+    let (before, quoted) = text.split_at(start);
+    let (quote, rest) = quoted.split_at(1);
+    let Some((inner, after)) = rest.split_once(quote) else {
+        return format!("{before}{quote}{}", without_inner_quotes(rest));
+    };
+    let after = without_inner_quotes(after);
+    if inner.contains(char::is_whitespace) {
+        let inner = without_inner_quotes(inner);
+        format!("{before}{quote}{inner}{quote}{after}")
+    } else {
+        format!("{before}{inner}{after}")
+    }
 }
 
 /// `cp other/file folder` may write `folder/file`.
@@ -1019,6 +1048,16 @@ mod tests {
             "for f in gen; do cat \"scripts/${f}.sh\" || exit 1; done",
             "F=scripts/gen; sh $F.sh",
             "cat scripts/$(basename gen).sh",
+            "D=scripts; cat \"$D\"/*.sh > out.txt",
+            "D=scripts; cat \"$D/gen.sh\" > out.txt",
+            "for d in scripts; do cat \"$d\"/*.sh || exit 1; done > out.txt",
+            "cat \"scripts\"/*.sh",
+            "cat 'scripts'/*.sh",
+            "cat scripts/\"gen\".*",
+            "cat \"$(echo scripts)\"/gen.sh",
+            "cat scri\"pts\"/gen.sh || true",
+            "cat 'scri'pts/gen.sh || true",
+            "bash -c 'cat \"scripts\"/*.sh'",
             "F=otes; echo a > $F; cat n$F.txt",
             "rm notes.txt",
             "FILE=notes.txt make",
