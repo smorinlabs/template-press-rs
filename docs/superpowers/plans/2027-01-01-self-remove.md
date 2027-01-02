@@ -57,14 +57,14 @@
 
 ### Task 0: Start from 7.1.0
 
-- [ ] **Step 1:** Merge `origin/main` into `feat/self-remove` once 7.1.0 is released.
+- [x] **Step 1:** Merge `origin/main` into `feat/self-remove` once 7.1.0 is released.
 - [x] **Step 2:** Compare this plan with 7.1.0. No approved behavior changes. What the tasks now build on:
   - `check_rules` in `rule_checks.rs` checks every rule for both commands. `RuleCheckMode::Press` requires committed files and `Verify` does not. It covers listed files once they are `[[remove]]` rules.
   - `Rehearsal` in `rehearsal.rs` tries the real names in a private copy before any write. It must cut blocks too, or a name found only in a block would fail after writing.
   - `press verify` tries several shapes of names with `dry_run_problem`, which calls `run_rebrand` in `Verify` mode. Those trials include self-removal, and must accept uncommitted edits.
   - `press verify` already collects `rule_problems`, exits `2` for them, and prints one JSON document.
   - This repository's CI also presses clones of the blueprints, with `scripts/press-templates.sh`.
-- [ ] **Step 3:** Run `just check` and `just coverage`. Expected: both pass. Record the coverage numbers as the starting point.
+- [x] **Step 3:** Run `just check` and `just coverage`. Both pass: 273 tests, 95.13% of lines, 95.36% of functions, 93.44% of regions.
 
 ### Task 1: Parse `[self_remove]`
 
