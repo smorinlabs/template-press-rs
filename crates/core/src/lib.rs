@@ -196,7 +196,7 @@ pub use rebrand::substitutions::{
     rewrite_file, rewrite_with_row, row_matches_scope, split_spelling, validate_reset_visibility,
 };
 #[cfg(feature = "config")]
-pub use rebrand::synthesize::synthesize_dest;
+pub use rebrand::synthesize::{synthesize_dest, synthesize_shapes};
 #[cfg(feature = "config")]
 pub use rebrand::verifier::{
     Finding, ScanOptions, attach_ignore_hints, find_absent_values,

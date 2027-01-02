@@ -30,6 +30,10 @@ and exit with code `2`.
 | `--allow-dirty`            | Allow uncommitted changes.                                                                   |
 | `--diagnostics-json`       | Print JSON when unlisted files stop a folder from being renamed.                             |
 
+Before it changes the repository, `press rebrand` tries the new names in a private copy. If old names remain there, or the
+new project would fail `press verify`, it exits with code `1` and writes nothing. `--dry-run` does the same. The commands in
+`press/press-rules.toml` do not run in the copy, so a problem that a command may still fix is only a warning.
+
 ### `press verify`
 
 | Option                  | Meaning                                            |

@@ -180,8 +180,9 @@ fn press_verify_workflow_uses_rust_press_and_hardened_actions() {
         "runs-on: ${{ vars.RUNNER_UBUNTU || 'ubuntu-latest' }}",
         "persist-credentials: false",
         "Swatinem/rust-cache@",
-        "cargo build --locked -p template-press-cli --bin press",
-        "./target/debug/press verify --target",
+        "cargo build --release --locked -p template-press-cli --bin press",
+        "./target/release/press verify --target",
+        "bash scripts/press-templates.sh target/release/press .blueprints",
     ] {
         assert!(
             wf.contains(required),
@@ -189,7 +190,7 @@ fn press_verify_workflow_uses_rust_press_and_hardened_actions() {
         );
     }
     assert!(
-        !wf.contains("astral-sh/setup-uv") && !wf.contains("press/requirements.txt"),
-        ".github/workflows/press-verify.yml must run Rust `press`, not Python uv/requirements.txt"
+        !wf.contains("uvx") && !wf.contains("press/requirements.txt"),
+        ".github/workflows/press-verify.yml must run Rust `press`, not the Python one"
     );
 }

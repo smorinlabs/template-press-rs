@@ -252,6 +252,13 @@ differ. Uncommitted changes are allowed, and a program that is not installed giv
 | `missing_programs` | Programs that `press rebrand` needs and this computer does not have.              |
 | `rules_checked`    | `false` in a project that `press` made, because its rules have already been used. |
 | `rule_problems`    | Why `press rebrand` would refuse the rules. Present only in that case.            |
+| `name_shapes`      | Whether `press rebrand` accepts one word for every name, and unrelated names.     |
+
+`press verify` gives the copy made-up names, which are equal where the template's own names are equal. It then tries two
+more shapes: one word for every name, and names that are unrelated. If `press rebrand` would refuse a shape,
+`press verify` prints a warning and still passes. If it would refuse any names, because of leftover ignored files for
+example, the warning says that instead. It does not try them in a project that `press` made, after a failure,
+or when the template declares `cargo_names`.
 
 A pass does not prove that a new project builds. To test that, press a copy, then build it and run its tests.
 

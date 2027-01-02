@@ -71,9 +71,10 @@ pub use template_press_core::{
     restore_control_files, revalidate_rename_plan, rewrite_file, rewrite_with_row,
     row_matches_scope, rule_matches_path, rule_scope_hits, scan_regenerated_output,
     scan_reset_path, scan_stub_text, selected_directory_history, shell_join,
-    snapshot_control_files, split_spelling, stale_argv_elements, synthesize_dest, toml_string,
-    translate_removal_plan, unscoped, validate_control_files, validate_directory_history,
-    validate_removal_conflicts, validate_removal_plan, validate_reset_visibility, write_receipt,
+    snapshot_control_files, split_spelling, stale_argv_elements, synthesize_dest,
+    synthesize_shapes, toml_string, translate_removal_plan, unscoped, validate_control_files,
+    validate_directory_history, validate_removal_conflicts, validate_removal_plan,
+    validate_reset_visibility, write_receipt,
 };
 pub use template_press_core::{
     CARGO_BIN_ENV_TAG, CARGO_BIN_EXE_PREFIX, CARGO_EXACT_PREFIX, CARGO_IDENT_PREFIX,

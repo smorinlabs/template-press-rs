@@ -24,10 +24,10 @@ old names remain, and never refuses a correct project after it has written files
 - [x] [P04-TS03] `press verify` refuses each rule mistake that `press rebrand` refuses
 - [x] [P04-T04] Run the same rule checks in both commands (F2)
 - [x] [P04-T05] Name everything that was skipped, in text and JSON (F3, F5)
-- [ ] [P04-TS04] A name combination that cannot work is refused before the first write
-- [ ] [P04-T06] Check the real answers in a private copy before writing (F4)
-- [ ] [P04-T07] Try several shapes of made-up names in `press verify` (F4, part 3)
-- [ ] [P04-T08] Press copies of the three public templates in CI, and update their pins
+- [x] [P04-TS04] A name combination that cannot work is refused before the first write
+- [x] [P04-T06] Check the real answers in a private copy before writing (F4)
+- [x] [P04-T07] Try several shapes of made-up names in `press verify` (F4, part 3)
+- [x] [P04-T08] Press copies of the three public templates in CI, and update their pins
 
 ### Automated Verification
 

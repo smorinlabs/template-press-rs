@@ -15,13 +15,13 @@ use serde::Serialize;
 use template_press::{
     ApplyOptions, DestOrigin, DirectoryRemoval, Discovered, EditPlan, FindLeaksOptions,
     FsyncPolicy, Identity, Language, LanguageDecision, NodeManifest, OriginDecision, OwnedSandbox,
-    PressHistoryState, RECEIPT_REL, ReceiptData, RegenerationPlan, RemovalPlan, RemoveMode,
-    RenamePreflight, ReplaceRule, ResetRule, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath,
-    SafetyError, ScanContext, SelectedRules, SubstitutionError, SubstitutionTable, SurfaceSnapshot,
-    apply_removal_plan, apply_resets, apply_with_options, build_plan_with_snapshot,
-    capture_surface_snapshot, cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot,
-    cargo_proposal, cargo_role_table, cargo_split_problems, cargo_split_roles,
-    cargo_split_target_problems_with_snapshot, cargo_warnings, check_rules,
+    PressHistoryState, RECEIPT_REL, RULES_REL, ReceiptData, RegenerationPlan, RemovalPlan,
+    RemoveMode, RenamePreflight, ReplaceRule, ResetRule, RuleCheckMode, Rules, SOURCE_CONFIG_REL,
+    SafeRelPath, SafetyError, ScanContext, SelectedRules, SubstitutionError, SubstitutionTable,
+    SurfaceSnapshot, apply_removal_plan, apply_resets, apply_with_options,
+    build_plan_with_snapshot, capture_surface_snapshot, cargo_ident, cargo_identity_problem,
+    cargo_problems_with_snapshot, cargo_proposal, cargo_role_table, cargo_split_problems,
+    cargo_split_roles, cargo_split_target_problems_with_snapshot, cargo_warnings, check_rules,
     check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv, discover,
     execute_edits, execute_regenerations, final_validation_pass, find_leaks_with_snapshot,
     frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt, load_answers,
@@ -40,6 +40,7 @@ use template_press::{
 
 use crate::exit::Exit;
 use crate::old_names::OldNameSearch;
+use crate::rehearsal::Rehearsal;
 use crate::verify_cmd::{ignored_paths, run_verify, write_ignored_paths};
 
 const EXISTING_RECEIPT_PROBLEM: &str =
@@ -64,6 +65,8 @@ pub(crate) struct RebrandOptions<'a> {
     pub verbose: bool,
     /// Send warnings to `stderr`, because `stdout` is hidden.
     pub quiet: bool,
+    /// How strictly to check the rules. A real press needs [`RuleCheckMode::Press`].
+    pub rule_mode: RuleCheckMode,
 }
 
 fn resolve_path(cwd: &Path, raw: &Path) -> PathBuf {
@@ -950,6 +953,34 @@ fn write_skipped_review(writer: &mut dyn Write, skipped: &[String]) {
     }
 }
 
+/// Give a private copy of a pressed project the files and the remote that `press verify` reads.
+pub(crate) fn prepare_pressed_copy(
+    copy: &Path,
+    dest: &Identity,
+    write_press_receipt: &dyn Fn(&Path) -> Result<PathBuf, SubstitutionError>,
+) -> Result<()> {
+    let src_rel = SafeRelPath::new(SOURCE_CONFIG_REL)?;
+    let _ = write_control(copy, &src_rel, &render_source_config(dest))?;
+    let _ = write_press_receipt(copy)?;
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(copy)
+        .args(git_hardening_args())
+        .args([
+            "remote",
+            "add",
+            "origin",
+            &format!("https://github.com/{}/{}.git", dest.owner, dest.repo_name),
+        ])
+        .env_clear()
+        .envs(scrubbed_git_env(None, None))
+        .output()?;
+    if !output.status.success() {
+        bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(())
+}
+
 fn pressed_tree_fails_verify(
     target: &Path,
     dest: &Identity,
@@ -962,25 +993,7 @@ fn pressed_tree_fails_verify(
         let owned = OwnedSandbox::new(Some(target))?;
         // Files may have become visible since the leak scan.
         let sandbox = make_sandbox_with_sync(target, owned.path(), FsyncPolicy::SkipSync)?;
-        let src_rel = SafeRelPath::new(SOURCE_CONFIG_REL)?;
-        let _ = write_control(&sandbox.path, &src_rel, &render_source_config(dest))?;
-        let _ = write_press_receipt(&sandbox.path)?;
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&sandbox.path)
-            .args(git_hardening_args())
-            .args([
-                "remote",
-                "add",
-                "origin",
-                &format!("https://github.com/{}/{}.git", dest.owner, dest.repo_name),
-            ])
-            .env_clear()
-            .envs(scrubbed_git_env(None, None))
-            .output()?;
-        if !output.status.success() {
-            anyhow::bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
-        }
+        prepare_pressed_copy(&sandbox.path, dest, write_press_receipt)?;
         let mut out_buf = Vec::new();
         let mut err_buf = Vec::new();
         let code = run_verify(
@@ -1610,7 +1623,7 @@ pub(crate) fn run_rebrand(
             &removal_plan,
             &prior_removed.keys().cloned().collect(),
             &plan_snapshot,
-            RuleCheckMode::Press,
+            opts.rule_mode,
         )?;
         let (edit_plans, regen_plans, reset_previews) =
             (checks.edits, checks.regenerations, checks.resets);
@@ -1640,6 +1653,39 @@ pub(crate) fn run_rebrand(
             Some(selected.platform.as_str()),
             Some(&origin),
         )?;
+
+        let resets: Vec<(ResetRule, String)> = reset_previews
+            .iter()
+            .map(|p| (p.rule.clone(), p.stub_text.clone()))
+            .collect();
+        let rehearsal = Rehearsal {
+            target: &target,
+            snapshot: &plan_snapshot,
+            source: &source,
+            dest: &dest,
+            rules: &rules,
+            effective_rules: &effective_rules,
+            removal_plan: &removal_plan,
+            previously_removed: &prior_removed,
+            resets: &resets,
+            origin: &origin,
+        };
+        if let Some(problem) = rehearsal.problem()? {
+            let message = problem.message.trim_end();
+            if !problem.may_be_fixed {
+                let _ = writeln!(
+                    stderr,
+                    "error: this template cannot take these names \u{2014} nothing written. \
+                     A trial press in a private copy failed:\n{message}"
+                );
+                return Ok(Exit::Runtime);
+            }
+            let _ = writeln!(
+                stderr,
+                "warning: a trial press in a private copy failed, but a command in {RULES_REL} \
+                 may still fix this:\n{message}"
+            );
+        }
 
         for line in render_ignored_languages(&languages) {
             let _ = writeln!(stderr, "{line}");
@@ -1748,10 +1794,6 @@ pub(crate) fn run_rebrand(
             let _ = writeln!(stdout, "wrote {SOURCE_CONFIG_REL} from discovery");
         }
 
-        let resets: Vec<(ResetRule, String)> = reset_previews
-            .into_iter()
-            .map(|p| (p.rule, p.stub_text))
-            .collect();
         Ok(run_press_apply(
             &target,
             &source,
@@ -1801,7 +1843,8 @@ mod tests {
     use std::path::Path;
 
     use template_press::{
-        Identity, OriginDecision, Rules, SafetyError, git_hardening_args, scrubbed_git_env,
+        Identity, OriginDecision, RuleCheckMode, Rules, SafetyError, git_hardening_args,
+        scrubbed_git_env,
     };
 
     use super::{
@@ -2026,6 +2069,7 @@ mod tests {
                 diagnostics_json: false,
                 verbose: false,
                 quiet: false,
+                rule_mode: RuleCheckMode::Press,
             },
             &mut run_out,
             &mut run_err,
@@ -2123,6 +2167,7 @@ mod tests {
                 diagnostics_json: false,
                 verbose: false,
                 quiet: false,
+                rule_mode: RuleCheckMode::Press,
             },
             &mut out2,
             &mut err2,

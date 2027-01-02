@@ -1038,6 +1038,66 @@ pub fn synthesize_dest(source: &Identity) -> Result<Identity, ValidationError> {
     Ok(dest)
 }
 
+/// Made-up identities whose names relate to each other in other ways than those of `source`.
+///
+/// [`synthesize_dest`] keeps the relations of `source`, so it cannot show that a template breaks when
+/// two names become equal or unrelated. The list is empty if `source` declares `cargo_names`, because
+/// each crate name then follows its own rules.
+pub fn synthesize_shapes(
+    source: &Identity,
+) -> Result<Vec<(&'static str, Identity)>, ValidationError> {
+    if !source.cargo_names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let base = synthesize_dest(source)?;
+    let mut inputs: Vec<String> = source
+        .as_prompted_fields()
+        .into_iter()
+        .map(|(_, value)| value)
+        .collect();
+    inputs.extend(base.as_ordered_fields().into_iter().map(|(_, value)| value));
+    let variants = source_variants(&inputs);
+    let mut words = Vec::new();
+    for counter in 0..MAX_ATTEMPTS {
+        let word = word_letters(&sha256_bytes(&format!("shape\0{counter}")), 0, 9);
+        if !collides(&word, &variants) && !words.contains(&word) {
+            words.push(word);
+        }
+    }
+    let [a, b, c, d, e, f, g, h, ..] = words.as_slice() else {
+        return Err(ValidationError::new(
+            "synthesize: could not find enough unused words",
+        ));
+    };
+    let with_names = |package: String, repo: String, app: &str, cli: &str, npm: &str| {
+        let mut shape = base.clone();
+        shape.package_name = package;
+        shape.repo_name = repo;
+        app.clone_into(&mut shape.app_name);
+        shape.cli_name = source.cli_name.as_ref().map(|_| cli.to_owned());
+        shape.npm_name = source.npm_name.as_ref().map(|name| {
+            if name.starts_with('@') {
+                format!("@{h}/{npm}")
+            } else {
+                npm.to_owned()
+            }
+        });
+        shape
+    };
+    let mut one_word = with_names(a.clone(), a.clone(), a, a, a);
+    one_word.display_name = source.display_name.as_ref().map(|_| capitalize_py(a));
+    let mut unrelated = with_names(format!("{a}_{b}"), format!("{c}-{d}"), e, f, g);
+    unrelated.display_name = source
+        .display_name
+        .as_ref()
+        .map(|_| format!("{} {}", capitalize_py(g), capitalize_py(h)));
+    let shapes = vec![("one word", one_word), ("unrelated", unrelated)];
+    for (_, shape) in &shapes {
+        shape.validate()?;
+    }
+    Ok(shapes)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;

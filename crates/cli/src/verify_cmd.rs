@@ -25,15 +25,21 @@ use template_press::{
     discover, exempt_regenerated_paths, find_absent_values_with_snapshot, git_hardening_args,
     is_regular_lstat, load_selected_rules, load_source_config, load_stub_content,
     load_verify_config, make_sandbox_with_options, manifest_warnings, mismatches,
-    plan_removals_with_snapshot, py_repr, receipt_binding_problem, removal_receipt_text,
-    removal_rules_view, removed_files_from_receipt, render_ignored_languages, render_stale,
-    render_undeclared, resolve_target_path, safe_write_with_sync, scan, scrubbed_git_env,
-    sibling_guidance, synthesize_dest, translate_path, validate_keep_names,
-    validate_removal_conflicts,
+    plan_removals_with_snapshot, py_repr, receipt_binding_problem, receipt_present,
+    removal_receipt_text, removal_rules_view, removed_files_from_receipt, render_ignored_languages,
+    render_stale, render_undeclared, resolve_target_path, safe_write_with_sync, scan,
+    scrubbed_git_env, sibling_guidance, synthesize_dest, synthesize_shapes, translate_path,
+    validate_keep_names, validate_removal_conflicts,
 };
+use tracing::subscriber::{NoSubscriber, with_default};
 
 use crate::exit::Exit;
 use crate::rebrand_cmd::preflight_directory_receipt;
+use crate::rehearsal::dry_run_problem;
+
+/// Part of the message for a name that is nowhere in the target.
+pub(crate) const ABSENT: &str = "(undiscoverable and absent)";
+pub(crate) const DISPLAY_NAME_ABSENT: &str = "not found in target \u{2014} stale or mistyped?";
 
 fn resolve_target(cwd: &Path, raw: &Path) -> PathBuf {
     resolve_target_path(cwd, raw)
@@ -220,7 +226,7 @@ fn preflight(
             || absent_set.contains("display_name_pascal"))
     {
         problems.push(format!(
-            "declared display_name {} not found in target \u{2014} stale or mistyped?",
+            "declared display_name {} {DISPLAY_NAME_ABSENT}",
             py_repr(display)
         ));
     }
@@ -243,7 +249,7 @@ fn preflight(
             let val = declared.get(field).map_or("", String::as_str);
             problems.push(format!(
                 "{field}: declared {} is neither discoverable nor present \
-                 anywhere in the target (undiscoverable and absent)",
+                 anywhere in the target {ABSENT}",
                 py_repr(val)
             ));
         }
@@ -290,7 +296,7 @@ pub(crate) fn splitlines_py(text: &str) -> Vec<String> {
     out
 }
 
-fn restage_sandbox(sandbox: &Path) -> Result<()> {
+pub(crate) fn restage_sandbox(sandbox: &Path) -> Result<()> {
     let extra = BTreeMap::from([
         ("GIT_AUTHOR_NAME".to_owned(), "press-verify".to_owned()),
         ("GIT_AUTHOR_EMAIL".to_owned(), "verify@localhost".to_owned()),
@@ -388,6 +394,43 @@ pub(crate) fn write_ignored_paths(ignored: &[IgnoredPath<'_>], out: &mut dyn Wri
     }
 }
 
+/// Whether `press rebrand` accepts new names that relate to each other in a given way.
+#[derive(Serialize)]
+struct NameShape {
+    shape: &'static str,
+    supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    problem: Option<String>,
+}
+
+fn try_name_shapes(target: &Path, source: &Identity) -> Result<Vec<NameShape>> {
+    let shapes = synthesize_shapes(source)?;
+    std::thread::scope(|scope| {
+        let trials: Vec<_> = shapes
+            .iter()
+            .map(|(shape, names)| {
+                // This thread holds the lock on stderr while it waits, so a trial must not log.
+                let trial = || with_default(NoSubscriber::new(), || dry_run_problem(target, names));
+                (*shape, scope.spawn(trial))
+            })
+            .collect();
+        trials
+            .into_iter()
+            .map(|(shape, trial)| {
+                let Ok(problem) = trial.join() else {
+                    bail!("the trial press with {shape} names stopped unexpectedly");
+                };
+                let problem = problem?;
+                Ok(NameShape {
+                    shape,
+                    supported: problem.is_none(),
+                    problem,
+                })
+            })
+            .collect()
+    })
+}
+
 #[derive(Serialize)]
 struct VerifyRuleProblemsJson<'a> {
     verified: bool,
@@ -422,6 +465,7 @@ struct VerifyJson<'a> {
     ignored_paths: &'a [IgnoredPath<'a>],
     missing_programs: &'a BTreeSet<String>,
     rules_checked: bool,
+    name_shapes: &'a [NameShape],
 }
 
 fn char_span_to_byte_span(text: &str, col: usize, val_char_len: usize) -> Option<(usize, usize)> {
@@ -795,7 +839,8 @@ fn verify(
             &synth,
             &rules,
             ApplyOptions {
-                allow_unsafe_rename: false,
+                // Nothing else writes to the sandbox.
+                allow_unsafe_rename: true,
                 rename_preflight: None,
                 table: sandbox_plan.table.as_ref(),
                 fsync,
@@ -952,6 +997,25 @@ fn verify(
         || !unavailable.is_empty()
         || equal_collision.is_some();
 
+    // `press` refuses a target that has a receipt, whatever the new names are.
+    let mut name_shapes = Vec::new();
+    if !failed && !receipt_present(&target) {
+        match try_name_shapes(&target, &source) {
+            Ok(shapes) => name_shapes = shapes,
+            Err(err) => return fail(stderr, &format!("cannot try other names: {err}")),
+        }
+    }
+    // The shapes have no name in common, so one message for all of them is not about the names.
+    let folder_problem = match name_shapes.as_slice() {
+        [first, rest @ ..] if rest.iter().all(|s| s.problem == first.problem) => {
+            first.problem.clone()
+        }
+        _ => None,
+    };
+    if folder_problem.is_some() {
+        name_shapes.clear();
+    }
+
     if as_json {
         let payload = VerifyJson {
             verified: !failed,
@@ -973,6 +1037,7 @@ fn verify(
             ignored_paths: &not_searched,
             missing_programs: &missing_programs,
             rules_checked: !pressed,
+            name_shapes: &name_shapes,
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {
             let _ = writeln!(stdout, "{rendered}");
@@ -998,6 +1063,24 @@ fn verify(
                 review,
                 "not verified (already pressed): the rules in {RULES_REL}"
             );
+        }
+    }
+    let mut warn = |text: &str, problem: &str| {
+        let _ = writeln!(stderr, "warning: {text}");
+        for line in problem.lines().take(6) {
+            let _ = writeln!(stderr, "  {line}");
+        }
+    };
+    if let Some(problem) = &folder_problem {
+        warn(
+            "press rebrand would refuse this folder, whatever the new names are:",
+            problem,
+        );
+    }
+    for NameShape { shape, problem, .. } in &name_shapes {
+        if let Some(problem) = problem {
+            let text = format!("press rebrand refuses new names of this shape: {shape}");
+            warn(&text, problem);
         }
     }
     for program in &missing_programs {

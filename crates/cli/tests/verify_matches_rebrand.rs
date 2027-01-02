@@ -176,6 +176,10 @@ impl Template {
         self.verify(&[])
     }
 
+    fn status(&self) -> String {
+        git(&self.repo, &["status", "--porcelain"])
+    }
+
     fn has_receipt(&self) -> bool {
         self.repo.join(RECEIPT).exists()
     }
@@ -233,7 +237,149 @@ fn rebrand_refuses_a_receipt_while_old_names_remain() {
         assert!(!out.stderr.contains("__init__"), "{path}: {}", out.all());
         assert!(!out.stdout.contains("verified: no identity leftovers"));
         assert!(!template.has_receipt(), "{path}");
+        assert!(out.stderr.contains("nothing written"), "{}", out.all());
+        assert_eq!(template.status(), "", "{path}");
     }
+}
+
+#[test]
+fn rebrand_refuses_an_unsupported_name_combination_before_writing() {
+    // Only the repository name changes, which also changes the package name in pyproject.toml (#40).
+    let template = Template::python(&[]);
+    template.commit();
+    let names = answers("acme_widget", "orbit-tools", "orbit");
+    for extra in [["--dry-run"].as_slice(), &[]] {
+        let out = template.rebrand(&names, extra);
+        assert_eq!(out.exit, Exit::Runtime, "{extra:?}: {}", out.all());
+        assert!(out.stderr.contains("nothing written"), "{}", out.all());
+        assert!(out.stderr.contains("package_name"), "{}", out.all());
+        assert!(!out.stderr.contains("PARTIALLY"), "{}", out.all());
+        assert_eq!(template.status(), "");
+    }
+}
+
+#[test]
+fn rebrand_warns_when_a_command_may_fix_an_unsupported_combination() {
+    let rules =
+        format!("[[edit]]\nfile = \"pyproject.toml\"\ncommand = {PROGRAM}\nexpect = \"name\"\n");
+    let template = Template::python(&[]).rules(&rules);
+    template.commit();
+    let names = answers("acme_widget", "orbit-tools", "orbit");
+    let out = template.rebrand(&names, &["--dry-run"]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let warning = "warning: a trial press in a private copy failed";
+    assert!(out.stderr.contains(warning), "{}", out.all());
+    assert!(out.stderr.contains("package_name"), "{}", out.all());
+}
+
+#[test]
+fn rebrand_waits_for_the_command_before_it_judges_the_file_it_changes() {
+    let rules = format!("[[edit]]\nfile = \"notes.txt\"\ncommand = {PROGRAM}\nexpect = \"Acme\"\n");
+    let template = Template::python(&[("notes.txt", b"AcmeWidget\n")]).rules(&rules);
+    template.commit();
+    let dry_run = template.rebrand(&orbit(), &["--dry-run"]);
+    assert_eq!(dry_run.exit, Exit::Success, "{}", dry_run.all());
+    // This command fixes nothing, so the last check still stops the receipt.
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("notes.txt"), "{}", out.all());
+    assert!(out.stderr.contains("PARTIALLY rewritten"), "{}", out.all());
+    assert!(!template.has_receipt());
+}
+
+#[test]
+fn rebrand_waits_for_the_command_before_it_judges_the_folder_it_rebuilds() {
+    // The file already holds a new name, which `press` cannot rewrite in a binary file.
+    let rules = format!("[[regenerate]]\ndir = \"generated\"\ncommand = {PROGRAM}\n");
+    let template = Template::python(&[("generated/out.bin", b"\xff orbit_tools")]).rules(&rules);
+    template.commit();
+    let out = template.rebrand(&orbit(), &["--dry-run"]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+#[test]
+fn rebrand_refuses_equal_names_that_no_command_can_fix() {
+    let rules = format!(
+        "[verify]\nequal_fields = \"error\"\n\n\
+         [[edit]]\nfile = \"pyproject.toml\"\ncommand = {PROGRAM}\nexpect = \"name\"\n"
+    );
+    let template = Template::python(&[]).rules(&rules);
+    template.commit();
+    let out = template.rebrand(&answers("zephyr", "zephyr", "zephyr"), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("nothing written"), "{}", out.all());
+    assert!(out.stderr.contains("equal_fields"), "{}", out.all());
+    assert_eq!(template.status(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn rebrand_allows_a_command_to_write_a_name_that_is_nowhere_else() {
+    let template = Template::node(&[
+        ("names.txt", b"pending\n"),
+        ("names.sh", b"printf 'app: or%s\\n' bit > names.txt\n"),
+    ])
+    .rules(
+        "[[edit]]\nfile = \"names.txt\"\ncommand = [\"sh\", \"names.sh\"]\nexpect = \"app: \"\n",
+    );
+    template.write("src/cli.js", "// program\n");
+    template.commit();
+    let mut names = answers("zephyr", "zephyr", "orbit");
+    names.push(("cli_name", "zephyr"));
+    let out = template.rebrand(&names, &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    assert!(template.has_receipt());
+}
+
+#[test]
+fn verify_warns_when_rebrand_would_refuse_the_folder() {
+    let template = Template::python(&[(".gitignore", b"*.tmp\n")]);
+    template.commit();
+    template.write("src/acme_widget/left.tmp", "x");
+    let rebrand = template.rebrand(&orbit(), &["--dry-run"]);
+    assert_eq!(rebrand.exit, Exit::Usage, "{}", rebrand.all());
+    let out = template.verify(&[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let warning = "warning: press rebrand would refuse this folder, whatever the new names are:";
+    assert!(out.stderr.contains(warning), "{}", out.all());
+    assert!(out.stderr.contains("left.tmp"), "{}", out.all());
+    assert!(!out.stderr.contains("of this shape"), "{}", out.all());
+}
+
+#[test]
+fn verify_warns_about_name_shapes_that_rebrand_refuses() {
+    let plain = Template::python(&[]);
+    plain.commit();
+    let out = plain.verify(&["--json"]);
+    let data: serde_json::Value = serde_json::from_str(&out.stdout).expect("json");
+    assert_eq!(
+        data["name_shapes"],
+        serde_json::json!([
+            { "shape": "one word", "supported": true },
+            { "shape": "unrelated", "supported": true },
+        ]),
+        "{}",
+        out.all()
+    );
+
+    // An npm name that equals the command name makes `name-core` ambiguous.
+    let template = Template::node(&[]);
+    let source = template.read("press/press-source.toml");
+    let source = format!("{source}npm_name = \"acme-js\"\n");
+    template.write("press/press-source.toml", source);
+    let manifest = template.read("package.json");
+    let manifest = manifest.replace("\"acme-widget\"", "\"acme-js\"");
+    template.write("package.json", manifest);
+    template.commit();
+    let out = template.verify(&[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    assert!(
+        out.stderr
+            .contains("warning: press rebrand refuses new names of this shape: one word"),
+        "{}",
+        out.all()
+    );
+    assert_eq!(template.status(), "");
 }
 
 #[test]
@@ -312,7 +458,9 @@ fn related_command_names_can_be_pressed_and_then_verified() {
 #[test]
 fn a_late_refusal_does_not_claim_that_nothing_was_written() {
     // `zephyr-core` could be another npm package, so the new project cannot pass `press verify`.
-    let template = Template::node(&[]);
+    let rules =
+        format!("[[edit]]\nfile = \"src/cli.js\"\ncommand = {PROGRAM}\nexpect = \"import\"\n");
+    let template = Template::node(&[]).rules(&rules);
     let source = template.read("press/press-source.toml");
     let source = format!("{source}npm_name = \"acme-js\"\n");
     template.write("press/press-source.toml", source);

@@ -894,7 +894,8 @@ fn missing_app_name_after_cargo_rename_withholds_receipt() {
         "{}",
         out.stderr
     );
-    assert!(repo.join("src/zeta.rs").is_file());
+    assert!(out.stderr.contains("nothing written"), "{}", out.stderr);
+    assert!(!repo.join("src/zeta.rs").exists());
     assert!(!repo.join("press/press-receipt.toml").exists());
 }
 
