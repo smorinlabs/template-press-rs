@@ -461,33 +461,37 @@ fn second_press_keeps_history() {
 }
 
 #[test]
-fn leftover_call_writes_nothing() {
-    for (file, text, line) in [
-        (".husky/pre-push", "pytest\npress verify\n", 2),
-        ("Makefile", "check:\n\tpress verify\n", 2),
-        (
-            ".github/workflows/ci.yml",
-            "run: |\n  just press-verify\n",
-            2,
-        ),
-    ] {
-        check_leftover_file(file, text, line);
-    }
+fn leftover_call_in_a_hook_writes_nothing() {
+    check_leftover_file(".husky/pre-push", "pytest\npress verify\n", 2);
 }
 
 #[test]
-fn leftover_reference_writes_nothing() {
-    for (file, text, line) in [
-        (
-            "tests/test_rules.py",
-            "RULES = 'press/press-rules.toml'\n",
-            1,
-        ),
-        ("requirements-dev.txt", "pytest\ntemplate-press==8.0.0\n", 2),
-        ("cspell.json", "{\n  \"words\": [\"press-verify\"]\n}\n", 2),
-    ] {
-        check_leftover_file(file, text, line);
-    }
+fn leftover_call_in_a_makefile_writes_nothing() {
+    check_leftover_file("Makefile", "check:\n\tpress verify\n", 2);
+}
+
+#[test]
+fn leftover_call_in_a_workflow_writes_nothing() {
+    let text = "run: |\n  just press-verify\n";
+    check_leftover_file(".github/workflows/ci.yml", text, 2);
+}
+
+#[test]
+fn leftover_rules_path_writes_nothing() {
+    let text = "RULES = 'press/press-rules.toml'\n";
+    check_leftover_file("tests/test_rules.py", text, 1);
+}
+
+#[test]
+fn leftover_requirement_writes_nothing() {
+    let text = "pytest\ntemplate-press==8.0.0\n";
+    check_leftover_file("requirements-dev.txt", text, 2);
+}
+
+#[test]
+fn leftover_word_in_a_list_writes_nothing() {
+    let text = "{\n  \"words\": [\"press-verify\"]\n}\n";
+    check_leftover_file("cspell.json", text, 2);
 }
 
 #[track_caller]
@@ -1054,16 +1058,28 @@ fn leave_a_call(project: &Project) {
 #[test]
 fn verify_and_rebrand_agree() {
     check_agreement(|_| {}, true);
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_a_leftover_call() {
     check_agreement(leave_a_call, false);
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_a_missing_block() {
     check_agreement(|p| p.write("Justfile", "test:\n    pytest\n"), false);
 }
 
 #[test]
-fn verify_and_rebrand_agree_about_the_table() {
+fn verify_and_rebrand_agree_about_a_missing_listed_file() {
     check_agreement(
         |p| p.rules(&full_rules(&copy_lock(), ", \"missing.txt\"")),
         false,
     );
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_a_disabled_table() {
     check_agreement(
         |p| {
             leave_a_call(p);
@@ -1222,7 +1238,7 @@ fn link(project: &Project, to: &str, rel: &str) {
 
 #[cfg(unix)]
 #[track_caller]
-fn check_links_to_a_listed_file(kind: &'static str) {
+fn check_links_to_a_listed_file(kind: &'static str, commands: &[(&'static str, &'static str)]) {
     use std::os::unix::fs::PermissionsExt as _;
 
     fn prepare(project: &Project) {
@@ -1239,15 +1255,7 @@ fn check_links_to_a_listed_file(kind: &'static str) {
     }
 
     std::thread::scope(|scope| {
-        for (command, argument) in [
-            (r#"["sh", "rel"]"#, "rel"),
-            (r#"["./rel"]"#, "./rel"),
-            (r#"["sh", "again"]"#, "again"),
-            (r#"["sh", "bin/t.sh"]"#, "bin/t.sh"),
-            (r#"[".venv/bin/t"]"#, ".venv/bin/t"),
-            (r#"[".venv/bin/full"]"#, ".venv/bin/full"),
-            (r#"["sh", "-c", "sh rel"]"#, "sh rel"),
-        ] {
+        for &(command, argument) in commands {
             scope.spawn(move || {
                 check_command_reaches_listed_file(kind, command, argument, prepare);
             });
@@ -1255,16 +1263,45 @@ fn check_links_to_a_listed_file(kind: &'static str) {
     });
 }
 
+/// Links in the root folder, as an argument, as the program, and in the text of a shell.
+#[cfg(unix)]
+const LINKS: [(&str, &str); 4] = [
+    (r#"["sh", "rel"]"#, "rel"),
+    (r#"["./rel"]"#, "./rel"),
+    (r#"["sh", "again"]"#, "again"),
+    (r#"["sh", "-c", "sh rel"]"#, "sh rel"),
+];
+
+/// A link to the folder of the listed file, and links in an ignored folder.
+#[cfg(unix)]
+const LINKS_IN_FOLDERS: [(&str, &str); 3] = [
+    (r#"["sh", "bin/t.sh"]"#, "bin/t.sh"),
+    (r#"[".venv/bin/t"]"#, ".venv/bin/t"),
+    (r#"[".venv/bin/full"]"#, ".venv/bin/full"),
+];
+
 #[cfg(unix)]
 #[test]
 fn verify_and_rebrand_agree_about_links_in_an_edit() {
-    check_links_to_a_listed_file("edit");
+    check_links_to_a_listed_file("edit", &LINKS);
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_and_rebrand_agree_about_links_in_folders_in_an_edit() {
+    check_links_to_a_listed_file("edit", &LINKS_IN_FOLDERS);
 }
 
 #[cfg(unix)]
 #[test]
 fn verify_and_rebrand_agree_about_links_in_a_regeneration() {
-    check_links_to_a_listed_file("regenerate");
+    check_links_to_a_listed_file("regenerate", &LINKS);
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_and_rebrand_agree_about_links_in_folders_in_a_regeneration() {
+    check_links_to_a_listed_file("regenerate", &LINKS_IN_FOLDERS);
 }
 
 /// `press verify` cannot know the new name, so only `press rebrand` can refuse a path that has it.
@@ -1460,22 +1497,10 @@ fn rebrand_warns_about_a_renamed_module() {
 }
 
 /// Each argument is near a listed name, but does not need the listed file.
-#[test]
-fn does_not_warn_about_similar_names() {
+#[track_caller]
+fn check_no_command_warning<const N: usize>(commands: [(&'static str, &'static str); N]) {
     std::thread::scope(|scope| {
-        for (command, listed) in [
-            (r#"["git", "scripts/t.sh"]"#, "tools/t.sh"),
-            (r#"["git", "-c", "cd scripts && sh t.sh"]"#, "tools/t.sh"),
-            (r#"["git", "-c", "sh t.sh.bak my-t.sh"]"#, "tools/t.sh"),
-            (r#"["git", "/usr/share/t.sh"]"#, "tools/t.sh"),
-            (
-                r#"["git", "-c", "ls tools; echo tools.gen"]"#,
-                "tools/gen.py",
-            ),
-            (r#"["git", "tools"]"#, "tools/__main__.py"),
-            (r#"["git", "-m", "tools.general"]"#, "tools/gen.py"),
-            (r#"["git", "-m", "pytest", "tools"]"#, "tools/__main__.py"),
-        ] {
+        for (command, listed) in commands {
             scope.spawn(move || {
                 let project = with_command("regenerate", command, listed);
                 project.write("scripts/t.sh", "echo new > out.txt\n");
@@ -1493,6 +1518,29 @@ fn does_not_warn_about_similar_names() {
             });
         }
     });
+}
+
+#[test]
+fn does_not_warn_about_similar_names() {
+    check_no_command_warning([
+        (r#"["git", "scripts/t.sh"]"#, "tools/t.sh"),
+        (r#"["git", "-c", "cd scripts && sh t.sh"]"#, "tools/t.sh"),
+        (r#"["git", "-c", "sh t.sh.bak my-t.sh"]"#, "tools/t.sh"),
+        (r#"["git", "/usr/share/t.sh"]"#, "tools/t.sh"),
+    ]);
+}
+
+#[test]
+fn does_not_warn_about_similar_python_modules() {
+    check_no_command_warning([
+        (
+            r#"["git", "-c", "ls tools; echo tools.gen"]"#,
+            "tools/gen.py",
+        ),
+        (r#"["git", "tools"]"#, "tools/__main__.py"),
+        (r#"["git", "-m", "tools.general"]"#, "tools/gen.py"),
+        (r#"["git", "-m", "pytest", "tools"]"#, "tools/__main__.py"),
+    ]);
 }
 
 #[test]
@@ -1764,18 +1812,23 @@ fn name_only_in_lost_text(own: &str, other: &str) -> Project {
 }
 
 #[test]
-fn verify_and_rebrand_agree_about_a_name_in_lost_text() {
-    // Each template has its own thread, to stay below the time limit.
-    std::thread::scope(|scope| {
-        for (own, other) in [
-            (CUT, REMOVE_FILE),
-            (LISTED, REMOVE_FILE),
-            (LISTED, REMOVE_DIR),
-            (CUT, RESET),
-        ] {
-            scope.spawn(move || check_name_in_lost_text(own, other));
-        }
-    });
+fn verify_and_rebrand_agree_about_a_name_in_a_block_and_a_removed_file() {
+    check_name_in_lost_text(CUT, REMOVE_FILE);
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_a_name_in_a_listed_and_a_removed_file() {
+    check_name_in_lost_text(LISTED, REMOVE_FILE);
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_a_name_in_a_listed_file_and_a_removed_folder() {
+    check_name_in_lost_text(LISTED, REMOVE_DIR);
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_a_name_in_a_block_and_a_reset_file() {
+    check_name_in_lost_text(CUT, RESET);
 }
 
 #[track_caller]
