@@ -1008,6 +1008,10 @@ mod tests {
             "cd packages/web && sh ../../scripts/gen.sh",
             "cd packages/web && cd ../.. && sh scripts/gen.sh",
             "touch -c notes.txt && cat notes.txt > uv.lock",
+            "set -eu -- a; cat notes.txt; echo done",
+            "head -n 5 notes.txt",
+            "tail -rn 5 other.txt notes.txt",
+            "sort -n notes.txt",
             "cat note\\s.txt",
             "\\cat \"scripts\"/gen\\.sh",
         ] {
@@ -1024,6 +1028,9 @@ mod tests {
             &["ls", "old"],
             &["touch", "notes.txt"],
             &["bash", "-ec", "cat notes.txt; echo done"],
+            &["bash", "-eo", "pipefail", "-c", "cat notes.txt; echo done"],
+            &["bash", "--norc", "-c", "cat notes.txt; cat notes.txt"],
+            &["sh", "-c", "cat notes.txt", "-c", "true"],
             &["cmd", "/C", "copy /y scripts\\gen.sh out.txt"],
             &["cmd", "/c", "type notes.txt > out.txt"],
         ] {
@@ -1142,6 +1149,36 @@ mod tests {
         }
     }
 
+    /// The arguments after the script of `-c`, or after a file, are not scripts.
+    #[test]
+    fn only_the_first_script_of_a_shell_runs() {
+        let dir = project();
+        for command in [
+            &["sh", "-c", "true", "ignored", "-c", "cat notes.txt"][..],
+            &["sh", "-c", "true", "-c", "cat notes.txt"],
+            &["sh", "-ec", "true", "sh", "-c", "cat notes.txt"],
+            &["sh", "other.txt", "-c", "cat notes.txt"],
+            &["sh", "--", "-c", "cat notes.txt"],
+            &["sh", "-s", "-", "-c", "cat notes.txt"],
+        ] {
+            assert_eq!(found(dir.path(), command), (0, 1), "{command:?}");
+            assert_eq!(found_listed(dir.path(), command), (0, 1), "{command:?}");
+        }
+    }
+
+    /// The value of `-n` is not a file.
+    #[test]
+    fn the_number_of_lines_is_not_a_file() {
+        let dir = project();
+        let mut plan = plan();
+        plan.files.push(member("5"));
+        for script in ["head -n 5 other.txt", "tail -c 5 other.txt"] {
+            let rules = rules(&["sh", "-c", script]);
+            let problems = removed_command_problems(dir.path(), &rules, &plan, &BTreeMap::new());
+            assert!(problems.expect("problems").is_empty(), "{script}");
+        }
+    }
+
     /// A refusal may not stop a script that works after the press.
     #[cfg(unix)]
     #[test]
@@ -1152,6 +1189,11 @@ mod tests {
             "(set -e); cat notes.txt; echo done",
             "set -e; set +e; cat notes.txt; echo done",
             "set -e; cat notes.txt && echo a; echo done",
+            "set -- --version; cat notes.txt; true",
+            "set -- -e; cat notes.txt; true",
+            "set a -e; cat notes.txt; true",
+            "set - -e; cat notes.txt; true",
+            "set -e; set -u +e; cat notes.txt; true",
             "set -e; cat notes.txt || echo none",
             "set -e; cat notes.txt | sort; echo done",
             "{ cat notes.txt; echo done; }",

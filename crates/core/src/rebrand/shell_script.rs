@@ -309,7 +309,12 @@ impl Script {
             }
             "set" => {
                 let is_off = words.iter().any(|word| word.text.starts_with('+'));
-                self.is_strict = !is_off && (self.is_strict || options.contains('e'));
+                // The words after `--`, or after another word, are not options.
+                let is_option =
+                    |word: &&Word| is_flags(&word.text) && word.text != "-" && !word.is_open;
+                let mut flags = words.iter().take_while(is_option);
+                let is_on = flags.any(|word| word.text.contains('e'));
+                self.is_strict = !is_off && (self.is_strict || is_on);
             }
             "echo" | "printf" | "true" | ":" | "pwd" => {}
             "rm" => self.forget_writes(),
@@ -336,7 +341,14 @@ impl Script {
                 words.iter().for_each(|word| self.read(word));
             }
             "head" | "tail" | "sort" if has_only("cnru0123456789") => {
-                words.retain(is_operand);
+                // `-n 5`
+                let mut is_value = false;
+                words.retain(|word| {
+                    let is_file = is_operand(word) && !is_value;
+                    is_value =
+                        name != "sort" && !is_operand(word) && word.text.ends_with(['c', 'n']);
+                    is_file
+                });
                 words.iter().for_each(|word| self.read(word));
             }
             "cp" | "mv" | "copy" | "move" if has_only("aflnpPrRv") => {
@@ -487,6 +499,21 @@ fn is_flags(arg: &str) -> bool {
     arg.starts_with('-') && !arg.starts_with("--")
 }
 
+/// Whether the shell reads all of `arguments` as its own options, and none of them is `-c`. Otherwise,
+/// a later `-c` may belong to the script or the file that the shell runs.
+fn are_shell_options(arguments: &[String]) -> bool {
+    let mut is_value = false;
+    arguments.iter().all(|arg| {
+        // `-o pipefail`
+        if take(&mut is_value) {
+            return true;
+        }
+        is_value = is_flags(arg) && arg.ends_with('o');
+        let is_long = arg.starts_with("--") && arg.len() > 2;
+        is_long || (is_flags(arg) && arg.len() > 1 && !arg.contains(['c', 's']))
+    })
+}
+
 /// What the argument at `index` of `command` needs and writes, if it is the script of `sh -c` or
 /// `cmd /c`.
 pub(super) fn script_uses(command: &[String], index: usize) -> Option<ScriptUses> {
@@ -497,6 +524,9 @@ pub(super) fn script_uses(command: &[String], index: usize) -> Option<ScriptUses
         return Some(Script::default().follow(&script).unwrap_or_default());
     }
     let shell = shell_of_script(command, index)?;
+    if !are_shell_options(&command[shell + 1..index - 1]) {
+        return Some(ScriptUses::default());
+    }
     let mut options = command[shell + 1..index].iter();
     let start = Script {
         is_strict: options.any(|arg| is_flags(arg) && arg.contains('e')),
