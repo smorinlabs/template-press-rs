@@ -287,6 +287,31 @@ fn rebrand_waits_for_the_command_before_it_judges_the_file_it_changes() {
     assert!(!template.has_receipt());
 }
 
+#[test]
+fn rebrand_waits_for_the_command_before_it_judges_the_folder_it_rebuilds() {
+    // The file already holds a new name, which `press` cannot rewrite in a binary file.
+    let rules = format!("[[regenerate]]\ndir = \"generated\"\ncommand = {PROGRAM}\n");
+    let template = Template::python(&[("generated/out.bin", b"\xff orbit_tools")]).rules(&rules);
+    template.commit();
+    let out = template.rebrand(&orbit(), &["--dry-run"]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+#[test]
+fn rebrand_refuses_equal_names_that_no_command_can_fix() {
+    let rules = format!(
+        "[verify]\nequal_fields = \"error\"\n\n\
+         [[edit]]\nfile = \"pyproject.toml\"\ncommand = {PROGRAM}\nexpect = \"name\"\n"
+    );
+    let template = Template::python(&[]).rules(&rules);
+    template.commit();
+    let out = template.rebrand(&answers("zephyr", "zephyr", "zephyr"), &[]);
+    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+    assert!(out.stderr.contains("nothing written"), "{}", out.all());
+    assert!(out.stderr.contains("equal_fields"), "{}", out.all());
+    assert_eq!(template.status(), "");
+}
+
 #[cfg(unix)]
 #[test]
 fn rebrand_allows_a_command_to_write_a_name_that_is_nowhere_else() {

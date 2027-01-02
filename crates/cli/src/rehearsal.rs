@@ -79,7 +79,8 @@ impl Rehearsal<'_> {
             self.dest,
             self.rules,
             ApplyOptions {
-                allow_unsafe_rename: false,
+                // Nothing else writes to the private copy.
+                allow_unsafe_rename: true,
                 rename_preflight: None,
                 table: plan.table.as_ref(),
                 fsync,
@@ -146,10 +147,10 @@ impl Rehearsal<'_> {
         }
         // The JSON run leaves out the list of findings.
         message.clear();
-        let _ = run_verify(&copy, &copy, false, false, &mut json, &mut message);
+        let _ = run_verify(&copy, &copy, false, false, &mut Vec::new(), &mut message);
         let message = String::from_utf8_lossy(&message).into_owned();
         Ok(Some(Problem {
-            may_be_fixed: a_command_may_fix(&message, &unfinished),
+            may_be_fixed: !names_collide(&json) && a_command_may_fix(&message, &unfinished),
             message,
         }))
     }
@@ -186,6 +187,12 @@ fn a_command_may_fix(message: &str, unfinished: &BTreeSet<String>) -> bool {
     (missing_name && !unfinished.is_empty()) || unfinished.iter().any(manifest)
 }
 
+/// Whether `press verify --json` failed because the template does not allow equal names.
+fn names_collide(json: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(json)
+        .is_ok_and(|data| !data["equal_fields_collision"].is_null())
+}
+
 /// Whether the findings of a failed `press verify --json` are all in `unfinished` files.
 fn only_unfinished(json: &[u8], unfinished: &BTreeSet<String>) -> bool {
     let Ok(data) = serde_json::from_slice::<serde_json::Value>(json) else {
@@ -195,10 +202,12 @@ fn only_unfinished(json: &[u8], unfinished: &BTreeSet<String>) -> bool {
     let findings = [list("surviving"), list("undeclared_names")].concat();
     !findings.is_empty()
         && list("unavailable_submodules").is_empty()
-        && data["equal_fields_collision"].is_null()
-        && findings
-            .iter()
-            .all(|f| f["path"].as_str().is_some_and(|p| unfinished.contains(p)))
+        && !names_collide(json)
+        && findings.iter().all(|f| {
+            f["path"]
+                .as_str()
+                .is_some_and(|p| is_unfinished(p, unfinished))
+        })
 }
 
 /// Run `press rebrand --dry-run` with made-up names, and return the error if it refuses them.

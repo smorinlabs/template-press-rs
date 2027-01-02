@@ -839,7 +839,8 @@ fn verify(
             &synth,
             &rules,
             ApplyOptions {
-                allow_unsafe_rename: false,
+                // Nothing else writes to the sandbox.
+                allow_unsafe_rename: true,
                 rename_preflight: None,
                 table: sandbox_plan.table.as_ref(),
                 fsync,
