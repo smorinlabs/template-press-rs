@@ -690,7 +690,11 @@ fn scan_symlink(
         return Ok(vec![unscannable_finding(posix)]);
     };
     let mut findings = Vec::new();
-    let kept = accepted.with_rules(|rule| Ok(rule.paths))?.spans(&link);
+    let link_target_posix = symlink_target_posix(posix, &link);
+    let link_rules = rule_symlink_matches(&link_target_posix, specs, renamed)?;
+    let kept = accepted
+        .with_rules(|rule| Ok(link_rules.iter().any(|spec| spec.rule == *rule)))?
+        .spans(&link);
     for cf in changed {
         let Some(ref re) = cf.regex else {
             continue;
@@ -708,8 +712,7 @@ fn scan_symlink(
             });
         }
     }
-    let link_target_posix = symlink_target_posix(posix, &link);
-    for spec in rule_symlink_matches(&link_target_posix, specs, renamed)? {
+    for spec in link_rules {
         for _ in literal_spans(&link, &spec.from_value, &kept) {
             findings.push(Finding {
                 path: posix.to_owned(),
