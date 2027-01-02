@@ -280,7 +280,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.0.0
-      - run: uvx --from template-press==7.1.1 press verify # x-release-please-version
+      - run: uvx --from template-press==7.1.2 press verify # x-release-please-version
 ```
 
 `press verify` also checks your rules, as `press rebrand` does. It never runs your `[[edit]]` and

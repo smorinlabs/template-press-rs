@@ -63,7 +63,7 @@ wildcard_imports = "warn"
 
 [package]
 name = "template-press"
-version = "7.1.1"
+version = "7.1.2"
 authors.workspace = true
 autobins = false
 categories = ["development-tools"]
@@ -94,7 +94,7 @@ default = ["config"]
 config = ["template-press-core/config"]
 
 [dependencies]
-template-press-core = { version = "7.1.1", path = "crates/core", default-features = false }
+template-press-core = { version = "7.1.2", path = "crates/core", default-features = false }
 
 [dev-dependencies]
 proptest = "1.11.0"
