@@ -49,17 +49,20 @@ fn items(script: &str) -> Option<Vec<Item>> {
             let word = word.get_or_insert_default();
             match c {
                 '\\' if chars.next_if_eq(&'\n').is_some() => {}
-                '\\' => {
-                    word.is_open = true;
-                    chars.next();
-                }
+                '\\' => word.text.extend(chars.next()),
                 '\'' | '"' => loop {
                     match chars.next() {
                         Some(next) if next == c => break,
-                        Some('\\') if c == '"' => {
-                            word.is_open = true;
-                            chars.next();
-                        }
+                        Some('\\') if c == '"' => match chars.next() {
+                            Some('\n') => {}
+                            Some(next) => {
+                                if !"$`\"\\".contains(next) {
+                                    word.text.push('\\');
+                                }
+                                word.text.push(next);
+                            }
+                            None => return None,
+                        },
                         Some(next) => {
                             let is_open = c == '"' && "$`".contains(next);
                             word.is_open |= is_open;
@@ -322,6 +325,8 @@ impl Script {
                     self.made.push(path);
                 }
             }
+            // This option makes no file.
+            "touch" if has_only("acm") && options.contains('c') => {}
             "touch" | "tee" if has_only("acm") => {
                 words.retain(is_operand);
                 words.iter().for_each(|word| self.write(word));
@@ -419,6 +424,70 @@ impl Script {
     }
 }
 
+/// Stands for a character after `\`, which does not end a word.
+fn hidden(c: char) -> char {
+    let is_end = c.is_ascii() && (c.is_whitespace() || ";|&<>()[]{},:=".contains(c));
+    let hidden = char::from_u32(0xE000 + u32::from(c)).filter(|_| is_end);
+    hidden.unwrap_or(c)
+}
+
+/// `text` with the characters that [`readable_script`] has hidden.
+pub(super) fn with_hidden(text: &str) -> String {
+    let shown = |c: char| {
+        let ascii = u32::from(c).checked_sub(0xE000).filter(|c| *c < 0x80);
+        ascii.and_then(char::from_u32).unwrap_or(c)
+    };
+    text.chars().map(shown).collect()
+}
+
+/// A script without comments, and with each escaped character as [`items`] reads it. A character
+/// that would end a word is hidden until [`with_hidden`].
+pub(super) fn readable_script(script: &str) -> String {
+    let mut text = String::new();
+    let mut quote = None;
+    let mut chars = script.chars().peekable();
+    while let Some(c) = chars.next() {
+        let is_start = |before: char| before.is_whitespace() || ";&|(".contains(before);
+        match c {
+            '\\' => {
+                // A script in a script has more than one.
+                while chars.next_if_eq(&'\\').is_some() {}
+                match chars.next() {
+                    Some('\n') | None => {}
+                    // Single quotes hold a pattern or another script.
+                    Some(c) if quote == Some('\'') && !c.is_whitespace() => text.push(c),
+                    Some(c) => text.push(hidden(c)),
+                }
+            }
+            '#' if quote.is_none() && text.chars().next_back().is_none_or(is_start) => {
+                while chars.next_if(|c| *c != '\n').is_some() {}
+            }
+            '\'' | '"' => {
+                if quote.is_none() {
+                    quote = Some(c);
+                } else if quote == Some(c) {
+                    quote = None;
+                }
+                text.push(c);
+            }
+            _ => text.push(c),
+        }
+    }
+    text
+}
+
+/// The position of the shell in `command` if the argument at `index` is the script of its `-c`.
+pub(super) fn shell_of_script(command: &[String], index: usize) -> Option<usize> {
+    let (option, before) = command.get(..index)?.split_last()?;
+    let is_shell = |arg: &String| SHELLS.contains(&posix_basename(arg));
+    let shell = before.iter().position(is_shell)?;
+    (is_flags(option) && option.ends_with('c')).then_some(shell)
+}
+
+fn is_flags(arg: &str) -> bool {
+    arg.starts_with('-') && !arg.starts_with("--")
+}
+
 /// What the argument at `index` of `command` needs and writes, if it is the script of `sh -c` or
 /// `cmd /c`.
 pub(super) fn script_uses(command: &[String], index: usize) -> Option<ScriptUses> {
@@ -428,15 +497,10 @@ pub(super) fn script_uses(command: &[String], index: usize) -> Option<ScriptUses
         let script = command[index].replace('\\', "/");
         return Some(Script::default().follow(&script).unwrap_or_default());
     }
-    let flags = |arg: &String| arg.starts_with('-') && !arg.starts_with("--");
-    let is_shell = |arg: &String| SHELLS.contains(&posix_basename(arg));
-    let shell = before.iter().position(is_shell)?;
-    if !flags(option) || !option.ends_with('c') {
-        return None;
-    }
+    let shell = shell_of_script(command, index)?;
     let mut options = command[shell + 1..index].iter();
     let start = Script {
-        is_strict: options.any(|arg| flags(arg) && arg.contains('e')),
+        is_strict: options.any(|arg| is_flags(arg) && arg.contains('e')),
         ..Script::default()
     };
     Some(start.follow(&command[index]).unwrap_or_default())
