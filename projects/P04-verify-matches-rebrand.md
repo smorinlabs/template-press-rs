@@ -1,4 +1,4 @@
-# [~] Project P04: Make `press verify` and `press rebrand` agree (v7.1.0)
+# [x] Project P04: Make `press verify` and `press rebrand` agree (v7.1.0)
 
 **References**
 
