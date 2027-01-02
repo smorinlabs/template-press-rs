@@ -18,7 +18,9 @@ use super::pathing::{posix_basename, posix_dirname};
 use super::removal_types::RemovalPlan;
 use super::reset::load_stub_content;
 use super::rules::Rules;
-use super::safety::{SafetyError, read_regular_nofollow, resolve_path_non_strict};
+use super::safety::{
+    SafetyError, assert_under_root, read_regular_nofollow, resolve_path_non_strict,
+};
 use super::self_remove::cut_blocks;
 use super::substitutions::SubstitutionError;
 
@@ -274,7 +276,7 @@ fn manifest_after_removal(
 ///
 /// # Errors
 ///
-/// Returns [`SafetyError`] if a folder cannot be read.
+/// Returns [`SafetyError`] if a folder cannot be read, is outside `root`, or is behind a link.
 pub fn remove_empty_crate_folders<'a>(
     root: &Path,
     removed: impl IntoIterator<Item = &'a str>,
@@ -294,6 +296,7 @@ pub fn remove_empty_crate_folders<'a>(
 
     for manifest in removed.into_iter().filter(|file| is_crate_manifest(file)) {
         let folder = root.join(posix_dirname(manifest));
+        assert_under_root(&folder, root)?;
         if folder.is_dir() {
             clean(&folder).map_err(|source| SafetyError::Io {
                 context: format!("delete empty folders in {}", folder.display()),
@@ -315,7 +318,7 @@ mod tests {
     use crate::rebrand::languages::Language;
     use crate::rebrand::removal_types::{RemovalMember, RemovalPlan};
     use crate::rebrand::rules::{EditRule, ResetRule, ResetStub, Rules};
-    use crate::rebrand::safety::resolve_target_path;
+    use crate::rebrand::safety::{create_symlink_auto, resolve_target_path};
 
     /// The files of the crate `xtask`, which the tests delete.
     const DELETED: [&str; 2] = ["xtask/Cargo.toml", "xtask/src/lib.rs"];
@@ -523,5 +526,19 @@ mod tests {
         remove_empty_crate_folders(&root, removed.copied()).expect("clean");
         assert!(!root.join("xtask").exists());
         assert!(root.join("xa/src/lib.rs").exists() && root.join("docs/empty").exists());
+    }
+
+    #[test]
+    fn folders_outside_the_root_or_behind_a_link_are_not_cleaned() {
+        let (dir, root) = workspace("[workspace]\nmembers = [\"x*\"]\n");
+        let root = root.join("xa");
+        let outside = resolve_target_path(Path::new("."), dir.path()).join("other");
+        fs::create_dir_all(outside.join("empty")).expect("mkdir");
+        create_symlink_auto(&outside, &root.join("linked"), true).expect("symlink");
+        for manifest in ["linked/Cargo.toml", "../other/Cargo.toml"] {
+            let result = remove_empty_crate_folders(&root, [manifest]);
+            assert!(result.is_err(), "{manifest}");
+            assert!(outside.join("empty").is_dir(), "{manifest}");
+        }
     }
 }

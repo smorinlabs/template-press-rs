@@ -2201,6 +2201,33 @@ fn a_command_can_remove_the_entry_of_a_removed_crate() {
     }
 }
 
+/// The check writes small manifests for deleted crates into its private copy. A file that this press
+/// does not delete gets none, and no link leads out of the copy.
+#[cfg(unix)]
+#[test]
+fn verify_writes_nothing_through_a_link() {
+    let rules = "[rules]\nextra_exclude_files = [\"gen.txt\"]\n\n\
+                 [[regenerate]]\nfile = \"gen.txt\"\ncommand = [\"cp\", \"made.txt\", \"gen.txt\"]\n\n\
+                 [[verify.ignore]]\nfield = \"app_name\"\nfile = \"gen.txt\"\n\
+                 reason = \"built by a command\"\n\n\
+                 [[remove]]\ndir = \"xtask\"\nreason = \"template only\"\n\n\
+                 [[edit]]\nfile = \"Cargo.toml\"\nexpect = \"xa\"\ncommand = [\"sh\", \"fix.sh\"]\n\n\
+                 [self_remove]\nenabled = false\nfiles = [\"linked/Cargo.toml\"]\n";
+    let members = "members = [\"xa\", \"xtask\"]";
+    let template = template_with_crates(["xtask", "xa"], members, rules, "");
+    let outside = template.repo.with_file_name("outside");
+    fs::create_dir(&outside).expect("mkdir");
+    std::os::unix::fs::symlink(&outside, template.repo.join("linked")).expect("symlink");
+    template.write("fix.sh", "true\n");
+    template.write("made.txt", "nothing\n");
+    template.write("gen.txt", "acmectl\n");
+    template.commit();
+    let out = template.verify(&[]);
+    let written: Vec<_> = fs::read_dir(&outside).expect("read dir").collect();
+    assert!(written.is_empty(), "{written:?}: {}", out.all());
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
 /// A rule whose command writes these bytes.
 #[cfg(unix)]
 fn rule_that_writes(data: &[u8]) -> String {

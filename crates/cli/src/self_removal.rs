@@ -12,14 +12,14 @@ use std::path::Path;
 use anyhow::{Context as _, Result};
 use serde::Serialize;
 use template_press::{
-    CommandWarning, FsyncPolicy, Identity, LeftoverCall, LeftoverKind, OwnedSandbox, RECEIPT_REL,
-    RULES_REL, RemovalPlan, RemoveMode, ResetPreview, ResetRule, Rules, SOURCE_CONFIG_REL,
-    SelfRemoveRecord, SubstitutionTable, SurfaceSnapshot, apply_block_cuts, apply_removal_plan,
-    apply_resets, check_remove_targets, delete_press_files, find_planned_leftovers,
-    find_written_leftovers, listed_command_warnings, make_sandbox_with_options,
-    plan_removals_with_snapshot, preflight_self_removal, remove_empty_crate_folders,
-    removed_crate_problems, render_leftover_counts, render_leftovers, translate_path,
-    validate_removal_conflicts,
+    CommandWarning, FsyncPolicy, HardlinkPolicy, Identity, LeftoverCall, LeftoverKind,
+    OwnedSandbox, RECEIPT_REL, RULES_REL, RemovalPlan, RemoveMode, ResetPreview, ResetRule, Rules,
+    SOURCE_CONFIG_REL, SafeRelPath, SelfRemoveRecord, SubstitutionTable, SurfaceSnapshot,
+    apply_block_cuts, apply_removal_plan, apply_resets, check_remove_targets, delete_press_files,
+    find_planned_leftovers, find_written_leftovers, listed_command_warnings,
+    make_sandbox_with_options, plan_removals_with_snapshot, preflight_self_removal,
+    remove_empty_crate_folders, removed_crate_problems, render_leftover_counts, render_leftovers,
+    safe_write_with_sync, translate_path, validate_removal_conflicts,
 };
 
 use crate::exit::Exit;
@@ -357,11 +357,15 @@ pub(crate) fn stand_in_for_removed_crates<'a>(
     removed: impl Iterator<Item = &'a String>,
 ) -> Result<()> {
     for (number, file) in removed.enumerate() {
-        let path = copy.join(file);
-        if file.ends_with("/Cargo.toml") && !path.exists() {
-            fs::create_dir_all(path.parent().unwrap_or(copy))?;
+        if file.ends_with("/Cargo.toml") && fs::symlink_metadata(copy.join(file)).is_err() {
             let text = format!("[package]\nname = \"removed-{number}\"\nversion = \"0.0.0\"\n");
-            fs::write(path, text)?;
+            let _ = safe_write_with_sync(
+                copy,
+                &SafeRelPath::new(file)?,
+                text.as_bytes(),
+                HardlinkPolicy::RefuseHardlinks,
+                FsyncPolicy::SkipSync,
+            )?;
         }
     }
     Ok(())

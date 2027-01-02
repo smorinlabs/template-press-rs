@@ -127,7 +127,8 @@ pub(crate) fn find(
     }
     if may_fix_manifest {
         let removed = plan.members().into_iter().map(|file| &file.current_file);
-        stand_in_for_removed_crates(&copy, removed.chain(&rules.self_remove.files))?;
+        let listed = rules.self_remove.files.iter().filter(|_| removes_press);
+        stand_in_for_removed_crates(&copy, removed.chain(listed))?;
     }
     restage_sandbox(&copy)?;
     add_origin(&copy, source)?;
