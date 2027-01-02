@@ -1860,7 +1860,60 @@ fn a_command_may_write_a_removed_path_again() {
     check_accepted(|| template_with_removal(command, REMOVED_FOLDER));
 }
 
-/// The command names the removed file without its folder, so this is not certain.
+/// The script fails at a path that it builds from a `cd`, or at the removed folder itself.
+#[cfg(unix)]
+#[test]
+fn a_script_may_not_need_a_removed_path() {
+    for (script, removed, name) in [
+        (
+            "cd tools && sh t.sh && cp out.txt ..",
+            REMOVED_FILE,
+            "tools/t.sh,",
+        ),
+        ("ls tools > out.txt", REMOVED_FOLDER, "tools/,"),
+        (
+            "grep [a-z] tools/t.sh > out.txt",
+            REMOVED_FILE,
+            "tools/t.sh,",
+        ),
+    ] {
+        let command = format!(r#"["sh", "-c", "{script}"]"#);
+        let cause = format!("argument '{script}' uses {name} which [[remove]] deletes");
+        check_refused(|| template_with_removal(&command, removed), &cause);
+    }
+}
+
+/// These work without the file, so both commands only warn.
+#[cfg(unix)]
+#[test]
+fn a_script_may_mention_a_removed_path() {
+    for script in [
+        "if test -f tools/t.sh; then sh tools/t.sh; else echo new > out.txt; fi",
+        "cat tools/t.sh > out.txt 2>/dev/null || echo new > out.txt",
+        "ls | grep -v tools/t.sh > out.txt",
+    ] {
+        let command = format!(r#"["sh", "-c", "{script}"]"#);
+        run_both(
+            || template_with_removal(&command, REMOVED_FILE),
+            |command, out, _| {
+                assert_eq!(
+                    out.exit,
+                    Exit::Success,
+                    "{command}: {script}: {}",
+                    out.all()
+                );
+                let warning = "may need tools/t.sh, which [[remove]] deletes";
+                assert!(
+                    out.stderr.contains(warning),
+                    "{command}: {script}: {}",
+                    out.all()
+                );
+            },
+        );
+    }
+}
+
+/// The script has another way if the first one fails, so this is not certain.
 #[cfg(unix)]
 #[test]
 fn both_commands_warn_about_the_name_of_a_removed_file() {

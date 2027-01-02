@@ -38,6 +38,7 @@ src/rebrand/rust_text.rs
 src/rebrand/safety.rs
 src/rebrand/sandbox.rs
 src/rebrand/self_remove.rs
+src/rebrand/shell_script.rs
 src/rebrand/substitutions.rs
 src/rebrand/synthesize.rs
 src/rebrand/verifier.rs

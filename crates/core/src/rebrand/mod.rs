@@ -53,6 +53,8 @@ pub(crate) mod sandbox;
 #[cfg(feature = "config")]
 pub(crate) mod self_remove;
 #[cfg(feature = "config")]
+mod shell_script;
+#[cfg(feature = "config")]
 pub(crate) mod substitutions;
 #[cfg(feature = "config")]
 pub(crate) mod synthesize;

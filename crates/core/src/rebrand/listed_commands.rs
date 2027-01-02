@@ -9,9 +9,12 @@ use serde::Serialize;
 
 use super::clean::py_repr;
 use super::identity::ValidationError;
-use super::pathing::{posix_basename, posix_dirname, posix_normpath, translate_path};
+use super::pathing::{
+    posix_basename, posix_dirname, posix_full_match, posix_normpath, translate_path,
+};
 use super::removal_types::RemovalPlan;
 use super::rules::{Rules, alias_component, control_alias_key};
+use super::shell_script::{needed_paths, script_at};
 
 /// More links than this in one path are a loop.
 const MAX_LINKS: usize = 40;
@@ -34,10 +37,8 @@ fn is_separator(c: char) -> bool {
 /// How a script uses a path. Only `[[remove]]` needs this, because its files may come back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Use {
-    /// The script needs the path, or it is not clear what it does.
+    /// The script may need the path.
     Needed,
-    /// The script checks whether the path exists, or deletes it.
-    Checked,
     /// The script writes the file, and its folder must exist.
     Written,
     /// The script makes the path, or has made it before.
@@ -53,8 +54,6 @@ struct Word {
     written: String,
     /// The folder that an earlier `cd` in the same text went to. Empty for the root.
     folder: String,
-    /// Whether the word is the folder of a `cd`.
-    is_cd: bool,
     used: Use,
 }
 
@@ -70,7 +69,6 @@ fn use_by(command: &str) -> Use {
     match command {
         "mkdir" | "md" => Use::Made,
         "touch" | "tee" => Use::Written,
-        "test" | "[" | "rm" | "del" => Use::Checked,
         _ => Use::Needed,
     }
 }
@@ -111,12 +109,11 @@ impl Script {
         }
     }
 
-    fn separator(&mut self, c: char, after_word: bool) {
+    fn separator(&mut self, c: char) {
         match c {
             '>' => self.redirected = true,
             ';' | '|' | '\n' => self.end_command(),
             '&' if !self.redirected => self.end_command(),
-            '[' if !after_word => "[".clone_into(&mut self.command),
             '(' => {
                 self.end_command();
                 self.open.push((c, self.folder.clone(), 0));
@@ -147,7 +144,6 @@ impl Script {
                 path: from.to_owned(),
                 written: path.to_owned(),
                 folder: self.folder.clone(),
-                is_cd,
                 used: if self.redirected {
                     Use::Written
                 } else {
@@ -204,7 +200,7 @@ fn words_in(text: &str) -> Vec<Word> {
             script.word(word, path, from_root);
         }
         if let Some(end) = end {
-            script.separator(end, !word.is_empty());
+            script.separator(end);
         }
         before = piece.chars().next_back();
     }
@@ -213,13 +209,11 @@ fn words_in(text: &str) -> Vec<Word> {
     script.words
 }
 
-/// A path that the script has made or checked before is not needed in the same way later.
+/// A path that the script has made before may be there again.
 fn resolve_uses(words: &mut [Word]) {
     let mut made: BTreeSet<String> = BTreeSet::new();
-    let mut checked: BTreeSet<String> = BTreeSet::new();
     for word in words {
         let path = control_alias_key(&word.in_folder());
-        let folder = posix_dirname(&path);
         if word.used == Use::Made {
             // `mkdir -p` makes the folders above too.
             made.extend(
@@ -227,21 +221,13 @@ fn resolve_uses(words: &mut [Word]) {
                     .map(|(end, _)| path[..end].to_owned()),
             );
         }
+        let folder = posix_dirname(&path);
         let in_new_folder = made.iter().any(|made| is_below(folder, made));
-        match word.used {
-            Use::Needed if made.contains(&path) => word.used = Use::Made,
-            Use::Needed if in_new_folder || checked.contains(&path) => word.used = Use::Checked,
-            Use::Written if in_new_folder => word.used = Use::Made,
-            _ => {}
+        if made.contains(&path) || (word.used == Use::Written && in_new_folder) {
+            word.used = Use::Made;
         }
-        match word.used {
-            Use::Written | Use::Made => {
-                made.insert(path);
-            }
-            Use::Checked => {
-                checked.insert(path);
-            }
-            Use::Needed => {}
+        if word.used != Use::Needed {
+            made.insert(path);
         }
     }
 }
@@ -252,7 +238,7 @@ fn is_below(path: &str, folder: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// Where `path` leads if it exists in `target`, without leaving `target`.
+/// Where `path` leads if it exists in `target`. A path may leave `target` and come back.
 fn follow_links(target: &Path, path: &str) -> Option<String> {
     if path.starts_with('/') {
         return None;
@@ -264,7 +250,11 @@ fn follow_links(target: &Path, path: &str) -> Option<String> {
         match part.as_str() {
             "" | "." => continue,
             ".." => {
-                current.pop()?;
+                if current.pop().is_none() {
+                    let real = fs::canonicalize(target.join(path)).ok()?;
+                    let inside = real.strip_prefix(fs::canonicalize(target).ok()?).ok()?;
+                    return Some(inside.to_str()?.replace('\\', "/"));
+                }
                 continue;
             }
             _ => current.push(part),
@@ -362,61 +352,80 @@ impl<'a> Removed<'a> {
             .any(|own| own == key || (self.is_folder && is_below(key, own)))
     }
 
-    /// Whether the command fails without this file, if `word` names it.
-    fn is_needed_by(&self, word: &Word, is_whole: bool) -> bool {
-        if self.by == RemovedBy::SelfRemove || is_whole {
-            return true;
-        }
+    /// Whether the command may fail without this file, if `word` names it.
+    fn may_be_needed_by(&self, word: &Word) -> bool {
         match word.used {
-            // The name of a folder can be any other word in a script.
-            Use::Needed => !self.is_folder || word.is_cd || word.written.contains('/'),
+            Use::Needed => true,
             // The folder of the file is gone too.
             Use::Written => {
                 self.is_folder && !self.keys.contains(&control_alias_key(&word.in_folder()))
             }
-            Use::Checked | Use::Made => false,
+            Use::Made => false,
         }
+    }
+
+    fn is_reached(&self, reached: &BTreeSet<String>) -> bool {
+        reached.iter().any(|key| self.contains(key))
     }
 }
 
-/// The entries of `removed` that an argument needs.
+/// The entries of `removed` that the argument at `index` needs.
+///
+/// A file of `[self_remove] files` may not come back, so every path to it counts. For `[[remove]]`,
+/// only the whole argument counts, and the paths that a shell script surely needs.
 fn needed_files<'a>(
     target: &Path,
-    argument: &str,
-    is_program: bool,
+    command: &[String],
+    index: usize,
     removed: &'a [Removed<'a>],
     original: &BTreeMap<String, String>,
 ) -> Vec<&'a Removed<'a>> {
-    let text = argument.replace('\\', "/");
-    let mut needed = vec![false; removed.len()];
-    let mut mark = |path: &str, is_needed: &dyn Fn(&Removed<'_>) -> bool| {
-        let reached = reached_files(target, path, is_program, original);
-        for (entry, needed) in removed.iter().zip(&mut needed) {
-            *needed |= is_needed(entry) && reached.iter().any(|key| entry.contains(key));
-        }
-    };
-    for word in words_in(&text) {
-        let is_whole = word.written == text;
-        // After `cd folder`, the path names `folder/path` if that file exists and stays.
-        let stays = !word.folder.is_empty()
-            && existing_file(target, &word.in_folder(), original).is_some_and(|file| {
-                let key = control_alias_key(&file);
-                !removed.iter().any(|entry| entry.contains(&key))
-            });
-        if !stays {
-            mark(&word.path, &|entry| entry.is_needed_by(&word, is_whole));
-        }
-    }
-    // A quoted path may contain spaces.
-    let quoted = text.split(['\'', '"']).filter(|t| t.contains(is_separator));
-    for path in quoted.chain([&*text]) {
-        mark(path, &|_| true);
-    }
+    let text = command[index].replace('\\', "/");
+    let reach = |path: &str| reached_files(target, path, index == 0, original);
+    let whole = reach(&text);
+    let needed: Vec<_> = script_at(command, index)
+        .map(|(script, is_strict)| needed_paths(script, is_strict))
+        .unwrap_or_default()
+        .iter()
+        .map(|path| reach(path))
+        .collect();
+    let named: Vec<_> = words_in(&text)
+        .iter()
+        .filter(|word| !names_other_file(target, word, removed, original))
+        .map(|word| reach(&word.path))
+        // A quoted path may contain spaces.
+        .chain(quoted_texts(&text).map(reach))
+        .collect();
     removed
         .iter()
-        .zip(needed)
-        .filter_map(|(entry, needed)| needed.then_some(entry))
+        .filter(|entry| {
+            let paths = match entry.by {
+                RemovedBy::SelfRemove => &named,
+                RemovedBy::Remove => &needed,
+            };
+            entry.is_reached(&whole) || paths.iter().any(|reached| entry.is_reached(reached))
+        })
         .collect()
+}
+
+/// The texts between quotes that are more than one word.
+fn quoted_texts(text: &str) -> impl Iterator<Item = &str> {
+    let parts = text.split(['\'', '"']);
+    parts.filter(|part| part.contains(is_separator))
+}
+
+/// After `cd folder`, a path names `folder/path` if that file exists and stays.
+fn names_other_file(
+    target: &Path,
+    word: &Word,
+    removed: &[Removed<'_>],
+    original: &BTreeMap<String, String>,
+) -> bool {
+    !word.folder.is_empty()
+        && existing_file(target, &word.in_folder(), original).is_some_and(|file| {
+            let key = control_alias_key(&file);
+            !removed.iter().any(|entry| entry.contains(&key))
+        })
 }
 
 /// One message for each argument that needs an entry of `removed`, or a link to it. Only the text
@@ -431,7 +440,7 @@ fn command_problems(
     let mut problems = Vec::new();
     for (kind, output, command) in commands(rules) {
         for (index, argument) in command.iter().enumerate() {
-            for entry in needed_files(target, argument, index == 0, removed, &original) {
+            for entry in needed_files(target, command, index, removed, &original) {
                 let file = entry.path;
                 let (output, argument) = (py_repr(output), py_repr(argument));
                 let (slash, table, fix) = match (entry.by, entry.is_folder) {
@@ -549,8 +558,16 @@ fn has_file_name(
     words
         .iter()
         .filter(|word| names.contains(&alias_component(posix_basename(&word.path))))
+        .filter(|word| by == RemovedBy::SelfRemove || word.used == Use::Needed)
         .filter(|word| {
-            by == RemovedBy::SelfRemove || matches!(word.used, Use::Needed | Use::Checked)
+            // `other/file` is not `folder/file`, but `..` can be any folder.
+            let path = posix_normpath(&word.path);
+            !path.contains('/')
+                || word.written.starts_with("..")
+                || listed.iter().any(|file| {
+                    let (file, path) = (control_alias_key(file), control_alias_key(&path));
+                    file == path || file.ends_with(&format!("/{path}"))
+                })
         })
         .filter(|word| {
             // After `cd folder`, the path names `folder/path` if that file exists.
@@ -632,23 +649,36 @@ pub(super) fn removed_command_warnings(
     let files = plan.members().into_iter().filter(|file| !file.missing_ok);
     let files = files.map(|file| &*file.current_file);
     let mut warnings = command_warnings(target, rules, files, RemovedBy::Remove, renamed)?;
-    for folder in plan
+    let original = reversed(renamed);
+    let files = plan.files.iter().filter(|file| !file.missing_ok);
+    let files = files.map(|file| (&file.current_file, false, std::slice::from_ref(file)));
+    let folders = plan
         .directories
         .iter()
-        .filter(|dir| !dir.members.is_empty())
-    {
-        let entry = Removed::new(&folder.current_dir, true, RemovedBy::Remove, renamed)?;
+        .filter(|dir| !dir.members.is_empty());
+    let folders = folders.map(|dir| (&dir.current_dir, true, &*dir.members));
+    for (path, is_folder, members) in files.chain(folders) {
+        let entry = Removed::new(path, is_folder, RemovedBy::Remove, renamed)?;
+        let mut paths = entry.keys.to_vec();
+        for member in members {
+            paths.push(control_alias_key(&member.current_file));
+            paths.push(control_alias_key(&translate_path(
+                &member.current_file,
+                renamed,
+            )?));
+        }
         for (rule, file, command) in commands(rules) {
-            for argument in command {
-                let words = words_in(&argument.replace('\\', "/"));
-                if words.iter().any(|word| {
-                    word.used == Use::Needed && entry.keys.contains(&control_alias_key(&word.path))
-                }) {
+            for (index, argument) in command.iter().enumerate() {
+                let is_known = warnings.iter().any(|known| {
+                    (known.rule, &*known.file, &known.argument) == (rule, file, argument)
+                        && entry.contains(&control_alias_key(&known.listed_file))
+                });
+                if !is_known && mentions(target, command, index, &entry, &paths, &original) {
                     warnings.push(CommandWarning {
                         rule,
                         file: file.to_owned(),
                         argument: argument.clone(),
-                        listed_file: folder.current_dir.clone(),
+                        listed_file: path.clone(),
                         table: Some("[[remove]]"),
                     });
                 }
@@ -656,6 +686,62 @@ pub(super) fn removed_command_warnings(
         }
     }
     Ok(warnings)
+}
+
+/// Whether the argument at `index` names `entry` or matches one of `paths`, which are in it.
+fn mentions(
+    target: &Path,
+    command: &[String],
+    index: usize,
+    entry: &Removed<'_>,
+    paths: &[String],
+    original: &BTreeMap<String, String>,
+) -> bool {
+    let text = command[index].replace('\\', "/");
+    let is_script = script_at(command, index).is_some();
+    let is_reached =
+        |path: &str| entry.is_reached(&reached_files(target, path, index == 0, original));
+    let may_need = |word: &Word| !is_script || entry.may_be_needed_by(word);
+    words_in(&text).iter().any(|word| {
+        may_need(word)
+            && !names_other_file(target, word, std::slice::from_ref(entry), original)
+            && (is_reached(&word.path) || is_reached(&word.in_folder()))
+    }) || quoted_texts(&text).any(is_reached)
+        || words_in(&simple_patterns(&text)).iter().any(|word| {
+            let pattern = control_alias_key(&word.in_folder());
+            may_need(word)
+                && pattern.contains(['*', '?'])
+                && pattern.contains(char::is_alphanumeric)
+                && paths.iter().any(|path| posix_full_match(path, &pattern))
+        })
+}
+
+/// `text` with `?` for each `[a-z]` and `*` for each `{a,b}`.
+fn simple_patterns(text: &str) -> String {
+    let mut simple = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(['[', '{']) {
+        let (before, group) = rest.split_at(start);
+        simple.push_str(before);
+        let (close, wildcard) = if group.starts_with('[') {
+            (']', '?')
+        } else {
+            ('}', '*')
+        };
+        let end = group.find(|c: char| c == close || c.is_whitespace() || "'\"".contains(c));
+        rest = match end {
+            Some(end) if group[end..].starts_with(close) => {
+                simple.push(wildcard);
+                &group[end + 1..]
+            }
+            _ => {
+                simple.push_str(&group[..1]);
+                &group[1..]
+            }
+        };
+    }
+    simple.push_str(rest);
+    simple
 }
 
 fn command_warnings<'a>(
@@ -784,36 +870,48 @@ mod tests {
     }
 
     #[test]
-    fn scripts_that_need_a_removed_file_are_problems() {
+    fn scripts_that_surely_need_a_removed_file_are_problems() {
         let dir = project();
         for script in [
             "sh scripts/gen.sh",
+            "./scripts/gen.sh",
             "cat < notes.txt",
             "cp notes.txt other.txt",
             "cp -r old/a.txt other",
             "python3 old/run.py",
+            "uv run python3 old/run.py",
+            "ls old > out.txt",
+            "cat \\\n  notes.txt",
             "ls ./old",
             "cd old && ls",
+            "cd scripts && sh gen.sh && cp out.txt ..",
+            "cd scripts; sh gen.sh",
+            "cd old && cat a.txt",
+            "grep [a-z] notes.txt > out.txt",
+            "grep -v '^#' 'notes.txt' > out.txt 2>&1",
             "echo new > old/a.txt",
             "mkdir -p old && cd old && cat ../scripts/gen.sh",
             "cat notes.txt && echo new > notes.txt",
-            "FILE=notes.txt make",
-            "tool --config=notes.txt",
+            "npm ci && sh scripts/gen.sh",
+            "set -e; cat notes.txt > out.txt; echo done",
+            "echo first\ncat notes.txt\n",
             // The command runs in the root before or after the other folder.
             "sh scripts/gen.sh && cd packages/web && sh scripts/gen.sh",
             "(cd packages/web && ls) && sh scripts/gen.sh",
-            "sh -c 'cd packages/web && ls'; sh scripts/gen.sh",
             "ls packages/web; sh scripts/gen.sh",
             "cd packages/web && sh ../../scripts/gen.sh",
             "cd packages/web && cd ../.. && sh scripts/gen.sh",
-            "cd $HOME && sh scripts/gen.sh",
-            "cd packages && sh scripts/gen.sh",
         ] {
             let (problems, _) = found(dir.path(), &["sh", "-c", script]);
             assert_eq!(problems, 1, "{script}");
         }
-        for command in [["sh", "notes.txt"], ["ls", "old"], ["touch", "notes.txt"]] {
-            assert_eq!(found(dir.path(), &command).0, 1, "{command:?}");
+        for command in [
+            &["sh", "notes.txt"][..],
+            &["ls", "old"],
+            &["touch", "notes.txt"],
+            &["bash", "-ec", "cat notes.txt; echo done"],
+        ] {
+            assert_eq!(found(dir.path(), command).0, 1, "{command:?}");
         }
     }
 
@@ -830,24 +928,166 @@ mod tests {
             "cd 'packages/web' && sh \"scripts/gen.sh\"",
             "(cd packages && cd web && sh ./scripts/gen.sh)",
             "cat scripts/gen.sh.bak packages/web/scripts/gen.sh",
+            // Another folder that does not exist.
+            "sh myscripts/gen.sh",
+            "cat other/*.sh",
         ] {
             assert_eq!(found(dir.path(), &["sh", "-c", script]), (0, 0), "{script}");
         }
     }
 
+    /// Each of these may also work without the file.
     #[test]
     fn scripts_that_may_need_a_removed_file_are_warnings() {
         let dir = project();
         for script in [
-            "cd scripts && sh gen.sh",
+            "if test -f notes.txt; then cat notes.txt > out.txt; else echo n > out.txt; fi",
+            "if [ -f notes.txt ]; then cat notes.txt; fi",
             "test -f notes.txt && cat notes.txt",
             "[ -f notes.txt ] && cat notes.txt",
+            "cat notes.txt > out.txt 2>/dev/null || echo n > out.txt",
+            "cd scripts && sh gen.sh || echo new > ../out.txt",
+            "for f in notes.txt; do cat $f; done",
+            // The result of the script is the result of the last command.
+            "cat notes.txt; echo done",
+            "cat notes.txt | sort",
+            "echo $(cat notes.txt)",
+            // Another program may make the file.
+            "npm run build && cat notes.txt",
+            "make notes.txt && sh notes.txt",
             "rm notes.txt",
+            "FILE=notes.txt make",
+            "tool --config=notes.txt",
+            "tool --exclude=old",
+            "tool --ignore=notes.txt > out.txt",
+            "find . -not -path './old/*' -name '*.md'",
+            "ls | grep -v notes.txt",
+            "grep -v notes.txt other.txt",
+            "sed 's| - scripts/gen.sh||' other.txt > out.txt",
+            "sh -c 'cat notes.txt'",
+            "cat scripts/*.sh",
+            "cat [m-o]otes.txt",
+            "cat {notes,other}.txt",
+            "cd scripts && cat *.sh",
+            "cd $HOME && sh scripts/gen.sh",
+            "cd packages && sh scripts/gen.sh",
             "python3 -m old.run",
             "echo old",
+            "echo run notes.txt",
         ] {
             assert_eq!(found(dir.path(), &["sh", "-c", script]), (0, 1), "{script}");
         }
+        for command in [
+            ["python3", "fix.py", "--drop=scripts/gen.sh"],
+            ["sed", "s| - scripts/gen.sh||", "other.txt"],
+            ["python3", "-c", "print(1 > 2, 'notes.txt')"],
+            ["python3", "-c", "cat notes.txt"],
+        ] {
+            assert_eq!(found(dir.path(), &command), (0, 1), "{command:?}");
+        }
+    }
+
+    /// A refusal may not stop a script that works after the press.
+    #[cfg(unix)]
+    #[test]
+    fn a_script_that_works_without_the_files_is_not_a_problem() {
+        for script in [
+            "(cat notes.txt) || true",
+            "(set -e; cat notes.txt); echo done",
+            "(set -e); cat notes.txt; echo done",
+            "set -e; set +e; cat notes.txt; echo done",
+            "set -e; cat notes.txt && echo a; echo done",
+            "set -e; cat notes.txt || echo none",
+            "set -e; cat notes.txt | sort; echo done",
+            "{ cat notes.txt; echo done; }",
+            "! cat notes.txt",
+            "cat notes.txt & wait",
+            "f() { cat notes.txt; }; echo done",
+            "true # && cat notes.txt",
+            "echo 'a; cat notes.txt'",
+            "echo \"$(cat notes.txt)\"",
+            "echo `cat notes.txt`",
+            "cat <<END\nnotes.txt\nEND",
+            "cat notes.txt\necho done\n",
+            "cat notes.txt &&\necho a; echo done",
+            "exit 0; cat notes.txt",
+            "echo a \\| cat notes.txt",
+            "echo \"a\\\" && cat notes.txt && echo\"",
+            "echo \"$(echo \"a\" && cat notes.txt)\"",
+            "echo a >&notes.txt",
+            "cd \"$PWD\" && echo a > notes.txt && cat notes.txt",
+            "echo a | tee notes.txt && cat notes.txt",
+            "sh -c 'echo a > notes.txt' && cat < notes.txt",
+            "mkdir -p old/new && cp packages/web/scripts/gen.sh old/new && ls old/new/gen.sh",
+            "cd scripts; echo a > gen.sh; cat gen.sh",
+            "sed -n -e p -e 's/notes.txt//' packages/web/scripts/gen.sh",
+            "ls packages -I notes.txt; true",
+            "case a in notes.txt) cat notes.txt;; esac",
+            "X=notes.txt; echo $X",
+            "ls 2>&1 | cat; cat < notes.txt; echo done",
+            "test -f notes.txt && cat notes.txt; true",
+            "while cat notes.txt; do echo a; done",
+            "rm -rf old && mkdir old && ls old",
+            "touch notes.txt && mv notes.txt a.txt && cat a.txt",
+        ] {
+            let dir = project();
+            let (problems, _) = found(dir.path(), &["sh", "-c", script]);
+            for file in ["scripts/gen.sh", "notes.txt", "old/a.txt", "old/run.py"] {
+                fs::remove_file(dir.path().join(file)).expect("remove");
+            }
+            fs::remove_dir(dir.path().join("old")).expect("remove");
+            // ast-grep-ignore: rs-shell-invocation -- compares the result with a real shell
+            let run = std::process::Command::new("sh")
+                .args(["-c", script])
+                .current_dir(dir.path())
+                .output()
+                .expect("sh");
+            assert!(run.status.success(), "{script}: {run:?}");
+            assert_eq!(problems, 0, "{script}");
+        }
+    }
+
+    /// The name of the file is also an ordinary word.
+    #[test]
+    fn a_bare_word_is_not_surely_a_file() {
+        let dir = project();
+        fs::write(dir.path().join("build"), "x\n").expect("write");
+        let mut plan = plan();
+        plan.files = vec![member("build")];
+        let renamed = BTreeMap::new();
+        for (script, problems) in [
+            ("npm run build", 0),
+            ("echo run build > x", 0),
+            ("sh build", 1),
+        ] {
+            let rules = rules(&["sh", "-c", script]);
+            let found = removed_command_problems(dir.path(), &rules, &plan, &renamed);
+            assert_eq!(found.expect("problems").len(), problems, "{script}");
+            let found = removed_command_warnings(dir.path(), &rules, &plan, &renamed);
+            assert!(
+                problems > 0 || found.expect("warnings").len() == 1,
+                "{script}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_may_leave_the_repository_and_come_back() {
+        let dir = project();
+        let name = dir.path().file_name().expect("name").to_string_lossy();
+        let to = format!("../{name}/notes.txt");
+        std::os::unix::fs::symlink(&to, dir.path().join("rel")).expect("symlink");
+        for command in [
+            &["cat", "rel"][..],
+            &["cat", &to],
+            &["sh", "-c", "cat rel"],
+            &["sh", "-c", "cd packages && cat ../rel"],
+        ] {
+            assert_eq!(found(dir.path(), command).0, 1, "{command:?}");
+        }
+        let outside = ["cat", "../other/notes.txt"];
+        assert_eq!(found(dir.path(), &outside).0, 0);
     }
 
     /// A file of `[self_remove] files` may not come back, so every path to it is a problem.
