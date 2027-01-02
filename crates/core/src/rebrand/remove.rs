@@ -1174,23 +1174,32 @@ pub fn check_remove_targets(
         };
         let prefix = format!("{table} {}: ", rule.file);
         let path = target.join(&rule.file);
+        let is_missing = fs::symlink_metadata(&path).is_err();
+        // Before the other checks, because some systems refuse to look for such a name.
+        if by_press
+            && is_missing
+            && rule.file.contains(['*', '?', '['])
+            && !previously_removed.contains(&rule.file)
+        {
+            problems.push(format!(
+                "{prefix}does not exist. A pattern does not work here, so list each file"
+            ));
+            continue;
+        }
         if let Err(err) =
             assert_under_root(&path, target).and_then(|()| assert_ancestors_real(&path, target))
         {
             problems.push(format!("{prefix}{err}"));
             continue;
         }
-        if fs::symlink_metadata(&path).is_err() {
+        if is_missing {
             if previously_removed.contains(&rule.file) {
                 continue;
             }
             if by_press {
-                let hint = if rule.file.contains(['*', '?', '[']) {
-                    "A pattern does not work here, so list each file"
-                } else {
-                    "Delete the entry or restore the file"
-                };
-                problems.push(format!("{prefix}does not exist. {hint}"));
+                problems.push(format!(
+                    "{prefix}does not exist. Delete the entry or restore the file"
+                ));
                 continue;
             }
             problems.push(format!(

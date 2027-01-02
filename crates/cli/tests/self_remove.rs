@@ -444,6 +444,8 @@ fn second_press_keeps_history() {
         &["checkout", &template, "--", RULES, "press/stubs"],
     );
     project.commit();
+    let out = project.press_again(&["--keep-press"]);
+    project.refuses_without_writing(&out, Exit::Usage, "re-press with --force");
     let out = project.press_again(&["--force", "--keep-press"]);
     check(&out, Exit::Success);
     assert!(project.has(RULES) && project.has(STUB));
@@ -2184,6 +2186,33 @@ fn problems_with_listed_files_name_their_table() {
             assert_eq!(project.status(), status);
         }
     }
+}
+
+/// Windows cannot look for a file whose name has `*`, so the advice comes before the file system.
+#[cfg(unix)]
+#[test]
+fn a_pattern_gets_its_advice_before_any_other_check() {
+    let project = Project::plain();
+    project.write("tools/gate.sh", "true\n");
+    std::os::unix::fs::symlink("tools", project.repo.join("link")).expect("link");
+    project.rules("[self_remove]\nfiles = [\"link/*.sh\"]\n");
+    project.commit();
+    let advice = "link/*.sh: does not exist. A pattern does not work here, so list each file";
+    for out in [project.run("verify", &[]), project.press(&[])] {
+        project.refuses_without_writing(&out, Exit::Usage, advice);
+    }
+}
+
+/// A listed file may have the characters of a pattern in its name, as in `pages/[id].tsx`.
+#[test]
+fn a_file_name_with_brackets_is_not_a_pattern() {
+    let project = Project::plain();
+    project.write("pages/[id].tsx", "template only\n");
+    project.rules("[self_remove]\nfiles = [\"pages/[id].tsx\"]\n");
+    project.commit();
+    check(&project.run("verify", &[]), Exit::Success);
+    check(&project.press(&[]), Exit::Success);
+    assert!(!project.has("pages/[id].tsx"));
 }
 
 /// `press` deletes the file, so only a new project that keeps `press` has it.

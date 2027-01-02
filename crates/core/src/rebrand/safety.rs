@@ -903,6 +903,8 @@ fn check_root_containment(
             }
             Ok(_) => {}
             Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+            // On Windows, no file can have such a name, for example `*.sh`.
+            Err(err) if cfg!(windows) && err.kind() == io::ErrorKind::InvalidFilename => break,
             Err(source) => return Err(source).io_ctx("lstat", &cur),
         }
     }
@@ -2428,6 +2430,17 @@ mod tests {
         let td = TempDir::new().expect("create tempdir");
         let path = resolve_target_path(Path::new("."), td.path());
         (td, path)
+    }
+
+    /// Windows refuses to look for such a name, so no file can have it.
+    #[test]
+    fn a_name_that_no_file_can_have_is_only_missing() {
+        let (_td, root) = canonical_tempdir();
+        for name in ["*.sh", "*/a.sh", "gone/?.sh"] {
+            let path = root.join(name);
+            assert_under_root(&path, &root).expect(name);
+            assert_ancestors_real(&path, &root).expect(name);
+        }
     }
 
     // G2 / G2+ — SafeRelPath hostile inputs (ported from test_safety.py)
