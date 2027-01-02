@@ -307,6 +307,21 @@ fn rebrand_allows_a_command_to_write_a_name_that_is_nowhere_else() {
 }
 
 #[test]
+fn verify_warns_when_rebrand_would_refuse_the_folder() {
+    let template = Template::python(&[(".gitignore", b"*.tmp\n")]);
+    template.commit();
+    template.write("src/acme_widget/left.tmp", "x");
+    let rebrand = template.rebrand(&orbit(), &["--dry-run"]);
+    assert_eq!(rebrand.exit, Exit::Usage, "{}", rebrand.all());
+    let out = template.verify(&[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let warning = "warning: press rebrand would refuse this folder, whatever the new names are:";
+    assert!(out.stderr.contains(warning), "{}", out.all());
+    assert!(out.stderr.contains("left.tmp"), "{}", out.all());
+    assert!(!out.stderr.contains("of this shape"), "{}", out.all());
+}
+
+#[test]
 fn verify_warns_about_name_shapes_that_rebrand_refuses() {
     let plain = Template::python(&[]);
     plain.commit();

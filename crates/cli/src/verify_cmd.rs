@@ -997,14 +997,23 @@ fn verify(
         || equal_collision.is_some();
 
     // `press` refuses a target that has a receipt, whatever the new names are.
-    let name_shapes = if failed || receipt_present(&target) {
-        Vec::new()
-    } else {
+    let mut name_shapes = Vec::new();
+    if !failed && !receipt_present(&target) {
         match try_name_shapes(&target, &source) {
-            Ok(shapes) => shapes,
+            Ok(shapes) => name_shapes = shapes,
             Err(err) => return fail(stderr, &format!("cannot try other names: {err}")),
         }
+    }
+    // The shapes have no name in common, so one message for all of them is not about the names.
+    let folder_problem = match name_shapes.as_slice() {
+        [first, rest @ ..] if rest.iter().all(|s| s.problem == first.problem) => {
+            first.problem.clone()
+        }
+        _ => None,
     };
+    if folder_problem.is_some() {
+        name_shapes.clear();
+    }
 
     if as_json {
         let payload = VerifyJson {
@@ -1055,15 +1064,22 @@ fn verify(
             );
         }
     }
+    let mut warn = |text: &str, problem: &str| {
+        let _ = writeln!(stderr, "warning: {text}");
+        for line in problem.lines().take(6) {
+            let _ = writeln!(stderr, "  {line}");
+        }
+    };
+    if let Some(problem) = &folder_problem {
+        warn(
+            "press rebrand would refuse this folder, whatever the new names are:",
+            problem,
+        );
+    }
     for NameShape { shape, problem, .. } in &name_shapes {
         if let Some(problem) = problem {
-            let _ = writeln!(
-                stderr,
-                "warning: press rebrand refuses new names of this shape: {shape}"
-            );
-            for line in problem.lines().take(6) {
-                let _ = writeln!(stderr, "  {line}");
-            }
+            let text = format!("press rebrand refuses new names of this shape: {shape}");
+            warn(&text, problem);
         }
     }
     for program in &missing_programs {

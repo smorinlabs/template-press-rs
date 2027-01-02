@@ -235,6 +235,10 @@ pub(crate) fn dry_run_problem(target: &Path, names: &Identity) -> Result<Option<
         return Ok(None);
     }
     let text = String::from_utf8_lossy(&stderr);
-    let error = text.find("error: ").map_or("", |start| &text[start..]);
+    // Files that block a folder rename are listed on stdout, without an error line.
+    let error = text.find("error: ").map_or_else(
+        || String::from_utf8_lossy(&stdout).into_owned(),
+        |start| text[start..].to_owned(),
+    );
     Ok(Some(error.trim_end().to_owned()))
 }
