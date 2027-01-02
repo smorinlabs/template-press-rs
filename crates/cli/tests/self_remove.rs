@@ -847,8 +847,11 @@ fn keep_press_then_stale_path_is_named() {
     project.refuses_without_writing(&out, Exit::Usage, "src/demo_widget/hook.py");
 }
 
-/// A template whose display name is only in a template-only block.
-fn name_only_in_a_block() -> Project {
+/// Answers whose display name has other words than the package name.
+const UNRELATED: [&str; 5] = ["Acme", "Tool", "acmectl", "acmelabs", "Quartz Lantern"];
+
+/// A template whose display name is nowhere yet.
+fn without_display_name() -> Project {
     let project = Project::plain();
     // The package name also matches a display name with the same words, so this one has others.
     for file in ["README.md", "src/demo_widget/__init__.py"] {
@@ -857,6 +860,12 @@ fn name_only_in_a_block() -> Project {
     }
     let source = project.read(SOURCE);
     project.write(SOURCE, &source.replace("Demo Widget", "Copper Board"));
+    project
+}
+
+/// A template whose display name is only in a template-only block.
+fn name_only_in_a_block() -> Project {
+    let project = without_display_name();
     project.write("Justfile", &block("# Copper Board\n"));
     project.rules("[self_remove]\nblocks = [\"Justfile\"]\n");
     project.commit();
@@ -866,8 +875,7 @@ fn name_only_in_a_block() -> Project {
 #[test]
 fn name_only_in_a_block_writes_nothing() {
     let project = name_only_in_a_block();
-    let names = ["Acme", "Tool", "acmectl", "acmelabs", "Quartz Lantern"];
-    let out = project.press_as(names, &[]);
+    let out = project.press_as(UNRELATED, &[]);
     project.refuses_without_writing(&out, Exit::Runtime, "nothing written");
     assert!(out.stderr.contains("Quartz Lantern"), "{}", out.stderr);
 }
@@ -1205,4 +1213,99 @@ fn verify_does_not_change_the_target() {
     check(&project.run("verify", &[]), Exit::Success);
     assert_eq!(project.status(), "");
     assert_eq!(git(&project.repo, &["rev-parse", "HEAD"]).trim(), before);
+}
+
+const CUT: &str = "[self_remove]\nblocks = [\"Justfile\"]\n";
+const LISTED: &str = "[self_remove]\nfiles = [\"ci/check.txt\"]\n";
+const REMOVE_FILE: &str = "[[remove]]\nfile = \"old/notes.txt\"\nreason = \"template only\"\n";
+const REMOVE_DIR: &str = "[[remove]]\ndir = \"old\"\nreason = \"template only\"\n";
+const RESET: &str = "[[reset]]\nfile = \"old/notes.txt\"\nstub = \"New notes\\n\"\n\
+                     [rules]\nextra_exclude_files = [\"old/notes.txt\"]\n";
+
+/// A template with its display name only in files that a press deletes, cuts, or replaces.
+fn name_only_in_lost_text(own: &str, other: &str) -> Project {
+    let project = without_display_name();
+    project.write("Justfile", &format!("test:\n{}", block("# Copper Board\n")));
+    project.write("ci/check.txt", "Copper Board\n");
+    if own == CUT {
+        fs::remove_file(project.repo.join("ci/check.txt")).expect("remove");
+    } else {
+        project.write("Justfile", "test:\n");
+    }
+    project.write("old/notes.txt", "Copper Board\n");
+    project.rules(&format!("{own}\n{other}"));
+    project
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_a_name_in_lost_text() {
+    // Each template has its own thread, to stay below the time limit.
+    std::thread::scope(|scope| {
+        for (own, other) in [
+            (CUT, REMOVE_FILE),
+            (LISTED, REMOVE_FILE),
+            (LISTED, REMOVE_DIR),
+            (CUT, RESET),
+        ] {
+            scope.spawn(move || check_name_in_lost_text(own, other));
+        }
+    });
+}
+
+#[track_caller]
+fn check_name_in_lost_text(own: &str, other: &str) {
+    let project = name_only_in_lost_text(own, other);
+    project.commit();
+    let out = project.run("verify", &[]);
+    project.refuses_without_writing(&out, Exit::Runtime, "after removing press:\n");
+    let data = verify_json(&project, Exit::Runtime);
+    let after = data["after_removal"].as_str().expect("after_removal");
+    assert!(after.contains("'Copper Board' not found"), "{after}");
+    assert!(!after.contains("[[remove]]"), "{after}");
+
+    let out = project.press_as(UNRELATED, &[]);
+    project.refuses_without_writing(&out, Exit::Runtime, "'Quartz Lantern' not found");
+    let out = project.press_as(UNRELATED, &["--keep-press", "--dry-run"]);
+    check(&out, Exit::Success);
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_a_name_that_stays() {
+    std::thread::scope(|scope| {
+        for (own, other) in [(CUT, RESET), (LISTED, REMOVE_DIR)] {
+            scope.spawn(move || {
+                let project = name_only_in_lost_text(own, other);
+                project.write("docs/intro.txt", "Copper Board\n");
+                project.commit();
+                check(&project.run("verify", &[]), Exit::Success);
+                assert_eq!(project.status(), "", "press verify changed files");
+                check(&project.press_as(UNRELATED, &[]), Exit::Success);
+            });
+        }
+    });
+}
+
+/// Self-removal is not the reason for this problem, so the check after removal does not report it.
+#[test]
+fn verify_after_removal_ignores_a_name_that_is_lost_anyway() {
+    let project = name_only_in_lost_text(CUT, REMOVE_FILE);
+    project.write("Justfile", &format!("test:\n{}", block("# a tool\n")));
+    project.commit();
+    let data = verify_json(&project, Exit::Success);
+    assert!(data.get("after_removal").is_none(), "{data}");
+    let out = project.press_as(UNRELATED, &["--keep-press", "--dry-run"]);
+    check(&out, Exit::Runtime);
+}
+
+#[test]
+fn verify_reports_a_stale_removal() {
+    let project = name_only_in_a_block();
+    project.rules(&format!("{CUT}\n{REMOVE_FILE}"));
+    project.commit();
+    let out = project.run("verify", &[]);
+    project.refuses_without_writing(
+        &out,
+        Exit::Usage,
+        "remove target old/notes.txt: does not exist",
+    );
 }

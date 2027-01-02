@@ -12,16 +12,17 @@ use anyhow::{Context as _, Result};
 use serde::Serialize;
 use template_press::{
     FsyncPolicy, Identity, LeftoverCall, LeftoverKind, OwnedSandbox, RECEIPT_REL, RULES_REL,
-    RemovalPlan, RemoveMode, ResetPreview, Rules, SOURCE_CONFIG_REL, SelfRemoveRecord,
-    SubstitutionTable, SurfaceSnapshot, apply_block_cuts, check_remove_targets, delete_press_files,
-    find_planned_leftovers, find_written_leftovers, make_sandbox_with_options,
-    plan_removals_with_snapshot, preflight_self_removal, remove_command_conflicts,
-    render_leftover_counts, render_leftovers, translate_path, validate_removal_conflicts,
+    RemovalPlan, RemoveMode, ResetPreview, ResetRule, Rules, SOURCE_CONFIG_REL, SelfRemoveRecord,
+    SubstitutionTable, SurfaceSnapshot, apply_block_cuts, apply_removal_plan, apply_resets,
+    check_remove_targets, delete_press_files, find_planned_leftovers, find_written_leftovers,
+    make_sandbox_with_options, plan_removals_with_snapshot, preflight_self_removal,
+    remove_command_conflicts, render_leftover_counts, render_leftovers, translate_path,
+    validate_removal_conflicts,
 };
 
 use crate::exit::Exit;
 use crate::rebrand_cmd::add_origin;
-use crate::verify_cmd::{restage_sandbox, verify_after_removal};
+use crate::verify_cmd::{identity_problems, restage_sandbox, verify_after_removal};
 
 /// Decide whether this run removes `press`, and if so, add the listed files to the removal rules.
 pub(crate) fn choose(mut rules: Rules, keep_press: bool, remove_press: bool) -> Rules {
@@ -306,6 +307,7 @@ pub(crate) struct RemovalCheck {
     /// Why `press rebrand` would refuse the rules.
     pub(crate) problems: Vec<String>,
     calls: Vec<LeftoverCall>,
+    resets: Vec<(ResetRule, String)>,
     /// What the check of the template without `press` printed, if it failed.
     pub(crate) after_removal: Option<String>,
 }
@@ -358,18 +360,25 @@ impl RemovalCheck {
         Ok(Self {
             problems,
             calls: all_leftovers(target, &removing, &plan, resets, snapshot)?,
+            resets: resets
+                .iter()
+                .map(|p| (p.rule.clone(), p.stub_text.clone()))
+                .collect(),
             after_removal: None,
         })
     }
 
     /// Check a private copy of the template without the listed files and blocks.
     ///
-    /// The rules, the stubs, and the `[[remove]]` files stay, because the check needs them.
+    /// The full check needs the rules, the stubs, and the `[[remove]]` files, so these stay. Names
+    /// are then checked again without the text that the other rules delete or replace. `plan` has
+    /// only the `[[remove]]` rules.
     pub(crate) fn rehearse(
         &mut self,
         target: &Path,
         source: &Identity,
         rules: &Rules,
+        plan: &RemovalPlan,
         snapshot: &SurfaceSnapshot,
         fsync: FsyncPolicy,
     ) -> Result<()> {
@@ -388,8 +397,39 @@ impl RemovalCheck {
         let mut text = Vec::new();
         if verify_after_removal(&copy, fsync, &mut text) != Exit::Success {
             self.after_removal = Some(String::from_utf8_lossy(&text).trim_end().to_owned());
+            return Ok(());
+        }
+
+        if plan.members().is_empty() && self.resets.is_empty() {
+            return Ok(());
+        }
+        let mut problems = self.problems_after_rules(&copy, source, rules, plan)?;
+        if !problems.is_empty() {
+            // Leave out the problems that the new project also has if it keeps `press`.
+            let owned = OwnedSandbox::new(Some(target))?;
+            let kept = make_sandbox_with_options(target, owned.path(), fsync, Some(snapshot))?.path;
+            add_origin(&kept, source)?;
+            let before = self.problems_after_rules(&kept, source, rules, plan)?;
+            problems.retain(|problem| !before.contains(problem));
+        }
+        if !problems.is_empty() {
+            self.after_removal = Some(format!("error: {}", problems.join("\nerror: ")));
         }
         Ok(())
+    }
+
+    /// Apply the `[[remove]]` and `[[reset]]` rules to a private copy, and check its names.
+    fn problems_after_rules(
+        &self,
+        copy: &Path,
+        source: &Identity,
+        rules: &Rules,
+        plan: &RemovalPlan,
+    ) -> Result<Vec<String>> {
+        let _ = apply_resets(copy, &self.resets)?;
+        let _ = apply_removal_plan(copy, plan, &BTreeMap::new())?;
+        restage_sandbox(copy)?;
+        identity_problems(copy, source, rules)
     }
 
     /// Whether `press rebrand` would refuse the template because of what was found.

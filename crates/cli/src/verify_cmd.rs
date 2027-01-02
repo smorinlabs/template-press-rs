@@ -309,6 +309,29 @@ fn outdated_rule_paths(
     Ok(problems)
 }
 
+/// What is wrong with the names in a private copy, such as a name that is nowhere.
+pub(crate) fn identity_problems(
+    copy: &Path,
+    source: &Identity,
+    rules: &Rules,
+) -> Result<Vec<String>> {
+    let languages = check_target_languages(copy, rules.languages.as_deref(), &[])?;
+    let (fields, substring) = scan_scope(&load_verify_config(copy)?, source, rules);
+    let snapshot = capture_surface_snapshot(copy)?;
+    let (problems, _) = preflight(
+        copy,
+        source,
+        rules,
+        &fields,
+        &substring,
+        &BTreeMap::new(),
+        &languages,
+        Some(&snapshot),
+        &mut std::io::sink(),
+    )?;
+    Ok(problems)
+}
+
 fn equal_pair(source: &Identity) -> Option<(String, String)> {
     let items = source.as_prompted_fields();
     for i in 0..items.len() {
@@ -1176,7 +1199,14 @@ fn check(
 
     if removes_press
         && !failed
-        && let Err(err) = removal.rehearse(&target, &source, &rules, &target_snapshot, fsync)
+        && let Err(err) = removal.rehearse(
+            &target,
+            &source,
+            &rules,
+            &removal_plan,
+            &target_snapshot,
+            fsync,
+        )
     {
         return fail(stderr, &format!("cannot check without press: {err}"));
     }
