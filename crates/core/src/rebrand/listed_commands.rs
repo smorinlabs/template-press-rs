@@ -263,7 +263,12 @@ fn follow_links(target: &Path, path: &str) -> Option<String> {
                 if current.pop().is_none() {
                     let real = fs::canonicalize(target.join(path)).ok()?;
                     let inside = real.strip_prefix(fs::canonicalize(target).ok()?).ok()?;
-                    return Some(inside.to_str()?.replace('\\', "/"));
+                    let inside = inside.to_str()?;
+                    return Some(if cfg!(windows) {
+                        inside.replace('\\', "/")
+                    } else {
+                        inside.to_owned()
+                    });
                 }
                 continue;
             }

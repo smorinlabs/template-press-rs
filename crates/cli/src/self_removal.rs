@@ -297,8 +297,8 @@ pub(crate) fn finish(
     let mentions: Vec<String> = snapshot
         .entries
         .iter()
+        .filter(|entry| mentions_check(target, &entry.rel))
         .map(template_press::SurfaceEntry::rel_posix)
-        .filter(|file| mentions_check(target, file))
         .collect();
     if !mentions.is_empty() {
         let _ = writeln!(
@@ -314,8 +314,8 @@ pub(crate) fn finish(
 }
 
 /// Whether `file` is a Markdown file that mentions the `press-verify` check.
-fn mentions_check(target: &Path, file: &str) -> bool {
-    let markdown = Path::new(file).extension().is_some_and(|found| {
+fn mentions_check(target: &Path, file: &Path) -> bool {
+    let markdown = file.extension().is_some_and(|found| {
         ["md", "markdown", "mdx"]
             .iter()
             .any(|e| found.eq_ignore_ascii_case(e))

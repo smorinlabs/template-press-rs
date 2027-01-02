@@ -2032,3 +2032,17 @@ fn a_press_file_that_changes_during_the_run_is_kept() {
         assert!(out.stderr.contains("Save them first"), "{}", out.stderr);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn file_names_may_have_a_backslash() {
+    let project = Project::plain();
+    project.write("docs/a\\b.txt", "a tool\n");
+    project.write("docs/c\\d.md", "Require the press-verify check.\n");
+    project.rules("");
+    project.commit();
+    check(&project.run("verify", &[]), Exit::Success);
+    let out = project.press(&[]);
+    check(&out, Exit::Success);
+    assert!(out.stdout.contains(REMINDER), "{}", out.stdout);
+}

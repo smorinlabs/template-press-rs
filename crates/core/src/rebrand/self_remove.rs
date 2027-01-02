@@ -154,7 +154,7 @@ fn run_pattern(commands: &str) -> String {
     const OPTION: &str = r"--(?:log-level|log-format|color)(?:=|\s+)\S+";
     const NAME_END: &str = r"(?:$|[^\p{L}\p{N}_-])";
     format!(
-        r"{NAME_START}(?:press|template-press){VERSION}(?:\s+(?:--|{FLAG}|{OPTION}))*\s+(?:{commands}){NAME_END}"
+        r"{NAME_START}(?:press|template-press)(?i:\.exe)?{VERSION}(?:\s+(?:--|{FLAG}|{OPTION}))*\s+(?:{commands}){NAME_END}"
     )
 }
 
@@ -196,8 +196,13 @@ fn leftover_lines<'a>(
     let mut calls = Vec::new();
     for (number, line) in lines {
         let text = line.trim();
-        let broken = BROKEN_CALL_RE.is_match(text)
-            || deleted.iter().any(|file| text.contains(file.as_str()))
+        // `press\stubs`, or `press\\stubs` in a quoted string
+        let with_slashes = text.replace("\\\\", "/").replace('\\', "/");
+        let names_press = |text: &str| {
+            BROKEN_CALL_RE.is_match(text) || deleted.iter().any(|file| text.contains(file.as_str()))
+        };
+        let broken = names_press(text)
+            || names_press(&with_slashes)
             || (dependencies && !text.starts_with('#') && text.contains("template-press"));
         let kind = if broken && !markdown {
             LeftoverKind::Blocking
@@ -223,7 +228,7 @@ fn read_text(target: &Path, rel: &str) -> Result<Option<String>, SubstitutionErr
 }
 
 /// The text of a regular file to search, or `None` if it is neither UTF-8 nor UTF-16.
-fn read_searched_text(target: &Path, rel: &str) -> Result<Option<String>, SubstitutionError> {
+fn read_searched_text(target: &Path, rel: &Path) -> Result<Option<String>, SubstitutionError> {
     Ok(decode_text(read_regular_nofollow(&target.join(rel))?))
 }
 
@@ -268,7 +273,7 @@ pub fn find_planned_leftovers(
         let mut found = if let Some((_, stub)) = resets.iter().find(|(file, _)| *file == path) {
             leftover_lines(&path, numbered_lines(stub), &deleted)
         } else {
-            let Some(text) = read_searched_text(target, &path)? else {
+            let Some(text) = read_searched_text(target, &entry.rel)? else {
                 continue;
             };
             match lines_outside_blocks(&text) {
@@ -316,7 +321,7 @@ pub fn find_written_leftovers(
     }
     let mut calls = Vec::new();
     for path in paths {
-        if let Some(text) = read_searched_text(target, path)? {
+        if let Some(text) = read_searched_text(target, Path::new(path))? {
             calls.extend(leftover_lines(path, numbered_lines(&text), &deleted));
         }
     }
@@ -941,6 +946,32 @@ mod tests {
             found(&planned(&repo)),
             [("ci.sh", 2, Blocking), ("ci.sh", 3, Blocking)]
         );
+    }
+
+    #[test]
+    fn leftovers_find_windows_spellings() {
+        let text = "press.exe verify\n.\\bin\\press.EXE --quiet verify\n.\\tools\\check.ps1\n\
+                    \"path\": \"tools\\\\check.ps1\"\ntype press\\press-rules.toml\n\
+                    dir press\\stubs\npress.exercise verify\ntools\\check.ps2\n";
+        let (_td, repo) = template(
+            "[self_remove]\nfiles = [\"tools/check.ps1\"]\n",
+            &[("ci.ps1", text), ("tools/check.ps1", "x\n")],
+        );
+        let lines: Vec<usize> = planned(&repo).iter().map(|call| call.line).collect();
+        assert_eq!(lines, [1, 2, 3, 4, 5, 6]);
+
+        // The same for text that a command wrote.
+        let rules = load_rules(&repo).expect("rules");
+        let calls = find_written_leftovers(&repo, &rules, &BTreeMap::new(), &["ci.ps1".into()]);
+        assert_eq!(calls.expect("search").len(), 6);
+    }
+
+    /// On Unix, `\` is an ordinary character in a file name.
+    #[cfg(unix)]
+    #[test]
+    fn leftovers_open_a_file_with_a_backslash_in_its_name() {
+        let (_td, repo) = template("", &[("docs/a\\b.sh", "press verify\n")]);
+        assert_eq!(found(&planned(&repo)), [("docs/a/b.sh", 1, Blocking)]);
     }
 
     #[test]
