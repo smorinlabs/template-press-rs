@@ -17,7 +17,8 @@ use super::safety::{
     path_to_git_bytes, refuse_unsafe_root, safe_mkdir, scrubbed_git_env,
 };
 
-const SUBMODULE_PLACEHOLDER: &str = ".press-submodule-unavailable";
+/// Has no letters or digits, so that it never contains a name.
+const SUBMODULE_PLACEHOLDER: &str = "_";
 
 /// Result of [`make_sandbox`] / [`make_sandbox_with_sync`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -339,11 +340,7 @@ mod tests {
             fs::read_link(sb.path.join("dangling_ext")).expect("readlink ext"),
             Path::new("/etc/does-not-matter")
         );
-        assert!(
-            sb.path
-                .join("vendor/submod/.press-submodule-unavailable")
-                .is_file()
-        );
+        assert!(sb.path.join("vendor/submod/_").is_file());
 
         // SkipSync fast path also works cleanly.
         let owned2 = OwnedSandbox::new(Some(&target)).expect("owned2");
