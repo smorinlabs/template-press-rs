@@ -27,6 +27,8 @@ use super::languages::Language;
 use super::node_manifest::{NodeManifest, read_node_manifest, unscoped};
 use super::pathing::{ROOT_CONTROL, posix_basename};
 use super::press_config::toml_string;
+use super::receipt::directory_history_from_receipt;
+use super::remove::removal_receipt_text;
 use super::rules::{Rules, regenerate_suggestion};
 use super::safety::{git_hardening_args, scrubbed_git_env};
 use super::substitutions::{
@@ -631,16 +633,25 @@ pub fn cargo_problems(
     cargo_problems_with_snapshot(target, source, dest, rules, None)
 }
 
-/// Whether a rule deletes a crate or a folder that is already gone.
-fn a_crate_was_removed(target: &Path, rules: &Rules) -> bool {
+/// Whether a rule deletes a crate that is already gone.
+///
+/// A rule for a folder does not name the crate, so the receipt must show that it was there.
+fn a_crate_was_removed(target: &Path, source: &Identity, rules: &Rules) -> bool {
+    let is_gone = |file: &str| posix_basename(file) == "Cargo.toml" && !target.join(file).exists();
     let files = rules.remove.iter().map(|rule| &rule.file);
-    let manifests = files
+    if files
         .chain(&rules.self_remove.files)
-        .filter(|file| posix_basename(file) == "Cargo.toml");
-    let folders = rules.remove_dirs.iter().map(|rule| &rule.dir);
-    manifests
-        .chain(folders)
-        .any(|path| !target.join(path).exists())
+        .any(|file| is_gone(file))
+    {
+        return true;
+    }
+    let receipt = removal_receipt_text(target, rules).ok().flatten();
+    let history = directory_history_from_receipt(receipt.as_deref(), source).unwrap_or_default();
+    history
+        .iter()
+        .filter(|old| rules.remove_dirs.iter().any(|rule| rule.dir == old.dir))
+        .flat_map(|old| &old.members)
+        .any(|member| is_gone(&member.current_file))
 }
 
 /// Fatal Cargo manifest and `cargo_names` consistency checks, optionally reusing a verified [`SurfaceSnapshot`].
@@ -775,7 +786,7 @@ pub fn cargo_problems_with_snapshot(
         .cloned()
         .collect();
     // The press keeps the names of the crates that it deletes.
-    if !missing.is_empty() && !a_crate_was_removed(target, rules) {
+    if !missing.is_empty() && !a_crate_was_removed(target, source, rules) {
         out.push(format!(
             "cargo_names: source-config declares {} but no Cargo manifest contains that name",
             format_py_list(&missing)

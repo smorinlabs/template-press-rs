@@ -1929,9 +1929,13 @@ fn check_cargo_accepts(template: &Template) {
 /// pattern would match it too.
 #[test]
 fn a_crate_that_a_pattern_matches_can_be_removed() {
-    for rules in [REMOVED_CRATE_FILES, LISTED_CRATE] {
+    for (workspace, rules) in [
+        ("members = [\"x*\"]", REMOVED_CRATE_FILES),
+        ("members = [\"x*\"]", LISTED_CRATE),
+        ("members = [\"xa\"]\nexclude = [\"xtask\"]", REMOVED_CRATE),
+    ] {
         run_both(
-            || template_without_crate("members = [\"x*\"]", rules, ""),
+            || template_without_crate(workspace, rules, ""),
             |command, out, template| {
                 assert_eq!(out.exit, Exit::Success, "{command}: {}", out.all());
                 assert!(!out.stderr.contains("Cargo.toml: "), "{}", out.all());
@@ -2019,6 +2023,38 @@ fn a_removed_crate_may_be_in_the_table_of_crate_names() {
         scope.spawn(|| check(REMOVED_CRATE, "--remove-press"));
         scope.spawn(|| check(LISTED_CRATE, "--remove-press"));
     });
+}
+
+/// Another removed folder does not hide a name that no manifest has.
+#[test]
+fn a_removed_folder_without_a_crate_does_not_hide_a_wrong_crate_name() {
+    let rules = "[[remove]]\ndir = \"notes\"\nreason = \"template only\"\n";
+    let template = rust_template("acme_widget", "acme-widget", CARGO_NAMES).rules(rules);
+    template.write("notes/a.md", "a\n");
+    template.commit();
+    let file = template.repo.with_file_name("crates.toml");
+    let answers = self::names("answers", &orbit());
+    let table = "\n[answers.cargo_names]\nacme_widget = \"orbit-tools\"\nacmectl = \"orbit\"\n";
+    fs::write(&file, format!("{answers}{table}")).expect("answers");
+    let (target, file) = (template.repo.to_string_lossy(), file.to_string_lossy());
+    let out = press(&[
+        "rebrand",
+        "--target",
+        &target,
+        "--config",
+        &file,
+        "--keep-press",
+    ]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+
+    let text = template.read("Cargo.toml");
+    let changed = text.replace("name = \"orbit\"", "name = \"other\"");
+    assert_ne!(changed, text);
+    template.write("Cargo.toml", changed);
+    let after = template.verify_as_new_project("janedev", "orbit-tools");
+    assert_eq!(after.exit, Exit::Usage, "{}", after.all());
+    let cause = "declares ['orbit'] but no Cargo manifest contains that name";
+    assert!(after.stderr.contains(cause), "{}", after.all());
 }
 
 /// A command can remove the entry, so both commands only warn.
