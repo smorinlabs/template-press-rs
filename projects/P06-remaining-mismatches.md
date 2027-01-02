@@ -34,8 +34,8 @@ Both commands give the same answer with and without `--keep-press`.
 - [x] [P06-T06] Search generated UTF-16 files
 - [x] [P06-TS07] A name that the new project has only if a command writes it
 - [x] [P06-T07] Warn about such a name, also in the JSON output
-- [ ] [P06-TS08] A listed path that contains the new package name in a generated folder
-- [ ] [P06-T08] Say in the message of `press rebrand` what to change, and describe the limit
+- [x] [P06-TS08] A listed path that contains the new package name in a generated folder
+- [x] [P06-T08] Say in the message of `press rebrand` what to change, and describe the limit
 
 ### Automated Verification
 

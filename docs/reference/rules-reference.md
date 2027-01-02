@@ -172,6 +172,10 @@ If a folder follows the package name, write `dir = "generated/{package_name}"`. 
 would reject that name, `press verify` flags the rule and `press rebrand` stops before writing. A project
 that keeps its package name can still use the literal path.
 
+No other rule may list a path inside the generated folder. This must also be true for the new package name, which
+`press verify` cannot know. If a rule lists `generated/new_name/notes.md` and the new package name is `new_name`, only
+`press rebrand` refuses it, before it writes anything. Choose another package name, or change the path in the rule.
+
 `press verify` never runs these commands, or those of `[[edit]]`. It lists each one as not verified, so a wrong
 `expect` or a failing command shows up only in a real press. It also skips `uv.lock`, `bun.lock`,
 `package-lock.json`, and `pnpm-lock.yaml` when a rule rebuilds them.

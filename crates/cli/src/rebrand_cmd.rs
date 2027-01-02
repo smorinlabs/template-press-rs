@@ -18,16 +18,16 @@ use template_press::{
     RECEIPT_REL, RULES_REL, ReceiptData, RegenerationPlan, RemovalPlan, RemoveMode,
     RenamePreflight, ReplaceRule, ResetRule, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath,
     SafetyError, ScanContext, SelectedRules, SelfRemoveRecord, SubstitutionError,
-    SubstitutionTable, SurfaceSnapshot, apply_block_cuts, apply_removal_plan, apply_resets,
-    apply_with_options, build_plan_with_snapshot, capture_surface_snapshot, cargo_ident,
-    cargo_identity_problem, cargo_problems_with_snapshot, cargo_proposal, cargo_role_table,
-    cargo_split_problems, cargo_split_roles, cargo_split_target_problems_with_snapshot,
-    cargo_warnings, check_rules, check_target_keep_names_with_snapshot, check_target_languages,
-    closure_remedy_argv, discover, execute_edits, execute_regenerations, final_validation_pass,
-    frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt,
-    listed_command_warnings, load_answers, load_selected_rules, load_source_config,
-    make_sandbox_with_sync, manifest_warnings, mismatches, node_proposal,
-    plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace,
+    SubstitutionTable, SurfaceSnapshot, ValidationError, apply_block_cuts, apply_removal_plan,
+    apply_resets, apply_with_options, build_plan_with_snapshot, capture_surface_snapshot,
+    cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot, cargo_proposal,
+    cargo_role_table, cargo_split_problems, cargo_split_roles,
+    cargo_split_target_problems_with_snapshot, cargo_warnings, check_rules,
+    check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv, discover,
+    execute_edits, execute_regenerations, final_validation_pass, frozen_remove_command_conflicts,
+    git_hardening_args, invalidate_receipt, listed_command_warnings, load_answers,
+    load_selected_rules, load_source_config, make_sandbox_with_sync, manifest_warnings, mismatches,
+    node_proposal, plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace,
     preflight_self_removal, py_repr, receipt_binding_problem, receipt_present,
     removal_receipt_metadata, removal_receipt_text, removal_rules_view, removed_crate_problems,
     removed_files_from_receipt, render_edit_plan, render_frozen_remove_plan,
@@ -844,7 +844,7 @@ fn build_receipt_phases(
     regenerated: &[String],
     dest: &Identity,
     renames: &BTreeMap<String, String>,
-) -> Result<ReceiptPhases, template_press::ValidationError> {
+) -> Result<ReceiptPhases, ValidationError> {
     let edits = edit_plans
         .iter()
         .map(|plan| {
@@ -1450,15 +1450,23 @@ pub(crate) fn run_rebrand(
             ResolveOutcome::EarlyExit(code) => return Ok(code),
         };
 
+        let written_rules = rules.clone();
+        let mut rules = rules.render_package_paths(&source)?;
         // Final verification reads these same declarations with the new package
         // name. Reject destination-only writer conflicts before making edits.
         if let Some(dest) = &dest
             && dest.package_name != source.package_name
             && !rules.regenerate.is_empty()
+            && let Err(err) = written_rules.render_package_paths(dest)
         {
-            rules.clone().render_package_paths(dest)?;
+            return Err(ValidationError::new(format!(
+                "{err}\n  The rules do not work with the new package name {}, which \
+                 replaces {{package_name}} \u{2014} nothing written. To fix this, choose another \
+                 package name, or change one of these paths in {RULES_REL}.",
+                dest.package_name
+            ))
+            .into());
         }
-        let mut rules = rules.render_package_paths(&source)?;
         let earlier = self_remove_from_receipt(receipt_text.as_deref());
         let already_removed =
             earlier.removed && receipt_binding_problem(receipt_text.as_deref(), &source).is_none();

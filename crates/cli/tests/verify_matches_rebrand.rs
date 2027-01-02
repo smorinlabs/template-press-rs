@@ -2170,3 +2170,40 @@ fn verify_does_not_warn_about_a_name_that_stays() {
     assert!(!out.stderr.contains("only if a command"), "{}", out.all());
     assert!(!out.stdout.contains("name_warnings"), "{}", out.all());
 }
+
+/// `press verify` cannot know the new names, so only `press rebrand` can refuse this path.
+#[test]
+fn a_listed_path_may_not_be_in_the_generated_folder_of_the_new_name() {
+    let path = "generated/orbit_tools/notes.md";
+    let folder = "[[regenerate]]\ndir = \"generated/{package_name}\"\n\
+                  command = [\"git\", \"version\"]\n\
+                  verify_exempt = true\nreason = \"built by a command\"\n\n";
+    let check = |rule: &str| {
+        let template = Template::python(&[(path, b"notes\n")]).rules(&format!("{folder}{rule}"));
+        template.commit();
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{rule}: {}", verify.all());
+        for extra in [["--keep-press"].as_slice(), &[]] {
+            let out = template.rebrand(&orbit(), extra);
+            assert_eq!(out.exit, Exit::Usage, "{rule}: {}", out.all());
+            for text in [
+                path,
+                "nothing written",
+                "the new package name orbit_tools",
+                "choose another package name, or change one of these paths in press/press-rules.toml",
+            ] {
+                assert!(out.stderr.contains(text), "{rule}: {text}: {}", out.all());
+            }
+            assert_eq!(template.status(), "", "{rule}");
+        }
+    };
+    let check = &check;
+    std::thread::scope(|scope| {
+        for rule in [
+            format!("[self_remove]\nfiles = [\"{path}\"]\n"),
+            format!("[[remove]]\nfile = \"{path}\"\nreason = \"template only\"\n"),
+        ] {
+            scope.spawn(move || check(&rule));
+        }
+    });
+}
