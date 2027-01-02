@@ -96,12 +96,12 @@ The complete tables:
 
 ### Before the release
 
-- During the trials, `main` moved in three blueprints: `py` to `fa20eb8`, `rs` to `f03365fd`, and `ts` to `ca99fe5`. The prepared
-  changes conflict with these commits and need a rebase. The newer commits were not tried.
-- At those newer commits, the blueprints use `template-press@latest` in their own checks. Their checks fail, and they cannot make new projects, from the
-  moment 8.0.0 is published until their pull requests are merged. Those pull requests cannot pass before the release, because
-  earlier versions refuse the `[self_remove]` table.
-- Places that name a version, such as lockfiles and `press/requirements.txt`, need 8.0.0 in the same pull request.
-- **Open decision:** if an `[[edit]]` target still calls `press` after its command, `press verify` passes with a warning, but
-  `press rebrand` fails after it has changed files. A copy of `py-launch-blueprint` with one such comment in `pyproject.toml` showed
-  this. It follows the design, but not the rule that `press rebrand` must work whenever `press verify` passes.
+- On 2027-01-02, all four blueprints were limited to `template-press<8`, so they keep working when 8.0.0 is published:
+  `py-launch-blueprint` #658, `rs-launch-blueprint` #89, `ts-launch-blueprint` #142, and `mcp-launch-blueprint` #11. All are merged.
+- Each blueprint adopts 8.0.0 in its own pull request after the release. That pull request removes the limit, adds the
+  `[self_remove]` table and the edits above, and raises every version that the blueprint names.
+- The commits tried are older than these changes. The prepared changes need a refresh before they become pull requests.
+- **Open decision:** `press verify` can pass where `press rebrand` fails. The rules reference lists the
+  [known cases](../docs/reference/rules-reference.md#when-press-verify-passes-and-press-rebrand-fails). In the trials, a copy of
+  `py-launch-blueprint` with one comment that calls `press` in `pyproject.toml`, an `[[edit]]` target, showed the first case. This
+  follows the design, but not the rule that `press rebrand` must work whenever `press verify` passes.

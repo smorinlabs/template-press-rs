@@ -203,7 +203,8 @@ tests, then commit, including the new `press/` folder. It holds the project's cu
 
 If the template has rules in `press/press-rules.toml`, `press` removes them from the new project, because most projects
 are not templates. Add `--keep-press` to the
-command if yours will be one.
+command if yours will be one. If every project made from a template is a template too, set `enabled = false` under
+`[self_remove]` in its rules.
 
 If you cloned the template, also point `origin` at the new repository, from inside that folder:
 

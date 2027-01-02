@@ -260,6 +260,7 @@ also keeps every other file in `press/`, such as a pinned requirements file, unl
 leaves there. A stub stored outside `press/stubs/` is deleted only if you list it.
 
 Git must track every file that `press` cuts or deletes, and none may have uncommitted changes, even with `--allow-dirty`.
+`press verify` does not check this.
 
 A file in `files` cannot also be in `blocks`, or belong to a `[[reset]]`, `[[remove]]`, `[[edit]]`, or `[[regenerate]]`
 rule. A file in `blocks` can belong to an `[[edit]]` rule, but not to the other three. The manifest of a declared
@@ -306,21 +307,20 @@ Before it writes anything, `press` searches the planned result for text that sti
 - `press verify`, `press clean`, and `press check-tools`, also as `template-press verify`, with a version such as
   `template-press@7.1.0`, or with options before the command
 - `press-verify`, `press-rules.toml`, and `press/stubs`
-- the path of every file that is removed
+- the path of every file in `files` and of every stub, but not of files that `[[remove]]` rules delete
 - `template-press` in files that list dependencies: `pyproject.toml`, `package.json`, `Cargo.toml`, `mise.toml`,
-  `.flox/env/manifest.toml`, `requirements*.txt`, `requirements*.in`, and lockfiles
+  `.flox/env/manifest.toml`, `requirements*.txt`, `requirements*.in`, `uv.lock`, `bun.lock`,
+  `package-lock.json`, `pnpm-lock.yaml`, and `Cargo.lock`
 
 | Where the text is            | What happens                                                                      |
 | ---------------------------- | --------------------------------------------------------------------------------- |
 | Any file except Markdown     | `press rebrand` exits with `2` and writes nothing. `press verify` exits with `1`. |
 | Markdown                     | A warning, with the number of lines in each file. An old sentence breaks nothing. |
 | `press rebrand`, in any file | A warning. It is a setup instruction, and a finished project does not run it.     |
-| The file of an `[[edit]]`    | Listed as "may remain". See below.                                                |
+| The file of an `[[edit]]`    | Listed as "may remain", because the command may still remove the text.            |
 
-A command may still change the file of an `[[edit]]` rule, so `press verify` passes and only warns about it. If the text is still
-there after the command, `press rebrand` exits with `1`, **after it has changed files**. Do not leave a "may remain" warning
-unless your command removes that text. The file of a `[[regenerate]]` rule is searched only after its command has run, and
-`press verify` cannot check it.
+Files that a command changes are searched again after all commands have run. `press verify` runs no commands, so it can
+pass although this second search fails. See [When `press verify` passes and `press rebrand` fails](#when-press-verify-passes-and-press-rebrand-fails).
 
 If the search finds something, add the file to `files`, mark the lines, or reword them. Someone who only uses the
 template can run `press rebrand --keep-press`.
@@ -331,6 +331,7 @@ The search looks at text, not at what the text does. This has limits:
   lists dependencies.
 - A longer path also counts. If `tools/check.sh` is listed, `tools/check.sh.bak` is found too.
 - A call that a script builds from variables is not found.
+- Symbolic links are not searched, and neither are files that are not text in UTF-8 or UTF-16.
 
 ### Commands that need a removed file
 
@@ -339,18 +340,36 @@ a command if one of its arguments names a listed file by its path, or reaches it
 `press verify` and `press rebrand` both exit with `2`. Keep a script that a rule runs out of `files`.
 
 If an argument contains only the name of a listed file, or starts a Python module with `-m`, `press` cannot tell which
-file is meant. It prints a warning and continues. Test such a command with a real press.
+file is meant. It prints a warning and continues. `press rebrand` may then fail.
 
 This check has limits as well:
 
 - A path that is only mentioned is refused too, as in `git show HEAD:tools/check.sh` or `--exclude=tools/check.sh`.
 - A command that builds the name while it runs is not found.
 
+### When `press verify` passes and `press rebrand` fails
+
+`press verify` runs no commands and allows uncommitted changes, so it cannot find every problem. These cases are known:
+
+| What happens                                                                                              | `press rebrand`                     | Files changed? | Does `press verify` warn?                   | What to do                                               |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------- | -------------- | ------------------------------------------- | -------------------------------------------------------- |
+| The file of an `[[edit]]` rule still calls `press` after the command. Markdown files only give a warning. | Exits with `1`                      | Yes            | Yes: "these calls to press may remain"      | Remove the text, mark it, or make the command remove it. |
+| A command creates a file from `files` again.                                                              | Exits with `1`                      | Yes            | No                                          | Change the command, or take the file out of `files`.     |
+| A `[[regenerate]]` command writes a call to `press` into a file that is not Markdown.                     | Exits with `1`                      | Yes            | No. It only lists the file as not verified. | Change what the command writes.                          |
+| A command needs a file from `files`, and an argument contains only its name or a Python module.           | Exits with `1` if the command fails | Yes            | Yes: "may need"                             | Take the file out of `files`, or change the command.     |
+| A command needs a file from `files`, but builds its name while it runs.                                   | Exits with `1` if the command fails | Yes            | No                                          | Take the file out of `files`.                            |
+| Git does not track a file from `files` or `blocks`.                                                       | Exits with `2`                      | No             | No                                          | Commit the file.                                         |
+| A file from `files` or `blocks` has uncommitted changes.                                                  | Exits with `2`                      | No             | No                                          | Commit or undo the changes.                              |
+
+If files were changed, there is no receipt, and `press` prints the Git command that restores the repository. Other cases
+may exist. To be sure, press a copy of your template in CI.
+
 ### Afterward
 
-The new project has no rules, so `press` does not work there any more:
+The new project has no rules, so most commands stop there:
 
-- `press verify` exits with `2` and says that `press` removed itself.
+- `press verify` and `press clean` exit with `2` and say that `press` removed itself.
+- `press check-tools` still works.
 - `press rebrand` refuses, even with `--force`. Start another project from a fresh copy of the template. To use `press`
   in this project anyway, restore the rules file and its stubs from Git. The message says how to find the right commit.
 
@@ -412,19 +431,20 @@ name. There is no placeholder for the repository name. `press rebrand` accepts s
 
 `press verify` prints a `not verified` line for everything it skipped. With `--json`, the same information is in these keys:
 
-| Key                      | Meaning                                                                                                                                                      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `exempt`                 | Files that were not searched because a command rebuilds them.                                                                                                |
-| `commands_not_run`       | The `[[edit]]` and `[[regenerate]]` rules, whose commands never run.                                                                                         |
-| `ignored_paths`          | Each `verify_ignore` name that matched, and how many files it hides.                                                                                         |
-| `missing_programs`       | Programs that `press rebrand` needs and this computer does not have.                                                                                         |
-| `unavailable_submodules` | Git submodules, whose files are never searched. `press` cannot move one, so it refuses a path that it would have to rename.                                  |
-| `rules_checked`          | `true` when the rules were checked. Absent if the check stopped earlier.                                                                                     |
-| `identity_problems`      | Names in `press/press-source.toml` that do not match the project. Present only in that case.                                                                 |
-| `rule_problems`          | Why `press rebrand` would refuse the rules. Present only in that case.                                                                                       |
-| `leftover_calls`         | Text that still needs a removed `press`: `path`, `line`, `text`, and `kind`, which is `blocking`, `warning`, or `may_remain`. Present only if there is some. |
-| `command_warnings`       | Commands that may need a removed file: `rule`, `file`, `argument`, and `listed_file`. Present only if there are some.                                        |
-| `name_shapes`            | Whether `press rebrand` accepts one word for every name, and unrelated names.                                                                                |
+| Key                      | Meaning                                                                                                                                                                    |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `exempt`                 | Files that were not searched because a command rebuilds them.                                                                                                              |
+| `commands_not_run`       | The `[[edit]]` and `[[regenerate]]` rules, whose commands never run.                                                                                                       |
+| `ignored_paths`          | Each `verify_ignore` name that matched, and how many files it hides.                                                                                                       |
+| `missing_programs`       | Programs that `press rebrand` needs and this computer does not have.                                                                                                       |
+| `unavailable_submodules` | Git submodules, whose files are never searched. `press` cannot move one, so it refuses a path that it would have to rename.                                                |
+| `rules_checked`          | `true` when the rules were checked. Absent if the check stopped earlier.                                                                                                   |
+| `identity_problems`      | Names in `press/press-source.toml` that do not match the project. Present only in that case.                                                                               |
+| `rule_problems`          | Why `press rebrand` would refuse the rules. Present only in that case.                                                                                                     |
+| `leftover_calls`         | Text that still needs a removed `press`: `path`, `line`, `text`, and `kind`, which is `blocking`, `warning`, or `may_remain`. Present only if there is some.               |
+| `command_warnings`       | Commands that may need a removed file: `rule`, `file`, `argument`, and `listed_file`. Present only if there are some.                                                      |
+| `after_removal`          | Why the template fails the check without its `[self_remove]` files and blocks. Without `--json`, this is printed after `after removing press:`. Present only in that case. |
+| `name_shapes`            | Whether `press rebrand` accepts one word for every name, and unrelated names.                                                                                              |
 
 `press verify` gives the copy made-up names, which are equal where the template's own names are equal. It then tries two
 more shapes: one word for every name, and names that are unrelated. If `press rebrand` would refuse a shape,
@@ -434,6 +454,9 @@ or when the template declares `cargo_names`.
 
 If `press` removes itself from new projects, `press verify` checks the template twice: first with every file, as
 `--keep-press` leaves it, and then without the files and blocks that [`[self_remove]`](#self_remove) lists.
+
+A pass also does not prove that `press rebrand` works. See
+[When `press verify` passes and `press rebrand` fails](#when-press-verify-passes-and-press-rebrand-fails).
 
 A pass does not prove that a new project builds. To test that, press a copy, format it, then build it and run its tests.
 
@@ -458,8 +481,8 @@ would still call `press`. Earlier versions do not know this table and refuse it.
 the same pull request.
 
 If your template runs the latest version, for example with `template-press@latest`, its checks fail as soon as 8.0.0 is
-published, and `press rebrand` refuses to make a project. Prepare the change before the release, and merge it right
-after.
+published, and `press rebrand` refuses to make a project. To avoid that, limit the version first, for example with
+`template-press<8`. Remove the limit in the pull request that adds the table.
 
 1. Update `press` to 8.0.0 everywhere the template names a version.
 2. Decide whether new projects are templates too. If they are, set `enabled = false` and stop here.

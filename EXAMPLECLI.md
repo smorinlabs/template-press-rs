@@ -34,6 +34,13 @@ finds.
 press rebrand --target ./orbit-tools --config press-answers.toml --keep-press
 ```
 
+If this is true for every project made from your template, put this in `press/press-rules.toml` instead:
+
+```toml
+[self_remove]
+enabled = false
+```
+
 ## Test a template
 
 ```bash

@@ -37,11 +37,14 @@ new project would fail `press verify`, it exits with code `1` and writes nothing
 `press/press-rules.toml` do not run in the copy, so a problem that a command may still fix is only a warning.
 
 By default, `press rebrand` also removes `press` from the new project: its rules, its stubs, and whatever the template
-lists in [`[self_remove]`](rules-reference.md#self_remove). If something in the new project would still call `press`, it
-exits with code `2` and writes nothing. `--keep-press` and `--remove-press` cannot be combined. `--dry-run` shows each
+lists in [`[self_remove]`](rules-reference.md#self_remove). If `press` finds something that
+would still call it before it writes, it exits with code `2` and writes nothing. If a command leaves or writes such a call, it
+exits with code `1` after files have changed. See
+[when `press verify` passes and `press rebrand` fails](rules-reference.md#when-press-verify-passes-and-press-rebrand-fails).
+Templates can turn removal off with `enabled = false`. `--keep-press` and `--remove-press` cannot be combined. `--dry-run` shows each
 file to delete as `[remove ]` and each file to cut as `[cut    ]`.
 
-In a project that `press` has removed itself from, `press rebrand` and `press verify` exit with code `2`.
+In a project that `press` has removed itself from, `press rebrand`, `press verify`, and `press clean` exit with code `2`.
 
 ### `press verify`
 
