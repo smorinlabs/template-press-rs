@@ -284,7 +284,7 @@ fn modules_in(command: &[String], index: usize) -> Vec<&str> {
     modules
 }
 
-/// Find the commands that probably need a listed file, although [`listed_command_problems`] accepts
+/// Find the commands that probably need a listed file, although `listed_command_problems` accepts
 /// them. `renamed` holds the planned renames.
 ///
 /// An argument counts if it has the name of a listed file, or if it runs a listed Python module with
