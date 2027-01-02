@@ -3615,7 +3615,11 @@ fn identity_row_matcher(row: &RenderedSubstitution) -> RowTokenMatcher {
 
 /// The surface and the path that decide which rows rewrite `text`. `None` if it is a link that
 /// leaves the target, which no row rewrites.
-fn rewrite_scope(path: &str, where_found: &str, text: &str) -> Option<(Surface, String)> {
+pub(super) fn rewrite_scope(
+    path: &str,
+    where_found: &str,
+    text: &str,
+) -> Option<(Surface, String)> {
     if where_found == "content" {
         return Some((Surface::Content, path.to_owned()));
     }
