@@ -151,6 +151,8 @@ pub use rebrand::reset::{
     scan_reset_path, scan_stub_text,
 };
 #[cfg(feature = "config")]
+pub use rebrand::rule_checks::{RuleCheckMode, RuleChecks, check_rules};
+#[cfg(feature = "config")]
 pub use rebrand::rules::{
     ALLOWED_PLACEHOLDERS, CargoSplit, CleanRule, DEFAULT_EXCLUDE_DIRS, DEFAULT_EXCLUDE_FILES,
     EditRule, Platform, RULES_REL, RegenerateRule, RegenerateScanMode, RemoveDirRule, RemoveRule,

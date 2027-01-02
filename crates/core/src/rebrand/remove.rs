@@ -9,15 +9,13 @@ use std::process::Command;
 
 use super::clean::py_repr;
 use super::identity::Identity;
-use super::inventory::{
-    IndexKind, SurfaceSnapshot, capture_surface_snapshot, tracked_path_strings,
-};
+use super::inventory::{IndexKind, SurfaceSnapshot, capture_surface_snapshot, rule_file_paths};
 use super::pathing::{posix_normpath, translate_path};
 use super::receipt::{
     REMOVE_HISTORY_MAX_BYTES, read_receipt, removed_files_from_receipt, selected_directory_history,
     validate_directory_history,
 };
-use super::regen::{is_clean_tracked_file, tracked_paths};
+use super::regen::is_clean_tracked_file;
 use super::removal_types::{DirectoryRemoval, RemovalMember, RemovalPlan};
 use super::rules::{RemoveDirRule, RemoveRule, Rules, control_alias_key, reject_reserved};
 use super::safety::{
@@ -1147,14 +1145,21 @@ pub fn preflight_remove_targets_with_snapshot(
     previously_removed: &BTreeSet<String>,
     snapshot: Option<&SurfaceSnapshot>,
 ) -> Result<Vec<String>, SafetyError> {
+    check_remove_targets(target, rules, previously_removed, snapshot, true)
+}
+
+pub(super) fn check_remove_targets(
+    target: &Path,
+    rules: &Rules,
+    previously_removed: &BTreeSet<String>,
+    snapshot: Option<&SurfaceSnapshot>,
+    committed: bool,
+) -> Result<Vec<String>, SafetyError> {
     if rules.remove.is_empty() {
         return Ok(Vec::new());
     }
     let mut problems = Vec::new();
-    let tracked = match snapshot {
-        Some(existing) => tracked_path_strings(existing),
-        None => tracked_paths(target)?,
-    };
+    let tracked = rule_file_paths(target, snapshot, committed)?;
     for rule in &rules.remove {
         let prefix = format!("remove target {}: ", rule.file);
         let path = target.join(&rule.file);
@@ -1184,7 +1189,7 @@ pub fn preflight_remove_targets_with_snapshot(
             problems.push(format!("{prefix}not a regular file (no-follow check)"));
             continue;
         }
-        if !is_clean_tracked_file(target, &rule.file)? {
+        if committed && !is_clean_tracked_file(target, &rule.file)? {
             problems.push(format!(
                 "{prefix}has uncommitted changes \u{2014} refused even under --allow-dirty \
                  (git restores only committed content)"

@@ -15,22 +15,25 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 use template_press::{
     ApplyOptions, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy, HardlinkPolicy,
-    Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, OwnedSandbox, RemoveMode, Rules,
-    SOURCE_CONFIG_REL, SafeRelPath, ScanOptions, SurfaceSnapshot, UndeclaredName, VerifyConfig,
-    accepted_origin_from_receipt, apply_ignores, apply_removal_plan, apply_with_options,
-    attach_ignore_hints, build_forward_map, build_plan_with_snapshot, capture_surface_snapshot,
-    cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot, cargo_warnings,
+    Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, OwnedSandbox, RULES_REL,
+    RemoveMode, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath, ScanContext, ScanOptions,
+    SurfaceSnapshot, UndeclaredName, VerifyConfig, WorktreeKind, accepted_origin_from_receipt,
+    apply_ignores, apply_removal_plan, apply_with_options, attach_ignore_hints, build_forward_map,
+    build_plan_with_snapshot, capture_surface_snapshot, cargo_ident, cargo_identity_problem,
+    cargo_problems_with_snapshot, cargo_warnings, check_rules,
     check_target_keep_names_with_snapshot, check_target_languages, core_excludes_from_snapshot,
     discover, exempt_regenerated_paths, find_absent_values_with_snapshot, git_hardening_args,
     is_regular_lstat, load_selected_rules, load_source_config, load_stub_content,
     load_verify_config, make_sandbox_with_options, manifest_warnings, mismatches,
     plan_removals_with_snapshot, py_repr, receipt_binding_problem, removal_receipt_text,
-    removal_rules_view, render_ignored_languages, render_stale, render_undeclared,
-    resolve_target_path, safe_write_with_sync, scan, scrubbed_git_env, sibling_guidance,
-    synthesize_dest, translate_path, validate_keep_names, validate_removal_conflicts,
+    removal_rules_view, removed_files_from_receipt, render_ignored_languages, render_stale,
+    render_undeclared, resolve_target_path, safe_write_with_sync, scan, scrubbed_git_env,
+    sibling_guidance, synthesize_dest, translate_path, validate_keep_names,
+    validate_removal_conflicts,
 };
 
 use crate::exit::Exit;
+use crate::rebrand_cmd::preflight_directory_receipt;
 
 fn resolve_target(cwd: &Path, raw: &Path) -> PathBuf {
     resolve_target_path(cwd, raw)
@@ -323,6 +326,79 @@ struct ExemptEntry<'a> {
     reason: &'a str,
 }
 
+/// A rule whose command `press verify` does not run.
+#[derive(Serialize)]
+struct CommandNotRun<'a> {
+    rule: &'static str,
+    file: &'a str,
+}
+
+/// A `verify_ignore` name, and how many files it keeps out of the search.
+#[derive(Serialize)]
+pub(crate) struct IgnoredPath<'a> {
+    name: &'a str,
+    files: usize,
+}
+
+/// The `verify_ignore` names that match at least one file of `target`.
+///
+/// After a press, Git still lists the old path of each file in `renamed`.
+pub(crate) fn ignored_paths<'a>(
+    target: &Path,
+    rules: &'a Rules,
+    snapshot: &SurfaceSnapshot,
+    renamed: &BTreeMap<String, String>,
+) -> Result<Vec<IgnoredPath<'a>>> {
+    let mut files = BTreeSet::new();
+    for entry in &snapshot.entries {
+        let path = entry.rel_posix();
+        if entry.worktree_kind != WorktreeKind::Missing {
+            files.insert(path);
+            continue;
+        }
+        let path = translate_path(&path, renamed)?;
+        if std::fs::symlink_metadata(target.join(&path)).is_ok() {
+            files.insert(path);
+        }
+    }
+    let matches = |name: &str| {
+        files
+            .iter()
+            .filter(|path| path.split('/').any(|part| part == name))
+            .count()
+    };
+    Ok(rules
+        .verify_ignore
+        .iter()
+        .map(|name| IgnoredPath {
+            name,
+            files: matches(name),
+        })
+        .filter(|ignored| ignored.files > 0)
+        .collect())
+}
+
+pub(crate) fn write_ignored_paths(ignored: &[IgnoredPath<'_>], out: &mut dyn Write) {
+    for IgnoredPath { name, files } in ignored {
+        let unit = if *files == 1 { "file" } else { "files" };
+        let _ = writeln!(
+            out,
+            "not verified (verify_ignore): {name} \u{2014} {files} {unit}"
+        );
+    }
+}
+
+#[derive(Serialize)]
+struct VerifyRuleProblemsJson<'a> {
+    verified: bool,
+    surviving: &'a [Finding],
+    stale_ignores: &'a [Ignore],
+    unavailable_submodules: &'a [String],
+    equal_fields_collision: Option<[&'a str; 2]>,
+    exempt: &'a [ExemptEntry<'a>],
+    rule_problems: &'a [String],
+}
+
 #[derive(Serialize)]
 struct VerifyUndeclaredJson<'a> {
     verified: bool,
@@ -342,6 +418,10 @@ struct VerifyJson<'a> {
     unavailable_submodules: &'a [String],
     equal_fields_collision: Option<[&'a str; 2]>,
     exempt: Vec<ExemptEntry<'a>>,
+    commands_not_run: &'a [CommandNotRun<'a>],
+    ignored_paths: &'a [IgnoredPath<'a>],
+    missing_programs: &'a BTreeSet<String>,
+    rules_checked: bool,
 }
 
 fn char_span_to_byte_span(text: &str, col: usize, val_char_len: usize) -> Option<(usize, usize)> {
@@ -430,17 +510,12 @@ pub(crate) fn run_verify(
     cwd: &Path,
     target_arg: &Path,
     as_json: bool,
+    quiet: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Exit {
-    run_verify_with_sync(
-        cwd,
-        target_arg,
-        as_json,
-        FsyncPolicy::SkipSync,
-        stdout,
-        stderr,
-    )
+    let fsync = FsyncPolicy::SkipSync;
+    verify(cwd, target_arg, as_json, quiet, fsync, stdout, stderr)
 }
 
 /// Execute `press verify` with an explicit [`FsyncPolicy`] for the throwaway sandbox.
@@ -448,6 +523,19 @@ pub fn run_verify_with_sync(
     cwd: &Path,
     target_arg: &Path,
     as_json: bool,
+    fsync: FsyncPolicy,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Exit {
+    verify(cwd, target_arg, as_json, false, fsync, stdout, stderr)
+}
+
+/// `quiet` sends the list of unchecked files to `stderr`, because the caller drops `stdout`.
+fn verify(
+    cwd: &Path,
+    target_arg: &Path,
+    as_json: bool,
+    quiet: bool,
     fsync: FsyncPolicy,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -517,6 +605,7 @@ pub fn run_verify_with_sync(
             scan_fields,
             scan_substring,
             removal_plan,
+            removed_files_from_receipt(receipt_text.as_deref()),
             unbound,
             recorded_but_unbound,
             problems,
@@ -533,6 +622,7 @@ pub fn run_verify_with_sync(
         scan_fields,
         scan_substring,
         removal_plan,
+        prior_removed,
         unbound,
         recorded_but_unbound,
         problems,
@@ -640,6 +730,12 @@ pub fn run_verify_with_sync(
         Err(err) => return fail(stderr, &format!("sandbox verify failed: {err}")),
     };
 
+    // `press` refuses to press a pressed project again, and its rules may name files that the
+    // press renamed or removed.
+    let pressed = unbound.is_none();
+    let mut rule_problems = Vec::new();
+    let mut missing_programs = BTreeSet::new();
+
     let press_result = (|| -> Result<_> {
         let mut reset_stubs = Vec::with_capacity(rules.reset.len());
         for rule in &rules.reset {
@@ -655,6 +751,44 @@ pub fn run_verify_with_sync(
             Some(&source_snapshot),
         )?;
         validate_removal_conflicts(&rules, &removal_plan, &sandbox_plan.renames)?;
+        if !pressed {
+            let checks = check_rules(
+                &target,
+                &ScanContext {
+                    source: &source,
+                    dest: &synth,
+                    rules: &rules,
+                    renames: &sandbox_plan.renames,
+                    rendered_rules: Some(&sandbox_plan.rendered_rules),
+                    table: sandbox_plan.table.as_ref(),
+                },
+                &effective_rules,
+                &removal_plan,
+                &prior_removed.keys().cloned().collect(),
+                &target_snapshot,
+                RuleCheckMode::Verify,
+            )?;
+            rule_problems = rules.baml_problems(&source, &target_snapshot);
+            rule_problems.extend(checks.problems);
+            if !rule_problems.is_empty() {
+                bail!("press rebrand would refuse these rules");
+            }
+            let resets: Vec<String> = rules.reset.iter().map(|r| r.file.clone()).collect();
+            preflight_directory_receipt(
+                &source,
+                &synth,
+                &rules,
+                &removal_plan,
+                &prior_removed,
+                &sandbox_plan.renames,
+                &checks.edits,
+                &checks.regenerations,
+                &resets,
+                None,
+                None,
+            )?;
+            missing_programs = checks.missing_programs;
+        }
         let report = apply_with_options(
             &sandbox.path,
             &source,
@@ -696,6 +830,30 @@ pub fn run_verify_with_sync(
 
     let (source_snapshot, report, renamed_map) = match press_result {
         Ok(tuple) => tuple,
+        Err(_) if !rule_problems.is_empty() => {
+            if as_json {
+                let payload = VerifyRuleProblemsJson {
+                    verified: false,
+                    surviving: &[],
+                    stale_ignores: &[],
+                    unavailable_submodules: &[],
+                    equal_fields_collision: None,
+                    exempt: &[],
+                    rule_problems: &rule_problems,
+                };
+                if let Ok(rendered) = serde_json::to_string(&payload) {
+                    let _ = writeln!(stdout, "{rendered}");
+                }
+            }
+            let _ = writeln!(
+                stderr,
+                "error: press rebrand would refuse the rules in {RULES_REL}:"
+            );
+            for problem in &rule_problems {
+                let _ = writeln!(stderr, "  {problem}");
+            }
+            return Exit::Usage;
+        }
         Err(err) => {
             let msg = err.to_string();
             if let Some(clean) = msg.strip_prefix("STALE_REMOVAL:") {
@@ -773,11 +931,22 @@ pub fn run_verify_with_sync(
         Ok(tuple) => tuple,
         Err(err) => return fail(stderr, &format!("sandbox verify failed: {err}")),
     };
-    // The template's ignores accept names that the press replaced, so in a pressed project they
-    // are expected to match nothing.
-    let pressed = unbound.is_none();
+
+    let commands_not_run: Vec<CommandNotRun<'_>> = rules
+        .edit
+        .iter()
+        .map(|r| ("edit", &r.file))
+        .chain(rules.regenerate.iter().map(|r| ("regenerate", &r.file)))
+        .map(|(rule, file)| CommandNotRun { rule, file })
+        .collect();
+    let not_searched = match ignored_paths(&target, &rules, &target_snapshot, &BTreeMap::new()) {
+        Ok(ignored) => ignored,
+        Err(err) => return fail(stderr, &err.to_string()),
+    };
 
     let unavailable = sandbox.unavailable_submodules;
+    // The template's ignores accept names that the press replaced, so in a pressed project they
+    // are expected to match nothing.
     let failed = !surviving.is_empty()
         || (!pressed && !stale.is_empty())
         || !unavailable.is_empty()
@@ -800,14 +969,42 @@ pub fn run_verify_with_sync(
                     reason,
                 })
                 .collect(),
+            commands_not_run: &commands_not_run,
+            ignored_paths: &not_searched,
+            missing_programs: &missing_programs,
+            rules_checked: !pressed,
         };
         if let Ok(rendered) = serde_json::to_string(&payload) {
             let _ = writeln!(stdout, "{rendered}");
         }
     } else {
+        let review: &mut dyn Write = if quiet { &mut *stderr } else { &mut *stdout };
         for (file, reason) in &exempt {
-            let _ = writeln!(stdout, "not verified (exempt): {file} \u{2014} {reason}");
+            let _ = writeln!(review, "not verified (exempt): {file} \u{2014} {reason}");
         }
+        for CommandNotRun { rule, file } in &commands_not_run {
+            if *rule == "regenerate" && exempt.iter().any(|(e, _)| e.trim_end_matches('/') == *file)
+            {
+                continue;
+            }
+            let _ = writeln!(
+                review,
+                "not verified (command not run): {file} \u{2014} [[{rule}]] rule"
+            );
+        }
+        write_ignored_paths(&not_searched, review);
+        if pressed && !commands_not_run.is_empty() {
+            let _ = writeln!(
+                review,
+                "not verified (already pressed): the rules in {RULES_REL}"
+            );
+        }
+    }
+    for program in &missing_programs {
+        let _ = writeln!(
+            stderr,
+            "warning: program {program} is not installed here; press rebrand needs it"
+        );
     }
 
     if pressed && !stale.is_empty() {
@@ -834,7 +1031,8 @@ pub fn run_verify_with_sync(
     }
 
     if !as_json {
-        let suffix = if exempt.is_empty() {
+        let suffix = if exempt.is_empty() && commands_not_run.is_empty() && not_searched.is_empty()
+        {
             ")."
         } else {
             ", exemptions listed above)."

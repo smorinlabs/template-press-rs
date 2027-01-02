@@ -30,6 +30,7 @@ src/rebrand/regen.rs
 src/rebrand/removal_types.rs
 src/rebrand/remove.rs
 src/rebrand/reset.rs
+src/rebrand/rule_checks.rs
 src/rebrand/rules.rs
 src/rebrand/rust_text.rs
 src/rebrand/safety.rs

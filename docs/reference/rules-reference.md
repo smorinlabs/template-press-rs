@@ -49,8 +49,8 @@ These folders are always skipped: `.git`, `node_modules`, `.venv`, `dist`, `buil
 `.pytest_cache`. The content of root `uv.lock`, `bun.lock`, `package-lock.json`, and `CHANGELOG.md` is
 never rewritten. Use `[[regenerate]]` or `[[reset]]` for those files.
 
-A file in `extra_exclude_files` is still searched for old names. Add it to `verify_ignore` too if it may
-keep them.
+Every file in `extra_exclude_files` also needs a `[[regenerate]]`, `[[reset]]`, or `[[remove]]` rule, or an
+entry in `verify_ignore`. Otherwise `press` refuses the rules. Use `verify_ignore` if the file may keep old names.
 
 `substring_rewrite_fields` takes the field names listed under `[[replace]]`, except `display_name`. For
 joined names such as `AcmeWidgetClient`, use `display_name_pascal`.
@@ -159,8 +159,9 @@ A rebuilt `file` must be listed in `extra_exclude_files`, unless it is one of th
 rewritten. A `dir` is deleted and rebuilt, and needs no such entry. The command must not change anything
 else in the repository.
 
-`press verify` never runs these commands. It skips `uv.lock`, `bun.lock`, `package-lock.json`, and
-`pnpm-lock.yaml` when a rule rebuilds them, and lists every file it skipped.
+`press verify` never runs these commands, or those of `[[edit]]`. It lists each one as not verified, so a wrong
+`expect` or a failing command shows up only in a real press. It also skips `uv.lock`, `bun.lock`,
+`package-lock.json`, and `pnpm-lock.yaml` when a rule rebuilds them.
 
 Commands for `[[edit]]` and `[[regenerate]]` run in the repository with a small set of environment
 variables. Anything else, such as a custom `CARGO_HOME`, has to be named in `env`.
@@ -215,7 +216,7 @@ Two rules may not write the same file on the same platform.
 
 ```toml
 [rules]
-extra_exclude_files = ["vendor/legacy.py"]
+extra_exclude_dirs = ["vendor"]
 
 [verify]
 extra_fields = ["email"]
@@ -235,6 +236,24 @@ reason = "Code from another project"
 
 `press verify` always searches for `app_name`, `package_name`, `repo_name`, and `owner`, and for optional
 names such as `display_name` when the template declares them.
+
+It also checks the rules as `press rebrand` does, and fails if `press rebrand` would refuse them. Two things
+differ. Uncommitted changes are allowed, and a program that is not installed gives only a warning.
+
+### What a pass does not cover
+
+`press verify` prints a `not verified` line for everything it skipped. With `--json`, the same information is in these keys:
+
+| Key                | Meaning                                                                           |
+| ------------------ | --------------------------------------------------------------------------------- |
+| `exempt`           | Files that were not searched because a command rebuilds them.                     |
+| `commands_not_run` | The `[[edit]]` and `[[regenerate]]` rules, whose commands never run.              |
+| `ignored_paths`    | Each `verify_ignore` name that matched, and how many files it hides.              |
+| `missing_programs` | Programs that `press rebrand` needs and this computer does not have.              |
+| `rules_checked`    | `false` in a project that `press` made, because its rules have already been used. |
+| `rule_problems`    | Why `press rebrand` would refuse the rules. Present only in that case.            |
+
+A pass does not prove that a new project builds. To test that, press a copy, then build it and run its tests.
 
 Each `[[verify.ignore]]` entry needs a `file` and at least one of `field` or `value`. It can be narrowed:
 

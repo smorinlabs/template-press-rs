@@ -457,3 +457,252 @@ fn scoped_npm_names_can_be_pressed() {
         assert_eq!(after.exit, Exit::Success, "{}", after.all());
     }
 }
+
+/// A command that exists on every machine that can build this project.
+const PROGRAM: &str = "[\"cargo\", \"--version\"]";
+
+#[test]
+fn verify_refuses_each_rule_mistake_that_rebrand_refuses() {
+    let edit = |file: &str, program: &str| {
+        format!("[[edit]]\nfile = \"{file}\"\ncommand = {program}\nexpect = \"x\"\n")
+    };
+    let lock =
+        "[rules]\nextra_exclude_files = [\"gen.txt\"]\n\n[[regenerate]]\nfile = \"gen.txt\"\n";
+    for (case, rules, expected) in [
+        (
+            "excluded file without a rule",
+            "[rules]\nextra_exclude_files = [\"gen.txt\"]\n".to_owned(),
+            "excluded file gen.txt is neither regenerated",
+        ),
+        (
+            "missing edit target",
+            edit("absent.txt", PROGRAM),
+            "edit target absent.txt: not git-tracked",
+        ),
+        (
+            "edit script that does not exist",
+            edit("gen.txt", "[\"scripts/absent.sh\"]"),
+            "executable 'scripts/absent.sh' not found",
+        ),
+        (
+            "edit command that names a renamed path",
+            edit("gen.txt", "[\"cargo\", \"src/acme_widget/__init__.py\"]"),
+            "name path(s) this press renames",
+        ),
+        (
+            "missing regenerate output",
+            format!("[[regenerate]]\nfile = \"uv.lock\"\ncommand = {PROGRAM}\n"),
+            "regenerate output uv.lock: not git-tracked",
+        ),
+        (
+            "missing reset target",
+            "[rules]\nextra_exclude_files = [\"absent.txt\"]\n\n[[reset]]\nfile = \"absent.txt\"\n\
+             stub = \"new\"\n"
+                .to_owned(),
+            "reset absent.txt: not git-tracked",
+        ),
+        (
+            "reset that changes what Git ignores",
+            "[rules]\nextra_exclude_files = [\".gitignore\"]\n\n[[reset]]\nfile = \".gitignore\"\n\
+             stub = \"new\"\n"
+                .to_owned(),
+            "reset would change Git visibility input",
+        ),
+        (
+            "regenerate command that names a removed path",
+            format!(
+                "{lock}command = [\"cargo\", \"notes.txt\"]\n\n[[remove]]\nfile = \"notes.txt\"\n\
+                 reason = \"maintainers only\"\n"
+            ),
+            "notes.txt",
+        ),
+    ] {
+        let template = Template::python(&[
+            ("gen.txt", b"plain\n"),
+            ("notes.txt", b"plain\n"),
+            (".gitignore", b"*.tmp\n"),
+        ])
+        .rules(&rules);
+        template.commit();
+        let before = template.read("gen.txt");
+
+        let rebrand = template.rebrand(&orbit(), &[]);
+        assert_eq!(rebrand.exit, Exit::Usage, "{case}: {}", rebrand.all());
+        assert!(
+            rebrand.stderr.contains(expected),
+            "{case}: {}",
+            rebrand.all()
+        );
+
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Usage, "{case}: {}", verify.all());
+        assert!(verify.stderr.contains(expected), "{case}: {}", verify.all());
+        assert_eq!(template.read("gen.txt"), before);
+
+        let json = template.verify(&["--json"]);
+        let data: serde_json::Value = serde_json::from_str(&json.stdout).expect(case);
+        assert_eq!(data["verified"], false, "{case}");
+        assert!(
+            data["rule_problems"].to_string().contains(expected),
+            "{case}: {data}"
+        );
+    }
+}
+
+#[test]
+fn verify_allows_uncommitted_changes_to_files_that_rules_write() {
+    let template = Template::python(&[
+        ("gen.txt", b"plain\n"),
+        ("edited.txt", b"plain\n"),
+        ("CHANGES.txt", b"long history\n"),
+        ("notes.txt", b"plain\n"),
+        ("generated/a.txt", b"plain\n"),
+        ("generated/b.txt", b"plain\n"),
+    ])
+    .rules(&format!(
+        "[rules]\nextra_exclude_files = [\"gen.txt\", \"CHANGES.txt\"]\n\n\
+         [[regenerate]]\nfile = \"gen.txt\"\ncommand = {PROGRAM}\n\n\
+         [[regenerate]]\ndir = \"generated\"\ncommand = {PROGRAM}\n\n\
+         [[edit]]\nfile = \"edited.txt\"\ncommand = {PROGRAM}\nexpect = \"x\"\n\n\
+         [[reset]]\nfile = \"CHANGES.txt\"\nstub = \"new\"\n\n\
+         [[remove]]\nfile = \"notes.txt\"\nreason = \"maintainers only\"\n"
+    ));
+    template.commit();
+    for file in [
+        "gen.txt",
+        "edited.txt",
+        "CHANGES.txt",
+        "notes.txt",
+        "generated/a.txt",
+    ] {
+        template.write(file, "edited\n");
+    }
+    template.write("generated/new.txt", "new\n");
+    fs::remove_file(template.repo.join("generated/b.txt")).expect("remove");
+    let out = template.verify(&[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+
+    // The same files, not yet added to Git.
+    git(&template.repo, &["rm", "-r", "-q", "--cached", "."]);
+    let out = template.verify(&[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+}
+
+#[test]
+fn verify_names_everything_it_did_not_check() {
+    let template = Template::python(&[
+        ("gen.txt", b"plain\n"),
+        ("uv.lock", b"plain\n"),
+        ("edited.txt", b"plain\n"),
+        ("assets/one.bin", b"\xff acme-widget"),
+        ("assets/two.bin", b"\xff acme-widget"),
+        (".gitignore", b".tools/\n"),
+    ])
+    .rules(
+        "[rules]\nextra_exclude_files = [\"gen.txt\"]\nverify_ignore = [\"assets\", \"unused\"]\n\n\
+         [[regenerate]]\nfile = \"gen.txt\"\ncommand = [\"cargo\", \"--version\"]\n\n\
+         [[regenerate]]\nfile = \"uv.lock\"\ncommand = [\"press-test-absent\", \"lock\"]\n\n\
+         [[edit]]\nfile = \"edited.txt\"\ncommand = [\".tools/bin/absent\"]\nexpect = \"x\"\n",
+    );
+    template.commit();
+    let out = template.verify(&[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    for line in [
+        "not verified (exempt): uv.lock",
+        "not verified (command not run): edited.txt \u{2014} [[edit]] rule",
+        "not verified (command not run): gen.txt \u{2014} [[regenerate]] rule",
+        "not verified (verify_ignore): assets \u{2014} 2 files",
+    ] {
+        assert!(out.stdout.contains(line), "{line}: {}", out.all());
+    }
+    for program in ["press-test-absent", ".tools/bin/absent"] {
+        let line = format!("program {program} is not installed here");
+        assert!(out.stderr.contains(&line), "{line}: {}", out.all());
+    }
+    assert!(!out.stdout.contains("unused"), "{}", out.all());
+
+    let quiet = template.verify(&["--quiet"]);
+    assert_eq!(quiet.exit, Exit::Success, "{}", quiet.all());
+    assert_eq!(quiet.stdout, "");
+    for line in out.stdout.lines().filter(|l| l.starts_with("not ")) {
+        assert!(quiet.stderr.contains(line), "{line}: {}", quiet.all());
+    }
+
+    let json = template.verify(&["--json"]);
+    let data: serde_json::Value = serde_json::from_str(&json.stdout).expect("json");
+    assert_eq!(data["verified"], true);
+    assert_eq!(
+        data["commands_not_run"],
+        serde_json::json!([
+            { "rule": "edit", "file": "edited.txt" },
+            { "rule": "regenerate", "file": "gen.txt" },
+            { "rule": "regenerate", "file": "uv.lock" },
+        ])
+    );
+    assert_eq!(
+        data["ignored_paths"],
+        serde_json::json!([{ "name": "assets", "files": 2 }])
+    );
+    assert_eq!(
+        data["missing_programs"],
+        serde_json::json!([".tools/bin/absent", "press-test-absent"])
+    );
+}
+
+#[test]
+fn rebrand_names_the_files_that_its_last_check_skipped() {
+    let line = "not verified (verify_ignore): assets \u{2014} 2 files";
+    for quiet in [false, true] {
+        let template = Template::python(&[
+            ("assets/one.bin", b"\xff acme-widget"),
+            ("src/acme_widget/assets/two.bin", b"\xff acme-widget"),
+        ])
+        .rules("[rules]\nverify_ignore = [\"assets\"]\n");
+        template.commit();
+        // Git ignores the file's new path, but the file is still part of the project.
+        template.write(".gitignore", "*.bin\n");
+        template.commit();
+        let args: &[&str] = if quiet { &["--quiet"] } else { &[] };
+        let out = template.rebrand(&orbit(), args);
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        let shown = if quiet { &out.stderr } else { &out.stdout };
+        assert!(shown.contains(line), "{}", out.all());
+    }
+}
+
+/// Every relation between the new names, with longer names in every place that `press` rewrites.
+#[test]
+fn related_names_work_in_every_place() {
+    let text = "acme-widget-core acme_widget_core @acme-labs/acme-widget @acme-labs/acme-widget-ui\n\
+                acme-ctl acme_ctl ACME_CTL ACME_CTL_LOG_LEVEL acme-widget.config acme-widget/core\n\
+                https://github.com/acme-labs/acme-widget/issues \"acme-ctl\" 'acme_ctl_x'\n";
+    for (package, repo, app, cli) in [
+        ("zephyr", "zephyr", "zephyr", "zephyr"),
+        ("orbit_tools", "orbit-tools", "orbit", "orbit"),
+        ("orbit_tools", "orbit-tools", "orbit_tools", "orbit-tools"),
+        ("orbit", "orbit", "orbit_tools", "orbit-tools"),
+        ("orbit_tools", "tools", "orbit", "tools"),
+        ("alpha_beta", "gamma-delta", "epsilon", "zeta"),
+        ("orbit", "my-orbit", "orbit_cli", "orbit"),
+    ] {
+        let template = Template::node(&[
+            ("docs/all.md", text.as_bytes()),
+            ("lib/acme-widget-core.js", b"// file\n"),
+            ("packages/acme-widget-ui/index.js", b"// folder\n"),
+            ("packages/@acme/acme-widget/index.js", b"// scoped folder\n"),
+        ]);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("lib/acme-widget-core.js", template.repo.join("link.js"))
+            .expect("symlink");
+        template.commit();
+        let case = format!("{package} {repo} {app} {cli}");
+        let verify = template.verify(&[]);
+        assert_eq!(verify.exit, Exit::Success, "{case}: {}", verify.all());
+        let mut names = answers(package, repo, app);
+        names.push(("cli_name", cli));
+        let out = template.rebrand(&names, &[]);
+        assert_eq!(out.exit, Exit::Success, "{case}: {}", out.all());
+        let after = template.verify_as_new_project("janedev", repo);
+        assert_eq!(after.exit, Exit::Success, "{case}: {}", after.all());
+    }
+}

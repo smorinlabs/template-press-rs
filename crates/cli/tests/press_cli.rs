@@ -792,7 +792,11 @@ reason = "test ignore"
     git(&rs, &["commit", "-q", "-m", "drop file"]);
     let stale_rm = run_in_process(&base, &["verify", "--target", &rs.to_string_lossy()]);
     assert_eq!(stale_rm.exit, Exit::Usage);
-    assert!(stale_rm.stderr.contains("stale declaration"));
+    assert!(
+        stale_rm
+            .stderr
+            .contains("a stale [[remove]] is config drift")
+    );
 
     // 2. Missing display_name in target + partially absent field + unbound receipt warning.
     let p = make_python_template(&base, "ver_edge");
@@ -1615,8 +1619,9 @@ fn verify_covers_content_findings_sibling_guidance_ignores_exempt_and_partial_ab
     let repo = make_python_template(&base, "ver_rich");
     fs::write(repo.join("package.json"), r#"{"name": "unrelated"}"#).expect("pkg");
     create_symlink("README.md", &repo.join("README_LINK.md"), false).expect("sym");
+    fs::create_dir(repo.join("vendored")).expect("vendored");
     fs::write(
-        repo.join("notes.txt"),
+        repo.join("vendored/notes.txt"),
         "header\r\nmy demolabs-sibling token\nmy demolabs ignored line\rtrailing",
     )
     .expect("notes");
@@ -1629,7 +1634,8 @@ fn verify_covers_content_findings_sibling_guidance_ignores_exempt_and_partial_ab
 [rules]
 languages = ["python"]
 keep_names = ["demo_widget_stale"]
-extra_exclude_files = ["notes.txt", "gen.lock"]
+extra_exclude_files = ["gen.lock"]
+extra_exclude_dirs = ["vendored"]
 
 [[regenerate]]
 file = "gen.lock"
@@ -1639,7 +1645,7 @@ reason = "generated externally"
 
 [[verify.ignore]]
 field = "owner"
-file = "notes.txt"
+file = "vendored/notes.txt"
 anchor = "ignored line"
 reason = "intentional anchor"
 "#
@@ -1664,7 +1670,8 @@ reason = "intentional anchor"
             r#"
 [rules]
 languages = ["python"]
-extra_exclude_files = ["notes.txt", "gen.lock"]
+extra_exclude_files = ["gen.lock"]
+extra_exclude_dirs = ["vendored"]
 
 [[regenerate]]
 file = "gen.lock"
@@ -1674,13 +1681,13 @@ reason = "generated externally"
 
 [[verify.ignore]]
 field = "owner"
-file = "notes.txt"
+file = "vendored/notes.txt"
 anchor = "ignored line"
 reason = "intentional anchor"
 
 [[verify.ignore]]
 field = "owner"
-file = "notes.txt"
+file = "vendored/notes.txt"
 anchor = "demolabs-sibling"
 reason = "intentional sibling"
 "#

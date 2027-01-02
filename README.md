@@ -281,7 +281,9 @@ jobs:
       - run: uvx --from template-press==6.1.0 press verify
 ```
 
-`press verify` never runs your `[[regenerate]]` commands. It lists the files it could not check.
+`press verify` also checks your rules, as `press rebrand` does. It never runs your `[[edit]]` and
+`[[regenerate]]` commands, and it lists everything it could not check. To prove that a new project builds,
+also press a copy in CI, then build and test it.
 
 ## Commands
 
