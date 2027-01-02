@@ -11,7 +11,6 @@
 * fail verify on rule paths that a press changes ([956a654](https://github.com/smorinlabs/template-press-rs/commit/956a6548629de582741c9f4b69e162e0a041b08c))
 * make press verify agree on more leftovers ([8cdd722](https://github.com/smorinlabs/template-press-rs/commit/8cdd722cbf2105a020f9078225a422dd69abac04))
 * protect press files from rule placeholders ([250af40](https://github.com/smorinlabs/template-press-rs/commit/250af4055d712a7f8ddb4d70b8bc37747076faca))
-* **rebrand:** ignore git activity that changes nothing ([77751cf](https://github.com/smorinlabs/template-press-rs/commit/77751cf6940c6b8e2eb48aaa6e4198dc2ff7f774))
 * **rebrand:** ignore git activity that changes nothing ([0834ec7](https://github.com/smorinlabs/template-press-rs/commit/0834ec7780c7906912a8b181c78cc734b519fe75)), closes [#68](https://github.com/smorinlabs/template-press-rs/issues/68)
 * refuse a missing name before writing ([1ac1b5c](https://github.com/smorinlabs/template-press-rs/commit/1ac1b5c2df75609e2e5c54a3922f21a9cb7cdbc8))
 * refuse broken rules and submodules early ([27005c7](https://github.com/smorinlabs/template-press-rs/commit/27005c7b964c534a826db8d33f52dbb40a11188f))
