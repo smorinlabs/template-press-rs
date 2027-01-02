@@ -1174,7 +1174,7 @@ impl Rules {
             .map(|r| (r.clone(), platforms.clone()))
             .collect();
         let listed = self.self_remove.files.clone();
-        collect_stubs(&mut self.self_remove, &resets);
+        collect_stubs(&mut self.self_remove, &resets)?;
         // `remove` may already hold the listed files. A stub is deleted later.
         let kept = &self.self_remove.files;
         self.remove.retain(|rule| {
@@ -2064,16 +2064,30 @@ fn validate_self_remove(
 }
 
 /// Move stub sources out of `files`, so that they are deleted last.
-fn collect_stubs(self_remove: &mut SelfRemove, reset: &[(ResetRule, BTreeSet<Platform>)]) {
+///
+/// Two spellings of a stub can be two files, so another spelling is refused.
+fn collect_stubs(
+    self_remove: &mut SelfRemove,
+    reset: &[(ResetRule, BTreeSet<Platform>)],
+) -> Result<(), ValidationError> {
     for stub in reset.iter().filter_map(|(r, _)| r.stub_file()) {
         let key = control_alias_key(stub);
+        let mut aliases = self_remove.files.iter().filter(|f| f.as_str() != stub);
+        if let Some(file) = aliases.find(|f| control_alias_key(f) == key) {
+            return Err(ValidationError::new(format!(
+                "{RULES_REL}: [self_remove] files entry {file:?} is another spelling of a \
+                 [[reset]] stub_file{}. Use the same spelling in both places",
+                filesystem_alias_note(file, stub)
+            )));
+        }
         let listed = self_remove.files.len();
-        self_remove.files.retain(|f| control_alias_key(f) != key);
+        self_remove.files.retain(|f| f != stub);
         let wanted = stub.starts_with(STUBS_DIR) || self_remove.files.len() < listed;
         if wanted && !self_remove.stubs.iter().any(|s| s == stub) {
             self_remove.stubs.push(stub.to_owned());
         }
     }
+    Ok(())
 }
 
 fn parse_table_array<'a>(
@@ -2279,7 +2293,7 @@ fn parse_rules_file(target: &Path) -> Result<ParsedRules, ValidationError> {
         &edit,
         languages.as_deref().unwrap_or_default(),
     )?;
-    collect_stubs(&mut self_remove, &reset);
+    collect_stubs(&mut self_remove, &reset)?;
 
     Ok(ParsedRules {
         rules: Rules {
@@ -2838,6 +2852,21 @@ mod tests {
         let (_td, dir) = write_rules("");
         let got = load_rules(&dir).expect("load").self_remove;
         assert!(got.enabled && !got.declared && got.rules_file);
+    }
+
+    /// On Linux, two spellings are two files, and only one of them is the stub.
+    #[test]
+    fn self_remove_refuses_another_spelling_of_a_stub() {
+        for (stub, listed) in [
+            ("shared/header.txt", "shared/HEADER.txt"),
+            ("press/stubs/w.md", "press/stubs/W.md"),
+        ] {
+            let reset = format!("[[reset]]\nfile = \"CHANGELOG.md\"\nstub_file = \"{stub}\"\n");
+            assert_self_remove_error(
+                &format!("{reset}[self_remove]\nfiles = [\"{listed}\"]\n"),
+                &["[self_remove] files", stub, listed, "are one file"],
+            );
+        }
     }
 
     #[test]

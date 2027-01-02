@@ -1924,3 +1924,32 @@ fn verify_reports_a_stale_removal() {
         "remove target old/notes.txt: does not exist",
     );
 }
+
+/// Needs a case-sensitive file system, as on Linux. The rules tests cover the other systems.
+#[test]
+fn a_file_with_the_spelling_of_a_stub_is_never_deleted_instead() {
+    let project = Project::plain();
+    project.write("shared/header.txt", "# Notes\n");
+    project.write("shared/HEADER.txt", "template only\n");
+    if project.read("shared/header.txt") != "# Notes\n" {
+        assert_ne!(std::env::consts::OS, "linux", "this must run on Linux");
+        return;
+    }
+    project.write("CHANGELOG.md", "# Demo Widget notes\n");
+    let rules = |listed: &str| {
+        format!(
+            "[self_remove]\nfiles = [\"{listed}\"]\n\n\
+             [[reset]]\nfile = \"CHANGELOG.md\"\nstub_file = \"shared/header.txt\"\n"
+        )
+    };
+    project.rules(&rules("shared/HEADER.txt"));
+    project.commit();
+    for out in [project.run("verify", &[]), project.press(&[])] {
+        project.refuses_without_writing(&out, Exit::Usage, "are one file");
+    }
+    project.rules(&rules("shared/header.txt"));
+    project.commit();
+    check(&project.press(&[]), Exit::Success);
+    assert!(!project.has("shared/header.txt"));
+    assert_eq!(project.read("shared/HEADER.txt"), "template only\n");
+}
