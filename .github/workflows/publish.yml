@@ -477,7 +477,7 @@ jobs:
               NPM_WAIT_TIMEOUT=120 bash scripts/wait-for-npm-packages.sh "${VERSION}" "${pkg}"
           done
       - name: Wait until every platform package is downloadable
-        timeout-minutes: 17
+        timeout-minutes: 12
         shell: bash
         env:
           GIT_TAG: ${{ github.ref_name }}
@@ -485,8 +485,6 @@ jobs:
           set -euo pipefail
           bash scripts/wait-for-npm-packages.sh "${GIT_TAG#v}" \
             @smorinlabs/template-press-{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64}
-          # npm lets caches keep an old version list for 300 seconds.
-          sleep 300
       - name: Publish unscoped template-press wrapper package
         shell: bash
         env:
