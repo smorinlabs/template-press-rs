@@ -128,16 +128,28 @@ pub struct LeftoverCall {
     pub kind: LeftoverKind,
 }
 
-static BROKEN_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?:^|[^\p{L}\p{N}_-])(?:press\s+(?:verify|clean|check-tools)(?:$|[^\p{L}\p{N}_-])|press-verify|press-rules\.toml|press/stubs)",
+/// What may come before a name: the start of the line, or a character that cannot be part of a name.
+const NAME_START: &str = r"(?:^|[^\p{L}\p{N}_-])";
+
+/// A pattern for `press` or `template-press` running one of `commands`. The global options are the
+/// ones in `GlobalArgs`, in `crates/cli/src/args.rs`.
+fn run_pattern(commands: &str) -> String {
+    const VERSION: &str = r"(?:@\S+)?";
+    const FLAG: &str = r"-[Vqv]+|--(?:version|quiet|verbose|debug|no-color)|--log-file(?:=\S*)?";
+    const OPTION: &str = r"--(?:log-level|log-format|color)(?:=|\s+)\S+";
+    const NAME_END: &str = r"(?:$|[^\p{L}\p{N}_-])";
+    format!(
+        r"{NAME_START}(?:press|template-press){VERSION}(?:\s+(?:--|{FLAG}|{OPTION}))*\s+(?:{commands}){NAME_END}"
     )
-    .expect("valid broken call regex")
+}
+
+static BROKEN_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    let run = run_pattern("verify|clean|check-tools");
+    let names = r"press-verify|press-rules\.toml|press/stubs";
+    Regex::new(&format!("{run}|{NAME_START}(?:{names})")).expect("valid broken call regex")
 });
-static SETUP_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[^\p{L}\p{N}_-])press\s+rebrand(?:$|[^\p{L}\p{N}_-])")
-        .expect("valid setup call regex")
-});
+static SETUP_CALL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&run_pattern("rebrand")).expect("valid setup call regex"));
 
 fn is_dependency_file(path: &str) -> bool {
     const FLOX: &str = ".flox/env/manifest.toml";
@@ -326,7 +338,7 @@ mod tests {
     use super::LeftoverKind::{Blocking, MayRemain, Warning};
     use super::{
         LeftoverCall, LeftoverKind, cut_blocks, find_planned_leftovers, find_written_leftovers,
-        render_leftover_counts, render_leftovers,
+        leftover_lines, render_leftover_counts, render_leftovers,
     };
     use crate::rebrand::identity::Identity;
     use crate::rebrand::inventory::capture_surface_snapshot;
@@ -404,6 +416,11 @@ mod tests {
             .iter()
             .map(|c| (c.path.as_str(), c.line, c.kind))
             .collect()
+    }
+
+    fn kinds(line: &str) -> Vec<LeftoverKind> {
+        let calls = leftover_lines("ci.sh", [(1, line)], &[]);
+        calls.iter().map(|call| call.kind).collect()
     }
 
     #[test]
@@ -682,6 +699,68 @@ mod tests {
         let mut expected: Vec<_> = (1..=8).map(|line| ("calls.sh", line, Blocking)).collect();
         expected.extend([("setup.sh", 1, Warning), ("setup.sh", 2, Warning)]);
         assert_eq!(found(&planned(&repo)), expected);
+    }
+
+    #[test]
+    fn leftovers_find_every_way_to_run_press() {
+        let blocking = [
+            "npx template-press verify",
+            "npx template-press@7.1.0 clean",
+            "uvx press@latest check-tools",
+            "cargo run --bin press -- verify",
+            "cargo run --bin press -- --quiet verify",
+            "press --quiet verify",
+            "press -q clean",
+            "press -vv --debug --no-color verify",
+            "press --log-level debug verify",
+            "press --log-format=json verify",
+            "press --color never verify",
+            "press --log-file=x verify",
+            "press --log-file verify",
+            "template-press@7.1.0 --color never -q verify;",
+        ];
+        for line in blocking {
+            assert_eq!(kinds(line), [Blocking], "{line}");
+        }
+        for line in [
+            "npx template-press rebrand",
+            "npx template-press@7.1.0 rebrand",
+            "cargo run --bin press -- rebrand",
+            "press --log-level debug rebrand",
+        ] {
+            assert_eq!(kinds(line), [Warning], "{line}");
+        }
+        for line in [
+            "compress verify",
+            "my-template-press verify",
+            "wordpress-verify",
+            "template-press verifying",
+            "template-press rebranding",
+            "https://github.com/smorinlabs/template-press-rs",
+            "npx template-press",
+            "press the verify button",
+            "press --quiet the verify button",
+            "press --color verify",
+            "press --other verify",
+        ] {
+            assert_eq!(kinds(line), [], "{line}");
+        }
+    }
+
+    #[test]
+    fn leftovers_find_npx_calls_in_a_workflow() {
+        let workflow = "steps:\n  - run: npx template-press verify\n\
+                        \x20 - run: npx template-press@7.1.0 clean\n\
+                        \x20 - run: npx template-press rebrand\n";
+        let (_td, repo) = template("", &[(".github/workflows/ci.yml", workflow)]);
+        assert_eq!(
+            found(&planned(&repo)),
+            [
+                (".github/workflows/ci.yml", 2, Blocking),
+                (".github/workflows/ci.yml", 3, Blocking),
+                (".github/workflows/ci.yml", 4, Warning),
+            ]
+        );
     }
 
     #[test]

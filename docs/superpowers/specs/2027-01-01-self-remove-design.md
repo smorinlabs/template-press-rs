@@ -230,6 +230,9 @@ Three reviews of the implementation plan led to these changes:
 3. `press` refuses if a new name would create a marker from an ordinary comment, not only if it would change one.
 4. `press` names the files it leaves in `press/` and warns about a required `press-verify` check.
 5. This work starts after 7.1.0, which fixes the final check that self-removal relies on.
+6. The search also finds `template-press` as the program, a version such as `template-press@7.1.0`, and `--` or global
+   options before the command, as in `cargo run --bin press -- verify`. The documentation shows such calls, and a
+   missed call would break the new project.
 
 ## Compatibility and rollout
 
