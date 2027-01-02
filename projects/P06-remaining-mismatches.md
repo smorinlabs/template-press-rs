@@ -20,8 +20,8 @@ Both commands give the same answer with and without `--keep-press`.
 
 ### Tests & Tasks
 
-- [ ] [P06-TS01] A program that only `.git/info/exclude` ignores, also in a linked worktree
-- [ ] [P06-T01] Use the repository's `info/exclude` in the private copies
+- [x] [P06-TS01] A program that only `.git/info/exclude` ignores, also in a linked worktree
+- [x] [P06-T01] Use the repository's `info/exclude` in the private copies
 - [ ] [P06-TS02] A program that links to a file of `[[remove]]`
 - [ ] [P06-T02] Refuse that program before writing
 - [ ] [P06-TS03] A removed crate that `members` matches or names, and what else refers to it

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::engine::{PathEntryKind, copy_paths, copy_paths_from_snapshot};
-use super::inventory::SurfaceSnapshot;
+use super::inventory::{SurfaceSnapshot, repository_ignore_rules};
 use super::press_config::assert_control_real;
 use super::safety::{
     DirFdCache, FsyncPolicy, SafeRelPath, SafetyError, git_hardening_args, parallel_worker_count,
@@ -106,6 +106,18 @@ fn copy_executable_bit(from: &Path, to: &Path) -> Result<(), SafetyError> {
         super::safety::chmod_nofollow(to, 0o755)?;
     }
     Ok(())
+}
+
+/// Git must ignore the same files in the copy as in `target`.
+fn copy_ignore_rules(target: &Path, sandbox: &Path) -> Result<(), SafetyError> {
+    let rules = repository_ignore_rules(target)?;
+    let info = sandbox.join(".git/info");
+    std::fs::create_dir_all(&info)
+        .and_then(|()| std::fs::write(info.join("exclude"), rules))
+        .map_err(|source| SafetyError::Io {
+            context: format!("write {}", info.join("exclude").display()),
+            source,
+        })
 }
 
 /// Build an isolated git copy of `target` under `dest_root` with durable writes (`FsyncPolicy::Sync`).
@@ -225,6 +237,7 @@ pub fn make_sandbox_with_options(
 
     let env = synthetic_git_env();
     run_sandbox_git(&sandbox, &env, &["init", "-q"], None)?;
+    copy_ignore_rules(target, &sandbox)?;
     if !added_bytes.is_empty() {
         let mut payload = Vec::new();
         for (idx, item) in added_bytes.iter().enumerate() {

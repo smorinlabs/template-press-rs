@@ -1634,3 +1634,115 @@ fn verify_json_keeps_its_details_when_it_refuses() {
         }
     }
 }
+
+/// Run `press verify`, and `press rebrand` with and without `--keep-press`, each on a new template.
+fn run_both(make: impl Fn() -> Template + Sync, check: impl Fn(&str, &Out, &Template) + Sync) {
+    let (make, check) = (&make, &check);
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let template = make();
+            let out = template.verify(&[]);
+            assert_eq!(template.status(), "", "press verify changed files");
+            check("verify", &out, &template);
+        });
+        for extra in [["--keep-press"].as_slice(), &[]] {
+            scope.spawn(move || {
+                let template = make();
+                let out = template.rebrand(&orbit(), extra);
+                check("rebrand", &out, &template);
+            });
+        }
+    });
+}
+
+/// Both commands accept the template, also for the other shapes of names.
+fn check_accepted(make: impl Fn() -> Template + Sync) {
+    run_both(make, |command, out, _| {
+        assert_eq!(out.exit, Exit::Success, "{command}: {}", out.all());
+        assert!(!out.stderr.contains("refuses"), "{command}: {}", out.all());
+    });
+}
+
+/// Both commands refuse the template before writing, and name the cause once.
+fn check_refused(make: impl Fn() -> Template + Sync, cause: &str) {
+    run_both(make, |command, out, template| {
+        assert_eq!(out.exit, Exit::Usage, "{command}: {}", out.all());
+        let found = out.stderr.matches(cause).count();
+        assert_eq!(found, 1, "{command}: {cause}: {}", out.all());
+        assert_eq!(template.status(), "", "{command}");
+    });
+}
+
+/// A generated file, and the start of the rule that builds it.
+const OUT: &str = "[rules]\nextra_exclude_files = [\"out.txt\"]\n\n\
+                   [[regenerate]]\nfile = \"out.txt\"\n";
+
+#[cfg(unix)]
+fn template_with_tool(exclude: bool) -> Template {
+    let rules = format!("{OUT}command = [\".tools/gen\"]\n");
+    let template = Template::python(&[("out.txt", b"old\n")]).rules(&rules);
+    template.commit();
+    if exclude {
+        fs::write(template.repo.join(".git/info/exclude"), "/.tools/\n").expect("write");
+    }
+    template
+}
+
+#[cfg(unix)]
+fn install_tool(repo: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = repo.join(".tools/gen");
+    fs::create_dir_all(repo.join(".tools")).expect("mkdir");
+    fs::write(&program, "#!/bin/sh\necho new > out.txt\n").expect("write");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+/// The private copies have no ignored files, so they must know that Git ignores the program.
+#[cfg(unix)]
+#[test]
+fn a_program_that_only_info_exclude_ignores_works() {
+    check_accepted(|| {
+        let template = template_with_tool(true);
+        install_tool(&template.repo);
+        template
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_that_only_the_configured_excludes_file_ignores_works() {
+    check_accepted(|| {
+        let template = template_with_tool(false);
+        let excludes = template.repo.with_file_name("excludes");
+        fs::write(&excludes, "/.tools/").expect("write");
+        let path = excludes.to_string_lossy();
+        git(&template.repo, &["config", "core.excludesFile", &path]);
+        install_tool(&template.repo);
+        template
+    });
+}
+
+/// A linked worktree uses the `info/exclude` of its main repository.
+#[cfg(unix)]
+#[test]
+fn a_program_that_info_exclude_ignores_works_in_a_linked_worktree() {
+    check_accepted(|| {
+        let mut template = template_with_tool(true);
+        let worktree = template.repo.with_file_name("linked");
+        let path = worktree.to_string_lossy();
+        let args = ["worktree", "add", "-q", "-b", "new", &path];
+        git(&template.repo, &args);
+        install_tool(&worktree);
+        template.repo = worktree;
+        template
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_program_that_nothing_ignores_is_a_mistake_in_the_rule() {
+    check_refused(
+        || template_with_tool(false),
+        "executable '.tools/gen' not found",
+    );
+}
