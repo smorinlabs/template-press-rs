@@ -2000,7 +2000,7 @@ mod tests {
         )
         .expect("rules");
         std::fs::write(repo.join("gen.txt"), "demo-pkg\n").expect("gen");
-        std::fs::write(repo.join("hello.txt"), "demo-pkg\n").expect("hello");
+        std::fs::write(repo.join("hello.txt"), "demo-pkg dp\n").expect("hello");
         for args in [
             vec!["init", "-q"],
             vec!["config", "user.email", "t@example.com"],
@@ -2097,7 +2097,7 @@ mod tests {
         )
         .expect("pyproject");
         std::fs::create_dir_all(repo2.join("src/demo_pkg")).expect("pkg dir");
-        std::fs::write(repo2.join("src/demo_pkg/__init__.py"), "# demo_pkg\n").expect("init py");
+        std::fs::write(repo2.join("src/demo_pkg/__init__.py"), "# demo_pkg dp\n").expect("init py");
         std::fs::write(repo2.join("gen.txt"), "acme-tool\n").expect("gen");
         for args in [
             vec!["init", "-q"],
