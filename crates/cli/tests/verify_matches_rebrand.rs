@@ -398,17 +398,23 @@ fn a_replaced_text_is_accepted_only_where_its_rule_writes() {
 #[cfg(unix)]
 #[test]
 fn a_replaced_text_is_accepted_only_in_links_that_its_rule_covers() {
-    let template = Template::python(&[("docs/a.md", b"plain\n")]).rules(
-        "[[replace]]\npattern = \"AcmeWidget {author}\"\nreason = \"test\"\n\
-         files = [\"docs/**\"]\npaths = true\n",
-    );
-    std::os::unix::fs::symlink("/absent/AcmeWidget Jane Dev", template.repo.join("link"))
-        .expect("symlink");
-    template.commit();
-    let out = template.rebrand(&orbit(), &[]);
-    assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
-    assert!(out.stderr.contains("old names remain"), "{}", out.all());
-    assert!(!template.has_receipt());
+    for (scope, link) in [
+        ("files = [\"docs/**\"]\n", "absent/AcmeWidget Jane Dev"),
+        ("", "/absent/AcmeWidget Jane Dev"),
+        ("", "../AcmeWidget Jane Dev"),
+    ] {
+        let rules = format!(
+            "[[replace]]\npattern = \"AcmeWidget {{author}}\"\nreason = \"test\"\n\
+             {scope}paths = true\n"
+        );
+        let template = Template::python(&[("docs/a.md", b"plain\n")]).rules(&rules);
+        std::os::unix::fs::symlink(link, template.repo.join("link")).expect("symlink");
+        template.commit();
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(out.exit, Exit::Runtime, "{link}: {}", out.all());
+        assert!(out.stderr.contains("old names remain"), "{}", out.all());
+        assert!(!template.has_receipt());
+    }
 }
 
 #[cfg(unix)]
