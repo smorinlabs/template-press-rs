@@ -2107,6 +2107,15 @@ fn a_removed_crate_may_be_in_the_table_of_crate_names() {
         if extra == "--keep-press" {
             let after = template.verify_as_new_project("janedev", "orbit-tools");
             assert_eq!(after.exit, Exit::Success, "{}", after.all());
+            let warning = "warning: cargo_names: source-config declares ['xtask'] but no Cargo \
+                           manifest contains that name.";
+            assert!(after.stderr.contains(warning), "{}", after.all());
+            // A name that is wrong for another reason is in the warning too.
+            let text = template.read("xa/Cargo.toml");
+            template.write("xa/Cargo.toml", text.replace("\"xa\"", "\"acmectl\""));
+            let after = template.verify_as_new_project("janedev", "orbit-tools");
+            let warning = "source-config declares ['xa', 'xtask'] but no Cargo manifest";
+            assert!(after.stderr.contains(warning), "{}", after.all());
         }
     };
     std::thread::scope(|scope| {
@@ -2114,6 +2123,20 @@ fn a_removed_crate_may_be_in_the_table_of_crate_names() {
         scope.spawn(|| check(REMOVED_CRATE, "--remove-press"));
         scope.spawn(|| check(LISTED_CRATE, "--remove-press"));
     });
+}
+
+/// A list that is not used, because `press` stays, does not hide a wrong name.
+#[test]
+fn a_list_that_is_off_does_not_hide_a_wrong_crate_name() {
+    let table = format!("{CARGO_NAMES}xtask = \"xtask\"\n");
+    let cause = "declares ['xtask'] but no Cargo manifest contains that name";
+    let rules = format!("{LISTED_CRATE}enabled = false\n");
+    let template = rust_template("acme_widget", "acme-widget", &table).rules(&rules);
+    template.commit();
+    for out in [template.verify(&[]), template.rebrand(&orbit(), &[])] {
+        assert_eq!(out.exit, Exit::Usage, "{}", out.all());
+        assert!(out.all().contains(cause), "{}", out.all());
+    }
 }
 
 /// Another removed folder does not hide a name that no manifest has.

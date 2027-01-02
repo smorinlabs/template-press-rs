@@ -129,6 +129,9 @@ if the pattern matches nothing any more, because Cargo could not load the new pr
 `[[regenerate]]` command changes that `Cargo.toml`, both only print a warning, because `press verify` runs no commands.
 The same applies to crates in `[self_remove] files`, where a block can also remove the entry.
 
+If `[identity.cargo_names]` has a name that no `Cargo.toml` contains, both commands refuse the project. After `press`
+has deleted a crate, they only print a warning, because the name may belong to that crate.
+
 ## `[[edit]]`
 
 ```toml
