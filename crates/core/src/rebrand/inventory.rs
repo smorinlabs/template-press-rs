@@ -1758,6 +1758,7 @@ pub fn core_excludes_from_snapshot(snapshot: &SurfaceSnapshot) -> Option<&Path> 
 ///
 /// They come from the configured `core.excludesFile` and from `info/exclude`, which a linked worktree
 /// shares with its main checkout.
+#[cfg(feature = "config")]
 pub(super) fn repository_ignore_rules(snapshot: &SurfaceSnapshot) -> Result<Vec<u8>, SafetyError> {
     let info_exclude = snapshot
         .visibility_inputs
