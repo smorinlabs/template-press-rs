@@ -67,6 +67,11 @@ impl Removed<'_> {
         workspace: &Table,
     ) -> Result<Vec<String>, SubstitutionError> {
         let mut problems = Vec::new();
+        let is_member = |path: &str| {
+            let members = string_list(workspace.get("members"));
+            let mut members = members.iter().map(|member| posix_normpath(member));
+            members.any(|member| posix_full_match(path, &member))
+        };
         for key in ["members", "default-members"] {
             for pattern in string_list(workspace.get(key)) {
                 if !has_glob_chars(&pattern) {
@@ -89,9 +94,16 @@ impl Removed<'_> {
                     let kept = self.first_kept(root, &path);
                     if let Some(file) = kept {
                         matches += 1;
-                        if key == "members" && !is_excluded(&path, workspace)? {
+                        // `exclude` helps only a folder that `members` matches. Without `exclude`,
+                        // that folder is already a problem of `members`.
+                        let is_problem = if key == "members" {
+                            !is_excluded(&path, workspace)?
+                        } else {
+                            !is_member(&path)
+                        };
+                        if is_problem {
                             problems.push(format!(
-                                "workspace members pattern {pattern:?} still matches {path}, \
+                                "workspace {key} pattern {pattern:?} still matches {path}, \
                                  because {file} stays, but {table} deletes {path}/{MANIFEST}"
                             ));
                         }
@@ -547,6 +559,34 @@ mod tests {
         write(&root, "xt.md", "notes\n");
         let found = check(&root, &Rules::default(), &DELETED, false);
         assert!(found.problems.is_empty(), "{found:?}");
+    }
+
+    /// Cargo accepts a folder without a manifest in `default-members` only if `members` matches it
+    /// too and `exclude` names it.
+    #[test]
+    fn a_folder_that_stays_may_not_be_a_default_member() {
+        let (_dir, root) = workspace("");
+        for (members, default_members, exclude, is_accepted) in [
+            ("xa", "xt*", "none", false),
+            ("xa", "x*", "none", false),
+            ("xa", "xt*", "xtask", false),
+            ("x*", "xt*", "xtask", true),
+            ("x*", "x*", "xtask", true),
+        ] {
+            let manifest = format!(
+                "[workspace]\nmembers = [\"{members}\"]\n\
+                 default-members = [\"{default_members}\", \"xa\"]\nexclude = [\"{exclude}\"]\n"
+            );
+            write(&root, "Cargo.toml", &manifest);
+            let found = check(&root, &Rules::default(), &DELETED[..1], false).problems;
+            assert_eq!(found.is_empty(), is_accepted, "{manifest}: {found:?}");
+            let cause = format!("default-members pattern {default_members:?} still matches xtask");
+            assert!(found.iter().all(|text| text.contains(&cause)), "{found:?}");
+            // The folder goes away with its last file.
+            let found = check(&root, &Rules::default(), &DELETED, false).problems;
+            let is_empty = default_members == "xt*";
+            assert_eq!(found.len(), usize::from(is_empty), "{manifest}: {found:?}");
+        }
     }
 
     #[test]
