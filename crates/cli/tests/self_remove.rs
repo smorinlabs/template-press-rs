@@ -640,8 +640,8 @@ fn command_that_restores_a_removed_file_at_its_new_path_fails() {
     let project = Project::full();
     project.write("src/demo_widget/hook.py", "HOOK = 1\n");
     let lock = shell_cmd_toml(
-        "cp pyproject.toml uv.lock && cd src/acme_tool && echo new > hook.py",
-        "copy /y pyproject.toml uv.lock && cd src\\acme_tool && echo new> hook.py",
+        "cp pyproject.toml uv.lock && f=hook && echo new > src/acme_tool/$f.py",
+        "copy /y pyproject.toml uv.lock && for %f in (hook) do @echo new> src\\acme_tool\\%f.py",
     );
     project.rules(&full_rules(&lock, ", \"src/demo_widget/hook.py\""));
     project.commit();
@@ -1221,6 +1221,15 @@ fn verify_and_rebrand_agree_about_spellings_of_a_listed_path() {
                 r#"["sh", "-c", "cd src && cp ../tools/t.sh ../out.txt"]"#,
                 "cd src && cp ../tools/t.sh ../out.txt",
             ),
+            (
+                r#"["sh", "-c", "cd tools && sh t.sh && cp out.txt .."]"#,
+                "cd tools && sh t.sh && cp out.txt ..",
+            ),
+            // A listed file may not come back.
+            (
+                r#"["sh", "-c", "cd tools && echo new > t.sh"]"#,
+                "cd tools && echo new > t.sh",
+            ),
         ] {
             scope.spawn(move || {
                 check_command_reaches_listed_file("regenerate", command, argument, |_| {});
@@ -1447,11 +1456,34 @@ fn warns_about_the_name_of_a_listed_file() {
     });
 }
 
+/// These work without the listed file, so both commands only warn.
+#[cfg(unix)]
+#[test]
+fn a_script_may_mention_a_listed_file() {
+    std::thread::scope(|scope| {
+        for script in [
+            "if test -f tools/t.sh; then sh tools/t.sh; else echo new > out.txt; fi",
+            "ls | grep -v tools/t.sh > out.txt",
+            "exec cp LICENSE out.txt; cat tools/t.sh",
+        ] {
+            scope.spawn(move || {
+                let command = &format!(r#"["sh", "-c", "{script}"]"#);
+                let project = with_command("regenerate", command, "tools/t.sh");
+                project.write("LICENSE", "text\n");
+                check_command_warning(&project, "regenerate", script, "tools/t.sh");
+                let out = project.press(&[]);
+                check(&out, Exit::Success);
+                assert_eq!(command_warnings(&out).len(), 1, "{}", out.stderr);
+            });
+        }
+    });
+}
+
 /// The real press warns too, and then the command fails.
 #[cfg(unix)]
 #[test]
 fn a_press_that_warned_can_fail_after_writing() {
-    let command = r#"["sh", "-c", "cd tools && sh t.sh"]"#;
+    let command = r#"["sh", "-c", "F=t; cat tools/$F.sh > out.txt"]"#;
     let project = with_command("regenerate", command, "tools/t.sh");
     project.commit();
     let out = project.press(&[]);
@@ -1560,8 +1592,8 @@ fn does_not_warn_if_press_stays_or_refuses() {
         assert!(command_warnings(&out).is_empty(), "{}", out.stderr);
     }
 
-    // The path is in the text, so both commands refuse the rule instead.
-    project.rules(&rules.replace("sh t.sh", "sh ../tools/t.sh"));
+    // The argument is the path, so both commands refuse the rule instead.
+    project.rules(&rules.replace("cd tools && sh t.sh", "tools/t.sh"));
     project.commit();
     for out in outputs_before_writing(&project) {
         check(&out, Exit::Usage);

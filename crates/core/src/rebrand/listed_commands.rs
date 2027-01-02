@@ -10,11 +10,11 @@ use serde::Serialize;
 use super::clean::py_repr;
 use super::identity::ValidationError;
 use super::pathing::{
-    posix_basename, posix_dirname, posix_full_match, posix_normpath, translate_path,
+    fnmatch_case, posix_basename, posix_dirname, posix_full_match, posix_normpath, translate_path,
 };
 use super::removal_types::RemovalPlan;
 use super::rules::{Rules, alias_component, control_alias_key};
-use super::shell_script::{needed_paths, script_at};
+use super::shell_script::script_uses;
 
 /// More links than this in one path are a loop.
 const MAX_LINKS: usize = 40;
@@ -34,7 +34,7 @@ fn is_separator(c: char) -> bool {
     c.is_whitespace() || "'\"`;|&<>()[]{},:=".contains(c)
 }
 
-/// How a script uses a path. Only `[[remove]]` needs this, because its files may come back.
+/// How a script uses a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Use {
     /// The script may need the path.
@@ -82,7 +82,8 @@ struct Script {
     previous: String,
     /// The operands of the current command, as indexes of `words`.
     operands: Vec<usize>,
-    redirected: bool,
+    /// How `<` or `>` uses the next word.
+    redirected: Option<Use>,
     /// The open brackets and quotes, with the folder before each and the number of words in it.
     open: Vec<(char, String, usize)>,
 }
@@ -111,9 +112,10 @@ impl Script {
 
     fn separator(&mut self, c: char) {
         match c {
-            '>' => self.redirected = true,
+            '<' => self.redirected = Some(Use::Needed),
+            '>' => self.redirected = Some(Use::Written),
             ';' | '|' | '\n' => self.end_command(),
-            '&' if !self.redirected => self.end_command(),
+            '&' if self.redirected.is_none() => self.end_command(),
             '(' => {
                 self.end_command();
                 self.open.push((c, self.folder.clone(), 0));
@@ -137,18 +139,14 @@ impl Script {
     fn word(&mut self, text: &str, path: Option<&str>, from: &str) {
         let is_cd = matches!(&*self.previous, "cd" | "pushd");
         if let Some(path) = path {
-            if !text.starts_with('-') && !self.command.is_empty() && !self.redirected {
+            if !text.starts_with('-') && !self.command.is_empty() && self.redirected.is_none() {
                 self.operands.push(self.words.len());
             }
             self.words.push(Word {
                 path: from.to_owned(),
                 written: path.to_owned(),
                 folder: self.folder.clone(),
-                used: if self.redirected {
-                    Use::Written
-                } else {
-                    use_by(&self.command)
-                },
+                used: self.redirected.unwrap_or_else(|| use_by(&self.command)),
             });
         }
         if is_cd {
@@ -165,7 +163,7 @@ impl Script {
             text.clone_into(&mut self.command);
         }
         text.clone_into(&mut self.previous);
-        self.redirected = false;
+        self.redirected = None;
         for (_, _, words) in &mut self.open {
             *words += 1;
         }
@@ -232,10 +230,11 @@ fn resolve_uses(words: &mut [Word]) {
     }
 }
 
-/// Whether `path` is `folder` or a path in it.
-fn is_below(path: &str, folder: &str) -> bool {
-    path.strip_prefix(folder)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+/// Whether `path` is `folder` or a path in it. The root is `.`, and [`control_alias_key`] makes it
+/// empty.
+pub(super) fn is_below(path: &str, folder: &str) -> bool {
+    let rest = path.strip_prefix(folder);
+    matches!(folder, "" | ".") || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// Where `path` leads if it exists in `target`. A path may leave `target` and come back.
@@ -321,6 +320,13 @@ enum RemovedBy {
     Remove,
 }
 
+impl RemovedBy {
+    /// The value of [`CommandWarning::table`].
+    fn table(self) -> Option<&'static str> {
+        (self == Self::Remove).then_some("[[remove]]")
+    }
+}
+
 /// A file, or a folder with all its files, that a press deletes.
 struct Removed<'a> {
     path: &'a str,
@@ -355,6 +361,8 @@ impl<'a> Removed<'a> {
     /// Whether the command may fail without this file, if `word` names it.
     fn may_be_needed_by(&self, word: &Word) -> bool {
         match word.used {
+            // A listed file may not come back.
+            _ if self.by == RemovedBy::SelfRemove => true,
             Use::Needed => true,
             // The folder of the file is gone too.
             Use::Written => {
@@ -369,10 +377,9 @@ impl<'a> Removed<'a> {
     }
 }
 
-/// The entries of `removed` that the argument at `index` needs.
-///
-/// A file of `[self_remove] files` may not come back, so every path to it counts. For `[[remove]]`,
-/// only the whole argument counts, and the paths that a shell script surely needs.
+/// The entries of `removed` that the argument at `index` needs: the whole argument names the entry,
+/// or a shell script surely needs it. A file of `[self_remove] files` may not come back, so a script
+/// may not write it either.
 fn needed_files<'a>(
     target: &Path,
     command: &[String],
@@ -380,32 +387,19 @@ fn needed_files<'a>(
     removed: &'a [Removed<'a>],
     original: &BTreeMap<String, String>,
 ) -> Vec<&'a Removed<'a>> {
-    let text = command[index].replace('\\', "/");
-    let reach = |path: &str| reached_files(target, path, index == 0, original);
-    let whole = reach(&text);
-    let needed: Vec<_> = script_at(command, index)
-        .map(|(script, is_strict)| needed_paths(script, is_strict))
-        .unwrap_or_default()
-        .iter()
-        .map(|path| reach(path))
-        .collect();
-    let named: Vec<_> = words_in(&text)
-        .iter()
-        .filter(|word| !names_other_file(target, word, removed, original))
-        .map(|word| reach(&word.path))
-        // A quoted path may contain spaces.
-        .chain(quoted_texts(&text).map(reach))
-        .collect();
-    removed
-        .iter()
-        .filter(|entry| {
-            let paths = match entry.by {
-                RemovedBy::SelfRemove => &named,
-                RemovedBy::Remove => &needed,
-            };
-            entry.is_reached(&whole) || paths.iter().any(|reached| entry.is_reached(reached))
-        })
-        .collect()
+    let reach = |path: &String| reached_files(target, path, index == 0, original);
+    let whole = reach(&command[index].replace('\\', "/"));
+    let uses = script_uses(command, index).unwrap_or_default();
+    let needed: Vec<_> = uses.needed.iter().map(reach).collect();
+    let written: Vec<_> = uses.written.iter().map(reach).collect();
+    let is_used = |entry: &&Removed<'_>| {
+        let is_in =
+            |paths: &[BTreeSet<String>]| paths.iter().any(|reached| entry.is_reached(reached));
+        entry.is_reached(&whole)
+            || is_in(&needed)
+            || (entry.by == RemovedBy::SelfRemove && is_in(&written))
+    };
+    removed.iter().filter(is_used).collect()
 }
 
 /// The texts between quotes that are more than one word.
@@ -418,14 +412,12 @@ fn quoted_texts(text: &str) -> impl Iterator<Item = &str> {
 fn names_other_file(
     target: &Path,
     word: &Word,
-    removed: &[Removed<'_>],
+    removed: &Removed<'_>,
     original: &BTreeMap<String, String>,
 ) -> bool {
     !word.folder.is_empty()
-        && existing_file(target, &word.in_folder(), original).is_some_and(|file| {
-            let key = control_alias_key(&file);
-            !removed.iter().any(|entry| entry.contains(&key))
-        })
+        && existing_file(target, &word.in_folder(), original)
+            .is_some_and(|file| !removed.contains(&control_alias_key(&file)))
 }
 
 /// One message for each argument that needs an entry of `removed`, or a link to it. Only the text
@@ -634,8 +626,14 @@ pub fn listed_command_warnings(
     rules: &Rules,
     renamed: &BTreeMap<String, String>,
 ) -> Result<Vec<CommandWarning>, ValidationError> {
-    let files = rules.self_remove.files.iter().map(String::as_str);
-    command_warnings(target, rules, files, RemovedBy::SelfRemove, renamed)
+    let files = &rules.self_remove.files;
+    let names = files.iter().map(String::as_str);
+    let mut warnings = command_warnings(target, rules, names, RemovedBy::SelfRemove, renamed)?;
+    for file in files {
+        let entry = Removed::new(file, false, RemovedBy::SelfRemove, renamed)?;
+        add_mentions(target, rules, &entry, &entry.keys, renamed, &mut warnings);
+    }
+    Ok(warnings)
 }
 
 /// Like [`listed_command_warnings`], for the files of `plan`, which has only `[[remove]]` rules.
@@ -649,7 +647,6 @@ pub(super) fn removed_command_warnings(
     let files = plan.members().into_iter().filter(|file| !file.missing_ok);
     let files = files.map(|file| &*file.current_file);
     let mut warnings = command_warnings(target, rules, files, RemovedBy::Remove, renamed)?;
-    let original = reversed(renamed);
     let files = plan.files.iter().filter(|file| !file.missing_ok);
     let files = files.map(|file| (&file.current_file, false, std::slice::from_ref(file)));
     let folders = plan
@@ -667,25 +664,38 @@ pub(super) fn removed_command_warnings(
                 renamed,
             )?));
         }
-        for (rule, file, command) in commands(rules) {
-            for (index, argument) in command.iter().enumerate() {
-                let is_known = warnings.iter().any(|known| {
-                    (known.rule, &*known.file, &known.argument) == (rule, file, argument)
-                        && entry.contains(&control_alias_key(&known.listed_file))
+        add_mentions(target, rules, &entry, &paths, renamed, &mut warnings);
+    }
+    Ok(warnings)
+}
+
+/// Add a warning for each argument that [`mentions`] `entry`, unless `warnings` has one already.
+fn add_mentions(
+    target: &Path,
+    rules: &Rules,
+    entry: &Removed<'_>,
+    paths: &[String],
+    renamed: &BTreeMap<String, String>,
+    warnings: &mut Vec<CommandWarning>,
+) {
+    let original = reversed(renamed);
+    for (rule, file, command) in commands(rules) {
+        for (index, argument) in command.iter().enumerate() {
+            let is_known = warnings.iter().any(|known| {
+                (known.rule, &*known.file, &known.argument) == (rule, file, argument)
+                    && entry.contains(&control_alias_key(&known.listed_file))
+            });
+            if !is_known && mentions(target, command, index, entry, paths, &original) {
+                warnings.push(CommandWarning {
+                    rule,
+                    file: file.to_owned(),
+                    argument: argument.clone(),
+                    listed_file: entry.path.to_owned(),
+                    table: entry.by.table(),
                 });
-                if !is_known && mentions(target, command, index, &entry, &paths, &original) {
-                    warnings.push(CommandWarning {
-                        rule,
-                        file: file.to_owned(),
-                        argument: argument.clone(),
-                        listed_file: path.clone(),
-                        table: Some("[[remove]]"),
-                    });
-                }
             }
         }
     }
-    Ok(warnings)
 }
 
 /// Whether the argument at `index` names `entry` or matches one of `paths`, which are in it.
@@ -698,47 +708,73 @@ fn mentions(
     original: &BTreeMap<String, String>,
 ) -> bool {
     let text = command[index].replace('\\', "/");
-    let is_script = script_at(command, index).is_some();
+    let script = script_uses(command, index);
+    // A simple script shows where it writes a file, and where a `cd` goes.
+    let is_simple = script.as_ref().is_some_and(|uses| uses.is_simple);
     let is_reached =
         |path: &str| entry.is_reached(&reached_files(target, path, index == 0, original));
-    let may_need = |word: &Word| !is_script || entry.may_be_needed_by(word);
-    words_in(&text).iter().any(|word| {
+    let may_need = |word: &Word| !is_simple || entry.may_be_needed_by(word);
+    let is_elsewhere = |word: &Word| {
+        (is_simple || script.is_none()) && names_other_file(target, word, entry, original)
+    };
+    let words = words_in(&text);
+    words.iter().any(|word| {
         may_need(word)
-            && !names_other_file(target, word, std::slice::from_ref(entry), original)
+            && !is_elsewhere(word)
             && (is_reached(&word.path) || is_reached(&word.in_folder()))
-    }) || quoted_texts(&text).any(is_reached)
+    }) || (entry.by == RemovedBy::SelfRemove && is_copied_to_folder(&words, entry))
+        || quoted_texts(&text).any(is_reached)
         || words_in(&simple_patterns(&text)).iter().any(|word| {
             let pattern = control_alias_key(&word.in_folder());
             may_need(word)
                 && pattern.contains(['*', '?'])
                 && pattern.contains(char::is_alphanumeric)
-                && paths.iter().any(|path| posix_full_match(path, &pattern))
+                && paths.iter().any(|path| {
+                    // A variable may contain `/`.
+                    posix_full_match(path, &pattern)
+                        || (pattern.contains("**") && fnmatch_case(path, &pattern))
+                })
         })
 }
 
-/// `text` with `?` for each `[a-z]` and `*` for each `{a,b}`.
+/// `cp other/file folder` may write `folder/file`.
+fn is_copied_to_folder(words: &[Word], entry: &Removed<'_>) -> bool {
+    entry.keys.iter().any(|key| {
+        let has_name =
+            |word: &Word| posix_basename(&control_alias_key(&word.path)) == posix_basename(key);
+        let is_folder = |word: &Word| {
+            word.used == Use::Written && is_below(key, &control_alias_key(&word.in_folder()))
+        };
+        words.iter().any(has_name) && words.iter().any(is_folder)
+    })
+}
+
+/// `text` with `?` for each `[a-z]`, `*` for each `{a,b}`, and `**` for each variable and `$(...)`.
 fn simple_patterns(text: &str) -> String {
     let mut simple = String::new();
     let mut rest = text;
-    while let Some(start) = rest.find(['[', '{']) {
+    while let Some(start) = rest.find(['[', '{', '$', '`']) {
         let (before, group) = rest.split_at(start);
         simple.push_str(before);
-        let (close, wildcard) = if group.starts_with('[') {
-            (']', '?')
-        } else {
-            ('}', '*')
+        let name = group[1..].find(|c: char| c != '_' && !c.is_ascii_alphanumeric());
+        let is_end = |c: char| c.is_whitespace() || "'\"".contains(c);
+        let (wildcard, end) = match (&group[..1], group[1..].chars().next()) {
+            ("[", _) => ("?", group.find(|c| c == ']' || is_end(c))),
+            ("{", _) => ("*", group.find(|c| c == '}' || is_end(c))),
+            ("$", Some('{')) => ("**", group.find('}')),
+            ("$", Some('(')) => ("**", group.find(')')),
+            ("`", _) => ("**", group[1..].find('`').map(|end| end + 1)),
+            ("$", Some(c)) if "@*#?".contains(c) => ("**", Some(1)),
+            // The last character of the name
+            _ => (
+                "**",
+                Some(name.unwrap_or(group.len() - 1)).filter(|end| *end > 0),
+            ),
         };
-        let end = group.find(|c: char| c == close || c.is_whitespace() || "'\"".contains(c));
-        rest = match end {
-            Some(end) if group[end..].starts_with(close) => {
-                simple.push(wildcard);
-                &group[end + 1..]
-            }
-            _ => {
-                simple.push_str(&group[..1]);
-                &group[1..]
-            }
-        };
+        // A space ends a pattern, but not a command.
+        let end = end.filter(|end| !group[*end..].starts_with(is_end));
+        simple.push_str(if end.is_some() { wildcard } else { &group[..1] });
+        rest = &group[end.unwrap_or(0) + 1..];
     }
     simple.push_str(rest);
     simple
@@ -782,7 +818,7 @@ fn command_warnings<'a>(
                     file: file.to_owned(),
                     argument: argument.clone(),
                     listed_file: listed_file.to_owned(),
-                    table: (by == RemovedBy::Remove).then_some("[[remove]]"),
+                    table: by.table(),
                 };
                 if !warnings.contains(&warning) {
                     warnings.push(warning);
@@ -815,6 +851,9 @@ mod tests {
         "old/a.txt",
         "old/run.py",
     ];
+
+    /// The files that [`plan`] removes.
+    const REMOVED: [&str; 4] = ["scripts/gen.sh", "notes.txt", "old/a.txt", "old/run.py"];
 
     fn project() -> TempDir {
         let dir = TempDir::new().expect("tempdir");
@@ -861,6 +900,15 @@ mod tests {
         }
     }
 
+    /// The number of problems and warnings for `[self_remove] files` with the same files.
+    fn found_listed(target: &Path, command: &[&str]) -> (usize, usize) {
+        let (mut rules, renamed) = (rules(command), BTreeMap::new());
+        rules.self_remove.files = REMOVED.map(str::to_owned).into();
+        let problems = listed_command_problems(target, &rules, &renamed).expect("problems");
+        let warnings = listed_command_warnings(target, &rules, &renamed).expect("warnings");
+        (problems.len(), warnings.len())
+    }
+
     /// The number of problems and warnings for `[[remove]]`.
     fn found(target: &Path, command: &[&str]) -> (usize, usize) {
         let (rules, plan, renamed) = (rules(command), plan(), BTreeMap::new());
@@ -880,10 +928,7 @@ mod tests {
             "cp -r old/a.txt other",
             "python3 old/run.py",
             "uv run python3 old/run.py",
-            "ls old > out.txt",
             "cat \\\n  notes.txt",
-            "ls ./old",
-            "cd old && ls",
             "cd scripts && sh gen.sh && cp out.txt ..",
             "cd scripts; sh gen.sh",
             "cd old && cat a.txt",
@@ -892,7 +937,8 @@ mod tests {
             "echo new > old/a.txt",
             "mkdir -p old && cd old && cat ../scripts/gen.sh",
             "cat notes.txt && echo new > notes.txt",
-            "npm ci && sh scripts/gen.sh",
+            "sh $PWD/scripts/gen.sh",
+            "tee out.txt < notes.txt",
             "set -e; cat notes.txt > out.txt; echo done",
             "echo first\ncat notes.txt\n",
             // The command runs in the root before or after the other folder.
@@ -902,14 +948,21 @@ mod tests {
             "cd packages/web && sh ../../scripts/gen.sh",
             "cd packages/web && cd ../.. && sh scripts/gen.sh",
         ] {
-            let (problems, _) = found(dir.path(), &["sh", "-c", script]);
-            assert_eq!(problems, 1, "{script}");
+            let command = ["sh", "-c", script];
+            assert_eq!(found(dir.path(), &command).0, 1, "{script}");
+            assert_eq!(found_listed(dir.path(), &command).0, 1, "{script}");
+        }
+        // These need the folder, but no file in it.
+        for script in ["ls old > out.txt", "ls ./old", "cd old && ls"] {
+            assert_eq!(found(dir.path(), &["sh", "-c", script]).0, 1, "{script}");
         }
         for command in [
             &["sh", "notes.txt"][..],
             &["ls", "old"],
             &["touch", "notes.txt"],
             &["bash", "-ec", "cat notes.txt; echo done"],
+            &["cmd", "/C", "copy /y scripts\\gen.sh out.txt"],
+            &["cmd", "/c", "type notes.txt > out.txt"],
         ] {
             assert_eq!(found(dir.path(), command).0, 1, "{command:?}");
         }
@@ -955,12 +1008,22 @@ mod tests {
             // Another program may make the file.
             "npm run build && cat notes.txt",
             "make notes.txt && sh notes.txt",
+            "npm ci && sh scripts/gen.sh",
+            "python3 build.py && python3 old/run.py > out.txt",
+            "python3 --version && tee out.txt < notes.txt",
+            "exec cp other.txt out.txt; cat notes.txt",
+            "pushd packages/web; popd; sh scripts/gen.sh",
+            "if true; then cd packages/web; fi; sh scripts/gen.sh",
+            "if false; then echo a > notes.txt; fi; cat notes.txt",
+            "F=gen; cat scripts/$F.sh > out.txt",
+            "for f in gen; do cat \"scripts/${f}.sh\" || exit 1; done",
+            "F=scripts/gen; sh $F.sh",
+            "cat scripts/$(basename gen).sh",
+            "F=otes; echo a > $F; cat n$F.txt",
             "rm notes.txt",
             "FILE=notes.txt make",
             "tool --config=notes.txt",
-            "tool --exclude=old",
             "tool --ignore=notes.txt > out.txt",
-            "find . -not -path './old/*' -name '*.md'",
             "ls | grep -v notes.txt",
             "grep -v notes.txt other.txt",
             "sed 's| - scripts/gen.sh||' other.txt > out.txt",
@@ -972,8 +1035,16 @@ mod tests {
             "cd $HOME && sh scripts/gen.sh",
             "cd packages && sh scripts/gen.sh",
             "python3 -m old.run",
-            "echo old",
             "echo run notes.txt",
+        ] {
+            let command = ["sh", "-c", script];
+            assert_eq!(found(dir.path(), &command), (0, 1), "{script}");
+            assert_eq!(found_listed(dir.path(), &command), (0, 1), "{script}");
+        }
+        for script in [
+            "echo old",
+            "tool --exclude=old",
+            "find . -not -path './old/*' -name '*.md'",
         ] {
             assert_eq!(found(dir.path(), &["sh", "-c", script]), (0, 1), "{script}");
         }
@@ -984,6 +1055,7 @@ mod tests {
             ["python3", "-c", "cat notes.txt"],
         ] {
             assert_eq!(found(dir.path(), &command), (0, 1), "{command:?}");
+            assert_eq!(found_listed(dir.path(), &command), (0, 1), "{command:?}");
         }
     }
 
@@ -1029,10 +1101,23 @@ mod tests {
             "while cat notes.txt; do echo a; done",
             "rm -rf old && mkdir old && ls old",
             "touch notes.txt && mv notes.txt a.txt && cat a.txt",
+            "exec true; cat notes.txt",
+            "echo 'echo a > notes.txt' > b.sh; sh b.sh && sh b.sh && cat notes.txt",
+            "echo 'echo true > notes.txt' > b.sh; sh b.sh && sh notes.txt",
+            "F=notes.txt; echo a > $F; cat notes.txt",
+            "mkdir b && echo a > b/notes.txt && cp b/notes.txt . && cat notes.txt",
+            "echo a > notes.txt; cp notes.txt a.txt; rm notes.txt",
+            "echo a > notes.txt && sh -c 'rm notes.txt'",
+            "false && echo a > notes.txt; echo done",
+            "false && (true; echo a > notes.txt); echo done",
+            "true || echo a > notes.txt",
+            "touch -r packages a.txt",
+            "set -e; grep nothing other.txt && cat notes.txt; echo done",
         ] {
             let dir = project();
             let (problems, _) = found(dir.path(), &["sh", "-c", script]);
-            for file in ["scripts/gen.sh", "notes.txt", "old/a.txt", "old/run.py"] {
+            let (listed_problems, _) = found_listed(dir.path(), &["sh", "-c", script]);
+            for file in REMOVED {
                 fs::remove_file(dir.path().join(file)).expect("remove");
             }
             fs::remove_dir(dir.path().join("old")).expect("remove");
@@ -1044,6 +1129,9 @@ mod tests {
                 .expect("sh");
             assert!(run.status.success(), "{script}: {run:?}");
             assert_eq!(problems, 0, "{script}");
+            if REMOVED.iter().all(|file| !dir.path().join(file).exists()) {
+                assert_eq!(listed_problems, 0, "{script}");
+            }
         }
     }
 
@@ -1090,27 +1178,36 @@ mod tests {
         assert_eq!(found(dir.path(), &outside).0, 0);
     }
 
-    /// A file of `[self_remove] files` may not come back, so every path to it is a problem.
+    /// A file of `[self_remove] files` may not come back, so a script may not write it either.
     #[test]
     fn listed_files_follow_a_cd_too() {
         let dir = project();
-        let renamed = BTreeMap::new();
-        for (script, problems) in [
-            ("cd packages/web && sh scripts/gen.sh", 0),
+        for (script, expected) in [
+            ("cd packages/web && sh scripts/gen.sh", (0, 0)),
+            // `press` does not know what the first script does.
             (
                 "cd packages/web && sh scripts/gen.sh; sh ../../scripts/gen.sh",
-                1,
+                (0, 1),
             ),
-            ("echo new > scripts/gen.sh", 1),
+            ("echo new > other.txt && cat other.txt", (0, 0)),
+            ("mkdir -p old/sub && ls old", (0, 0)),
+            ("echo new > scripts/gen.sh", (1, 1)),
+            ("cd scripts && echo new > gen.sh", (1, 1)),
+            ("echo new > notes.txt; echo done", (1, 1)),
+            ("touch notes.txt && cat notes.txt", (1, 1)),
+            ("cp a.txt notes.txt", (1, 1)),
+            ("npm ci && echo new > notes.txt", (0, 1)),
+            ("true || echo new > notes.txt", (0, 1)),
+            ("echo new > notes.txt && rm notes.txt", (0, 1)),
+            ("true && echo new > notes.txt; echo done", (0, 1)),
+            ("cp packages/web/scripts/gen.sh scripts", (0, 1)),
+            ("cd scripts && cp ../packages/web/scripts/gen.sh .", (0, 1)),
+            ("F=note; echo new > ${F}s.txt", (0, 1)),
         ] {
-            let mut rules = rules(&["sh", "-c", script]);
-            rules.self_remove.files = vec!["scripts/gen.sh".to_owned()];
-            let found = listed_command_problems(dir.path(), &rules, &renamed).expect("problems");
-            assert_eq!(found.len(), problems, "{script}: {found:?}");
-            if problems == 0 {
-                let found = listed_command_warnings(dir.path(), &rules, &renamed).expect("warn");
-                assert!(found.is_empty(), "{script}: {found:?}");
-            }
+            let found = found_listed(dir.path(), &["sh", "-c", script]);
+            // The warnings do not matter next to a problem.
+            let found = (found.0, if found.0 > 0 { 1 } else { found.1 });
+            assert_eq!(found, expected, "{script}");
         }
     }
 }

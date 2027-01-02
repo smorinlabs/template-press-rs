@@ -1891,6 +1891,8 @@ fn a_script_may_mention_a_removed_path() {
         "if test -f tools/t.sh; then sh tools/t.sh; else echo new > out.txt; fi",
         "cat tools/t.sh > out.txt 2>/dev/null || echo new > out.txt",
         "ls | grep -v tools/t.sh > out.txt",
+        "git checkout HEAD -- tools && sh tools/t.sh",
+        "exec cp packages/web/tools/t.sh out.txt; cat tools/t.sh",
     ] {
         let command = format!(r#"["sh", "-c", "{script}"]"#);
         run_both(
