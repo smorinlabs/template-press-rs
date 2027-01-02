@@ -1,6 +1,6 @@
 [package]
 name = "template-press-core"
-version = "7.1.1"
+version = "7.1.2"
 authors.workspace = true
 categories = ["development-tools"]
 edition.workspace = true

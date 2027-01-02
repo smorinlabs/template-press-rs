@@ -1,5 +1,14 @@
 # Changelog
 
+## [7.1.2](https://github.com/smorinlabs/template-press-rs/compare/v7.1.1...v7.1.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* accept generated names and folders again ([22a8fff](https://github.com/smorinlabs/template-press-rs/commit/22a8fff0fd9e16d658e3e3733fb0799e61dd578c))
+* **rebrand:** check generated folder names before writing ([51d7f58](https://github.com/smorinlabs/template-press-rs/commit/51d7f5832502a9c2c40a8faf6deee52cfdb8b3ac))
+* **rebrand:** stop if files change while press reads ([5953873](https://github.com/smorinlabs/template-press-rs/commit/59538732776210d47e0659af481a13c01d00490f)), closes [#68](https://github.com/smorinlabs/template-press-rs/issues/68)
+
 ## [7.1.1](https://github.com/smorinlabs/template-press-rs/compare/v7.1.0...v7.1.1) (2027-01-02)
 
 
