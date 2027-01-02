@@ -5,11 +5,11 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use template_press::{
-    ApplyOptions, FsyncPolicy, Identity, OriginDecision, OwnedSandbox, ReceiptData, RemovalPlan,
-    ResetRule, RuleCheckMode, Rules, SurfaceSnapshot, apply_resets, apply_with_options,
-    build_plan_with_snapshot, capture_surface_snapshot, make_sandbox_with_options,
-    removal_receipt_metadata, render_leak_report, toml_string, translate_removal_plan,
-    write_receipt,
+    ApplyOptions, FsyncPolicy, Identity, OriginDecision, OwnedSandbox, RULES_REL, ReceiptData,
+    RemovalPlan, ResetRule, RuleCheckMode, Rules, SurfaceSnapshot, apply_resets,
+    apply_with_options, build_plan_with_snapshot, capture_surface_snapshot,
+    make_sandbox_with_options, removal_receipt_metadata, render_leak_report, toml_string,
+    translate_removal_plan, write_receipt,
 };
 
 use crate::exit::Exit;
@@ -180,7 +180,12 @@ impl Rehearsal<'_> {
         let _ = run_verify(&copy, &copy, false, false, &mut Vec::new(), &mut message);
         let message = String::from_utf8_lossy(&message).into_owned();
         Ok(Some(Problem {
-            may_be_fixed: a_command_may_fix(&json, &message, &unfinished),
+            may_be_fixed: a_command_may_fix(
+                &json,
+                &message,
+                &unfinished,
+                !self.rules.edit.is_empty(),
+            ),
             message,
         }))
     }
@@ -188,22 +193,30 @@ impl Rehearsal<'_> {
 
 /// Whether the check failed on something that a command can still write: a new name that is nowhere
 /// yet, or a manifest. Nothing else can be fixed, because commands may change only declared files.
-fn a_command_may_fix(json: &[u8], message: &str, unfinished: &BTreeSet<String>) -> bool {
+fn a_command_may_fix(
+    json: &[u8],
+    message: &str,
+    unfinished: &BTreeSet<String>,
+    edits: bool,
+) -> bool {
+    // Python and Node names are read only from the root. A Cargo workspace has more manifests.
     let manifests: Vec<&String> = unfinished
         .iter()
         .filter(|path| {
-            ["pyproject.toml", "package.json", "Cargo.toml"]
-                .iter()
-                .any(|name| path.rsplit('/').next() == Some(name))
+            matches!(path.as_str(), "pyproject.toml" | "package.json")
+                || path.rsplit('/').next() == Some("Cargo.toml")
         })
         .collect();
     let identity_problem = serde_json::from_slice::<serde_json::Value>(json)
         .is_ok_and(|data| !data["identity_problems"].is_null());
     if identity_problem {
+        // The outputs of `[[regenerate]]` are excluded from the search for names.
         let missing_name = message.contains(ABSENT) || message.contains(DISPLAY_NAME_ABSENT);
-        return !manifests.is_empty() || (missing_name && !unfinished.is_empty());
+        return !manifests.is_empty() || (missing_name && edits);
     }
-    message.contains(PREFLIGHT_FAILED) && manifests.iter().any(|path| message.contains(*path))
+    message.contains(PREFLIGHT_FAILED)
+        && !message.contains(&format!("{PREFLIGHT_FAILED}{RULES_REL}"))
+        && manifests.iter().any(|path| message.contains(*path))
 }
 
 /// Whether `press verify --json` failed because the template does not allow equal names.

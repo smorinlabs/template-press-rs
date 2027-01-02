@@ -24,6 +24,9 @@ Nothing that `press rebrand` refuses late passes `press verify`.
 - [x] [P05-T04] List submodules as not verified instead of failing (F6)
 - [x] [P05-T05] Print JSON when `press verify --json` exits with `2` (F10)
 - [x] [P05-T06] Update the version in the README's CI example with each release (F11)
+- [x] [P05-T07] Suggest a `cargo_names` table only where it can work (#67)
+- [x] [P05-T08] Refuse a missing name before writing when no command can supply it
+- [x] [P05-T09] Fail `press verify` when a rule path contains a name that `press` replaces
 
 ### Automated Verification
 
