@@ -40,6 +40,10 @@ use crate::old_names::{
 use crate::rebrand_cmd::preflight_directory_receipt;
 use crate::rehearsal::dry_run_problem;
 
+/// Starts of the messages for rules that cannot be loaded, and for a press that they stop.
+pub(crate) const PREFLIGHT_FAILED: &str = "preflight failed: ";
+pub(crate) const PRESS_FAILED: &str = "press failed in the sandbox";
+
 /// Part of the message for a name that is nowhere in the target.
 pub(crate) const ABSENT: &str = "(undiscoverable and absent)";
 pub(crate) const DISPLAY_NAME_ABSENT: &str = "not found in target \u{2014} stale or mistyped?";
@@ -592,11 +596,8 @@ fn verify(
     if json.is_empty() {
         let text = String::from_utf8_lossy(&text);
         let start = text.find("error: ").unwrap_or_default();
-        let lines: Vec<&str> = text[start..]
-            .lines()
-            .map(|line| line.strip_prefix("error: ").unwrap_or(line))
-            .collect();
-        let message = lines.join("\n");
+        let message = text[start..].trim_end();
+        let message = message.strip_prefix("error: ").unwrap_or(message);
         let payload = serde_json::json!({ "verified": false, "error": { "message": message } });
         let _ = writeln!(json, "{payload}");
     }
@@ -704,7 +705,7 @@ fn check(
         honored_origin,
     ) = match preflight_out {
         Ok(tuple) => tuple,
-        Err(err) => return fail(stderr, &format!("preflight failed: {err}")),
+        Err(err) => return fail(stderr, &format!("{PREFLIGHT_FAILED}{err}")),
     };
 
     if !problems.is_empty() {
@@ -935,7 +936,7 @@ fn check(
             }
             return fail(
                 stderr,
-                &format!("press failed in the sandbox (env/tool error, not a leak): {msg}"),
+                &format!("{PRESS_FAILED} (env/tool error, not a leak): {msg}"),
             );
         }
     };

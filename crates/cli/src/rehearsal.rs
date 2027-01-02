@@ -5,11 +5,11 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use template_press::{
-    ApplyOptions, FsyncPolicy, Identity, OriginDecision, OwnedSandbox, ReceiptData, RemovalPlan,
-    ResetRule, RuleCheckMode, Rules, SurfaceSnapshot, apply_resets, apply_with_options,
-    build_plan_with_snapshot, capture_surface_snapshot, make_sandbox_with_options,
-    removal_receipt_metadata, render_leak_report, toml_string, translate_removal_plan,
-    write_receipt,
+    ApplyOptions, FsyncPolicy, Identity, OriginDecision, OwnedSandbox, RULES_REL, ReceiptData,
+    RemovalPlan, ResetRule, RuleCheckMode, Rules, SurfaceSnapshot, apply_resets,
+    apply_with_options, build_plan_with_snapshot, capture_surface_snapshot,
+    make_sandbox_with_options, removal_receipt_metadata, render_leak_report, toml_string,
+    translate_removal_plan, write_receipt,
 };
 
 use crate::exit::Exit;
@@ -18,7 +18,9 @@ use crate::old_names::{
     is_unfinished,
 };
 use crate::rebrand_cmd::{RebrandOptions, prepare_pressed_copy, run_rebrand};
-use crate::verify_cmd::{ABSENT, DISPLAY_NAME_ABSENT, restage_sandbox, run_verify};
+use crate::verify_cmd::{
+    ABSENT, DISPLAY_NAME_ABSENT, PREFLIGHT_FAILED, PRESS_FAILED, restage_sandbox, run_verify,
+};
 
 /// A planned press.
 pub(crate) struct Rehearsal<'a> {
@@ -179,7 +181,7 @@ impl Rehearsal<'_> {
         let message = String::from_utf8_lossy(&message).into_owned();
         Ok(Some(Problem {
             may_be_fixed: !names_collide(&json)
-                && !rules_are_broken(&json)
+                && !rules_are_broken(&json, &message)
                 && a_command_may_fix(&message, &unfinished),
             message,
         }))
@@ -205,9 +207,11 @@ fn names_collide(json: &[u8]) -> bool {
 }
 
 /// Whether `press verify --json` failed because of the rules, which no command changes.
-fn rules_are_broken(json: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(json)
-        .is_ok_and(|data| !data["rule_problems"].is_null())
+fn rules_are_broken(json: &[u8], message: &str) -> bool {
+    message.contains(PRESS_FAILED)
+        || message.contains(&format!("{PREFLIGHT_FAILED}{RULES_REL}"))
+        || serde_json::from_slice::<serde_json::Value>(json)
+            .is_ok_and(|data| !data["rule_problems"].is_null())
 }
 
 /// Whether the findings of a failed `press verify --json` are all in `unfinished` files.
