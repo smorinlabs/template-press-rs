@@ -40,7 +40,7 @@ pub use rebrand::cargo_manifest::{
 };
 #[cfg(feature = "config")]
 pub use rebrand::cargo_removal::{
-    RemovedCrateProblems, remove_empty_crate_folders, removed_crate_problems,
+    RemovedCrateProblems, crates_still_needed, remove_empty_crate_folders, removed_crate_problems,
 };
 #[cfg(feature = "config")]
 pub use rebrand::check_tools::{CheckToolsReport, check_tools_report};

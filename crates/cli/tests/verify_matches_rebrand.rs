@@ -2201,6 +2201,52 @@ fn a_command_can_remove_the_entry_of_a_removed_crate() {
     }
 }
 
+/// The command changes the manifest, but leaves the entry. Cargo cannot load the project.
+#[test]
+fn a_command_that_leaves_the_entry_of_a_removed_crate_fails() {
+    let command = if cfg!(windows) {
+        r#"["cmd", "/c", "echo # done>> Cargo.toml"]"#
+    } else {
+        r##"["sh", "-c", "echo '# done' >> Cargo.toml"]"##
+    };
+    let edit =
+        format!("[[edit]]\nfile = \"Cargo.toml\"\nexpect = \"# done\"\ncommand = {command}\n\n");
+    let inherited = "members = [\"x*\"]\n[workspace.dependencies]\n\
+                     helper = { package = \"xtask\", path = \"xtask\" }";
+    for (workspace, dependency, text) in [
+        (
+            "members = [\"x*\"]\ndefault-members = [\"xtask\"]",
+            "",
+            "Cargo.toml: workspace default-members names xtask",
+        ),
+        (
+            inherited,
+            "\n[dependencies]\nhelper.workspace = true\n",
+            "xa/Cargo.toml: dependency \"helper\" is in xtask",
+        ),
+    ] {
+        let rules = format!("{edit}{REMOVED_CRATE}");
+        let make = || {
+            let template = template_with_crates(["xtask", "xa"], workspace, &rules, "");
+            let manifest = template.read("xa/Cargo.toml");
+            template.write("xa/Cargo.toml", format!("{manifest}{dependency}"));
+            template.commit();
+            template
+        };
+        run_both(make, |command, out, template| {
+            assert!(out.stderr.contains(text), "{command}: {}", out.all());
+            if command == "verify" {
+                assert_eq!(out.exit, Exit::Success, "{}", out.all());
+                return;
+            }
+            assert_eq!(out.exit, Exit::Runtime, "{}", out.all());
+            assert!(out.stderr.contains("no receipt written"), "{}", out.all());
+            assert!(out.stderr.contains("restore with `git"), "{}", out.all());
+            assert!(!template.repo.join("press/press-receipt.toml").exists());
+        });
+    }
+}
+
 /// The check writes small manifests for deleted crates into its private copy. A file that this press
 /// does not delete gets none, and no link leads out of the copy.
 #[cfg(unix)]

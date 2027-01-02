@@ -14,7 +14,7 @@ use super::cargo_manifest::{
     is_inherited, normalize_joined_path, rel_posix, string_list,
 };
 use super::languages::Language;
-use super::pathing::{posix_basename, posix_dirname};
+use super::pathing::{posix_basename, posix_dirname, posix_full_match, posix_normpath};
 use super::removal_types::RemovalPlan;
 use super::reset::load_stub_content;
 use super::rules::Rules;
@@ -99,6 +99,13 @@ impl Removed<'_> {
                         deleted = Some((path, table));
                     }
                 }
+                // In a pressed project, the folder is already gone.
+                let pattern_path = posix_normpath(&pattern);
+                let deleted = deleted.or_else(|| {
+                    let folders = self.files.keys().map(|file| posix_dirname(file));
+                    let mut matching = folders.filter(|path| posix_full_match(path, &pattern_path));
+                    matching.find_map(|path| Some((path.to_owned(), self.crate_table(path)?)))
+                });
                 if let Some((folder, table)) = deleted
                     && matches == 0
                 {
@@ -112,14 +119,15 @@ impl Removed<'_> {
         Ok(problems)
     }
 
-    /// The path dependencies of the manifest in `folder` on a deleted crate.
+    /// The path dependencies of the manifest in `folder` on a deleted crate, and whether the root
+    /// manifest has the path.
     fn dependency_problems(
         &self,
         root: &Path,
         folder: &str,
         data: &Table,
         shared: Option<&Table>,
-    ) -> Vec<String> {
+    ) -> Vec<(String, bool)> {
         let mut tables = dependency_tables(data);
         // Cargo ignores these tables in other manifests.
         if folder.is_empty() {
@@ -134,7 +142,8 @@ impl Removed<'_> {
         }
         let mut problems = Vec::new();
         for (name, spec) in tables.into_iter().flatten() {
-            let (spec, folder) = if is_inherited(Some(spec)) {
+            let from_root = is_inherited(Some(spec));
+            let (spec, folder) = if from_root {
                 (shared.and_then(|deps| deps.get(name)), "")
             } else {
                 (Some(spec), folder)
@@ -146,6 +155,7 @@ impl Removed<'_> {
             if let Some(table) = self.crate_table(&used) {
                 let problem =
                     format!("dependency {name:?} is in {used}, but {table} deletes that crate");
+                let problem = (problem, from_root);
                 if !problems.contains(&problem) {
                     problems.push(problem);
                 }
@@ -153,6 +163,116 @@ impl Removed<'_> {
         }
         problems
     }
+}
+
+/// Something in a manifest that needs a deleted crate.
+struct Need {
+    manifest: String,
+    problem: String,
+    /// The root manifest has the path of the crate.
+    from_root: bool,
+}
+
+/// The files that `plan` deletes, unless it deletes no crate or the project is not a Cargo project.
+fn removed_files<'a>(
+    target: &Path,
+    rules: &Rules,
+    plan: &'a RemovalPlan,
+    removes_press: bool,
+) -> Option<Removed<'a>> {
+    let listed = &rules.self_remove.files;
+    let files: BTreeMap<&str, &'static str> = plan
+        .members()
+        .into_iter()
+        .filter(|member| !member.missing_ok)
+        .map(|member| {
+            let by_press = removes_press && listed.contains(&member.file);
+            let table = if by_press {
+                "[self_remove] files"
+            } else {
+                "[[remove]]"
+            };
+            (&*member.current_file, table)
+        })
+        .collect();
+    let has_crate = files.keys().any(|file| is_crate_manifest(file));
+    let other_languages = rules
+        .languages
+        .as_ref()
+        .is_some_and(|languages| !languages.contains(&Language::Rust));
+    let is_checked = has_crate
+        && !other_languages
+        && !files.contains_key(MANIFEST)
+        && target.join(MANIFEST).is_file();
+    is_checked.then_some(Removed { files })
+}
+
+/// What in the manifests needs a crate of `removed`. `read` returns the table of a manifest.
+fn needs(
+    target: &Path,
+    removed: &Removed<'_>,
+    read: impl Fn(&Path, &str) -> Result<Option<Table>, SubstitutionError>,
+) -> Result<Vec<Need>, SubstitutionError> {
+    let root = resolve_path_non_strict(target)?;
+    let mut shared = None;
+    let mut needs = Vec::new();
+    for manifest in cargo_manifest_files(target)? {
+        if removed.files.contains_key(&*manifest) {
+            continue;
+        }
+        let Some(data) = read(&root, &manifest)? else {
+            // Another check reports it.
+            continue;
+        };
+        let mut problems = Vec::new();
+        if manifest == MANIFEST
+            && let Some(workspace) = data.get("workspace").and_then(Value::as_table)
+        {
+            let found = removed.workspace_problems(&root, workspace)?;
+            problems.extend(found.into_iter().map(|problem| (problem, true)));
+            shared = workspace
+                .get("dependencies")
+                .and_then(Value::as_table)
+                .cloned();
+        }
+        let folder = posix_dirname(&manifest);
+        problems.extend(removed.dependency_problems(&root, folder, &data, shared.as_ref()));
+        needs.extend(problems.into_iter().map(|(problem, from_root)| Need {
+            manifest: manifest.clone(),
+            problem,
+            from_root,
+        }));
+    }
+    Ok(needs)
+}
+
+/// Find what in the Cargo manifests of a pressed project needs a crate that `plan` has deleted.
+/// `plan` has the current paths.
+///
+/// # Errors
+///
+/// Returns [`SubstitutionError`] if a manifest cannot be read.
+pub fn crates_still_needed(
+    target: &Path,
+    rules: &Rules,
+    plan: &RemovalPlan,
+) -> Result<Vec<String>, SubstitutionError> {
+    let Some(mut removed) = removed_files(target, rules, plan, rules.self_remove.enabled) else {
+        return Ok(Vec::new());
+    };
+    // A command may have made a file again.
+    removed
+        .files
+        .retain(|file, _| fs::symlink_metadata(target.join(file)).is_err());
+    let read = |root: &Path, manifest: &str| {
+        let bytes = read_regular_nofollow(&root.join(manifest))?;
+        Ok(toml::from_str(&String::from_utf8_lossy(&bytes)).ok())
+    };
+    let needs = needs(target, &removed, read)?;
+    Ok(needs
+        .into_iter()
+        .map(|need| format!("{}: {}", need.manifest, need.problem))
+        .collect())
 }
 
 /// Find what in the Cargo manifests still needs a crate that `plan` deletes.
@@ -169,76 +289,35 @@ pub fn removed_crate_problems(
     cut: bool,
 ) -> Result<RemovedCrateProblems, SubstitutionError> {
     let mut found = RemovedCrateProblems::default();
-    let listed = &rules.self_remove.files;
-    let files: BTreeMap<&str, &'static str> = plan
-        .members()
-        .into_iter()
-        .filter(|member| !member.missing_ok)
-        .map(|member| {
-            let by_press = cut && listed.contains(&member.file);
-            let table = if by_press {
-                "[self_remove] files"
-            } else {
-                "[[remove]]"
-            };
-            (&*member.current_file, table)
-        })
-        .collect();
-    let has_crate = files.keys().any(|file| is_crate_manifest(file));
-    let other_languages = rules
-        .languages
-        .as_ref()
-        .is_some_and(|languages| !languages.contains(&Language::Rust));
-    if !has_crate
-        || other_languages
-        || files.contains_key(MANIFEST)
-        || !target.join(MANIFEST).is_file()
-    {
+    let Some(removed) = removed_files(target, rules, plan, cut) else {
         return Ok(found);
-    }
-    let removed = Removed { files };
-    let root = resolve_path_non_strict(target)?;
-    let mut shared = None;
-    for manifest in cargo_manifest_files(target)? {
-        if removed.files.contains_key(&*manifest) {
-            continue;
-        }
-        let Some(data) = manifest_after_removal(&root, rules, &manifest, cut)? else {
-            // Another check reports it.
-            continue;
-        };
-        let mut problems = Vec::new();
-        if manifest == MANIFEST
-            && let Some(workspace) = data.get("workspace").and_then(Value::as_table)
-        {
-            problems = removed.workspace_problems(&root, workspace)?;
-            shared = workspace
-                .get("dependencies")
-                .and_then(Value::as_table)
-                .cloned();
-        }
-        let folder = posix_dirname(&manifest);
-        problems.extend(removed.dependency_problems(&root, folder, &data, shared.as_ref()));
-
-        let edited = rules.edit.iter().any(|rule| rule.file == manifest)
-            || rules.regenerate.iter().any(|rule| rule.file == manifest);
-        for problem in problems {
-            if edited {
-                found.warnings.push(format!(
-                    "{manifest}: {problem}. Cargo cannot load the new project unless a command \
-                     changes this."
-                ));
-            } else {
-                found.problems.push(format!(
-                    "{manifest}: {problem}, so Cargo could not load the new project \u{2014} keep \
-                     the crate, or remove what needs it with an [[edit]] command{}",
-                    if problem.contains("[self_remove]") {
-                        " or a [self_remove] block"
-                    } else {
-                        ""
-                    }
-                ));
-            }
+    };
+    let read = |root: &Path, manifest: &str| manifest_after_removal(root, rules, manifest, cut);
+    let edited = |manifest: &str| {
+        rules.edit.iter().any(|rule| rule.file == manifest)
+            || rules.regenerate.iter().any(|rule| rule.file == manifest)
+    };
+    for need in needs(target, &removed, read)? {
+        let Need {
+            manifest,
+            problem,
+            from_root,
+        } = need;
+        if edited(&manifest) || (from_root && edited(MANIFEST)) {
+            found.warnings.push(format!(
+                "{manifest}: {problem}. Cargo cannot load the new project unless a command \
+                 changes this."
+            ));
+        } else {
+            found.problems.push(format!(
+                "{manifest}: {problem}, so Cargo could not load the new project \u{2014} keep \
+                 the crate, or remove what needs it with an [[edit]] command{}",
+                if problem.contains("[self_remove]") {
+                    " or a [self_remove] block"
+                } else {
+                    ""
+                }
+            ));
         }
     }
     Ok(found)
@@ -314,7 +393,10 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::{RemovedCrateProblems, remove_empty_crate_folders, removed_crate_problems};
+    use super::{
+        RemovedCrateProblems, crates_still_needed, remove_empty_crate_folders,
+        removed_crate_problems,
+    };
     use crate::rebrand::languages::Language;
     use crate::rebrand::removal_types::{RemovalMember, RemovalPlan};
     use crate::rebrand::rules::{EditRule, ResetRule, ResetStub, Rules};
@@ -482,12 +564,7 @@ mod tests {
         assert_eq!(check(&root, &rules, &DELETED, false).problems.len(), 1);
 
         let mut rules = Rules::default();
-        rules.edit.push(EditRule {
-            file: "Cargo.toml".to_owned(),
-            command: vec!["true".to_owned()],
-            env: Vec::new(),
-            expect: "xa".to_owned(),
-        });
+        rules.edit.push(edit("Cargo.toml"));
         let found = check(&root, &rules, &DELETED, false);
         assert!(found.problems.is_empty(), "{found:?}");
         assert_eq!(found.warnings.len(), 1, "{found:?}");
@@ -499,6 +576,88 @@ mod tests {
         });
         let found = check(&root, &rules, &DELETED, false);
         assert!(found.problems.is_empty(), "{found:?}");
+    }
+
+    fn edit(file: &str) -> EditRule {
+        EditRule {
+            file: file.to_owned(),
+            command: vec!["true".to_owned()],
+            env: Vec::new(),
+            expect: "xa".to_owned(),
+        }
+    }
+
+    /// An inherited dependency has its path in the root manifest, so a command can repair it there.
+    #[test]
+    fn a_command_can_repair_an_inherited_dependency() {
+        let (_dir, root) = workspace(
+            "[workspace]\nmembers = [\"x*\"]\n[workspace.dependencies]\n\
+             helper = { package = \"xtask\", path = \"xtask\" }\n",
+        );
+        let package = "[package]\nname = \"xa\"\n[dependencies]\n";
+        write(
+            &root,
+            "xa/Cargo.toml",
+            &format!("{package}helper.workspace = true\n"),
+        );
+        for (edited, warnings) in [("Cargo.toml", 1), ("xa/Cargo.toml", 1), ("other.toml", 0)] {
+            let mut rules = Rules::default();
+            rules.edit.push(edit(edited));
+            let found = check(&root, &rules, &DELETED, false);
+            assert_eq!(found.warnings.len(), warnings, "{edited}: {found:?}");
+            assert_eq!(found.problems.len(), 1 - warnings, "{edited}: {found:?}");
+        }
+        // The path of this dependency is not in the root manifest.
+        let own = format!("{package}helper = {{ path = \"../xtask\" }}\n");
+        write(&root, "xa/Cargo.toml", &own);
+        let mut rules = Rules::default();
+        rules.edit.push(edit("Cargo.toml"));
+        let found = check(&root, &rules, &DELETED, false);
+        assert_eq!(found.problems.len(), 1, "{found:?}");
+    }
+
+    /// After the press, the manifests are read as they are.
+    #[test]
+    fn a_pressed_project_may_not_need_a_deleted_crate() {
+        let dependency = "{ path = \"xtask\" }";
+        for (manifest, expected) in [
+            ("[workspace]\nmembers = [\"x*\"]\n".to_owned(), None),
+            (
+                "[workspace]\nmembers = [\"xa\", \"xt*\"]\n".to_owned(),
+                Some("workspace members pattern \"xt*\" matches nothing"),
+            ),
+            (
+                "[workspace]\nmembers = [\"x*\"]\ndefault-members = [\"xtask\"]\n".to_owned(),
+                Some("workspace default-members names xtask"),
+            ),
+            (
+                format!(
+                    "[package]\nname = \"a\"\n[dependencies]\nq.workspace = true\n\
+                     [workspace.dependencies]\nq = {dependency}\n"
+                ),
+                Some("dependency \"q\" is in xtask"),
+            ),
+        ] {
+            let (_dir, root) = workspace(&manifest);
+            fs::remove_dir_all(root.join("xtask")).expect("remove");
+            let found = crates_still_needed(&root, &Rules::default(), &plan(&DELETED));
+            let found = found.expect("check");
+            assert_eq!(
+                found.len(),
+                usize::from(expected.is_some()),
+                "{manifest}: {found:?}"
+            );
+            assert!(
+                found
+                    .iter()
+                    .all(|text| text.contains(expected.unwrap_or_default()))
+            );
+        }
+
+        let (_dir, root) = workspace("[workspace]\nmembers = [\"xa\", \"xtask\"]\n");
+        let found = crates_still_needed(&root, &Rules::default(), &plan(&DELETED));
+        // A command has made the crate again.
+        assert!(found.expect("check").is_empty());
     }
 
     #[test]

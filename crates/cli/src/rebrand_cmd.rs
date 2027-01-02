@@ -23,11 +23,12 @@ use template_press::{
     cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot, cargo_proposal,
     cargo_role_table, cargo_split_problems, cargo_split_roles,
     cargo_split_target_problems_with_snapshot, cargo_warnings, changed_press_files, check_rules,
-    check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv, discover,
-    execute_edits, execute_regenerations, final_validation_pass, frozen_remove_command_conflicts,
-    git_hardening_args, invalidate_receipt, listed_command_warnings, load_answers,
-    load_selected_rules, load_source_config, make_sandbox_with_sync, manifest_warnings, mismatches,
-    node_proposal, plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace,
+    check_target_keep_names_with_snapshot, check_target_languages, closure_remedy_argv,
+    crates_still_needed, discover, execute_edits, execute_regenerations, final_validation_pass,
+    frozen_remove_command_conflicts, git_hardening_args, invalidate_receipt,
+    listed_command_warnings, load_answers, load_selected_rules, load_source_config,
+    make_sandbox_with_sync, manifest_warnings, mismatches, node_proposal,
+    plan_removals_with_snapshot, preflight_receipt, preflight_rename_noreplace,
     preflight_self_removal, py_repr, read_press_files, receipt_binding_problem, receipt_present,
     removal_receipt_metadata, removal_receipt_text, removal_rules_view, removed_crate_problems,
     removed_files_from_receipt, render_edit_plan, render_frozen_remove_plan,
@@ -1330,6 +1331,23 @@ fn run_press_apply(
                 stderr,
                 "error: a command in {RULES_REL} brought press back \u{2014} no receipt written:\n{}",
                 problems.join("\n")
+            );
+            let _ = writeln!(stderr, "{}", partial_rewrite_restore_hint(target));
+            let _ = writeln!(stderr, "{}", report.render());
+            return Ok(Exit::Runtime);
+        }
+
+        let needed = if any_command {
+            crates_still_needed(target, rules, &translated_rem)?
+        } else {
+            Vec::new()
+        };
+        if !needed.is_empty() {
+            let _ = writeln!(
+                stderr,
+                "error: Cargo cannot load the new project, because it needs a deleted crate, and \
+                 no command changed that \u{2014} no receipt written:\n  {}",
+                needed.join("\n  ")
             );
             let _ = writeln!(stderr, "{}", partial_rewrite_restore_hint(target));
             let _ = writeln!(stderr, "{}", report.render());
