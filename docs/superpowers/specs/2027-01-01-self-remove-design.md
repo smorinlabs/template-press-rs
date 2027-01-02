@@ -1,7 +1,7 @@
 # Self-removal: `press rebrand` removes `press` from the new project
 
 Status: approved by the owner on 2027-01-01 after two adversarial reviews. Changed the same day after three reviews of
-the plan; see [Changes after approval](#changes-after-approval), which await the owner's approval. Based on `press` 7.0.0 (`8dc2dfb`).
+the plan; see [Changes after approval](#changes-after-approval), which the owner also approved. Based on `press` 7.0.0 (`8dc2dfb`).
 
 ## Intent
 

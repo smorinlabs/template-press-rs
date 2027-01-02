@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust workspace (`crates/core`, `crates/cli`), `clap`, `toml`, `cargo-nextest`, `insta` snapshots.
 
-**Status:** revised after three reviews. Do not start before `press` 7.1.0 is released and the owner approves this plan.
+**Status:** revised after three reviews and approved by the owner on 2027-01-01, to be built with a separate agent for each task. Do not start before `press` 7.1.0 is released.
 
 **Spec:** `docs/superpowers/specs/2027-01-01-self-remove-design.md`. Read it before any task. It wins over this plan.
 
