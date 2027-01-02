@@ -1209,8 +1209,15 @@ mod tests {
                 fs::remove_file(dir.path().join(file)).expect("remove");
             }
             fs::remove_dir(dir.path().join("old")).expect("remove");
-            // ast-grep-ignore: rs-shell-invocation -- compares the result with a real shell
-            let run = std::process::Command::new("sh")
+            // `dash`, which is `sh` on many Linux systems, refuses `>&` before a file name.
+            let mut shell = if script.contains(">&notes") {
+                // ast-grep-ignore: rs-shell-invocation -- compares the result with a real shell
+                std::process::Command::new("bash")
+            } else {
+                // ast-grep-ignore: rs-shell-invocation -- compares the result with a real shell
+                std::process::Command::new("sh")
+            };
+            let run = shell
                 .args(["-c", script])
                 .current_dir(dir.path())
                 .output()
