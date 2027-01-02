@@ -245,8 +245,12 @@ look for the author or email address in the folders that are always skipped, suc
 Text files in UTF-16 are searched if they start with a byte order mark. `press` does not rewrite them.
 
 It also checks the rules as `press rebrand` does, and fails if `press rebrand` would refuse them. This includes
-projects that `press` made, which must work as templates too. Two things
-differ. Uncommitted changes are allowed, and a program that is not installed gives only a warning.
+projects that `press` made, which must work as templates too. Three things differ:
+
+- Uncommitted changes are allowed.
+- A program that is not installed gives only a warning.
+- An `[[edit]]` or `[[reset]]` path that contains the old package name gives only a warning. Write `{package_name}`
+  in the path to fix it.
 
 ### What a pass does not cover
 
