@@ -22,6 +22,8 @@ pub(crate) mod inventory;
 pub(crate) mod keep_names;
 #[cfg(feature = "config")]
 pub(crate) mod languages;
+#[cfg(feature = "config")]
+pub(crate) mod listed_commands;
 pub(crate) mod matcher;
 #[cfg(feature = "config")]
 pub(crate) mod node_manifest;

@@ -119,9 +119,16 @@ pub fn check_rules(
         Some(snapshot),
         committed,
     )?);
+    // `preflight_self_removal` checks the commands that use a file of `[self_remove] files`.
+    let mut ordinary = removal_plan.clone();
+    if rules.self_remove.enabled {
+        ordinary
+            .files
+            .retain(|member| !rules.self_remove.files.contains(&member.file));
+    }
     problems.extend(frozen_remove_command_conflicts(
         rules,
-        removal_plan,
+        &ordinary,
         ctx.renames,
     )?);
     if let Some(table) = ctx.table {

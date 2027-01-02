@@ -614,8 +614,8 @@ fn command_that_restores_a_removed_file_fails() {
     let project = Project::full();
     project.write("gate.txt", "old\n");
     let lock = shell_cmd_toml(
-        "cp pyproject.toml uv.lock && echo new > gate.txt",
-        "copy /y pyproject.toml uv.lock && echo new> gate.txt",
+        "cp pyproject.toml uv.lock && f=gate && echo new > $f.txt",
+        "copy /y pyproject.toml uv.lock && for %f in (gate) do @echo new> %f.txt",
     );
     project.rules(&full_rules(&lock, ", \"gate.txt\""));
     project.commit();
@@ -636,8 +636,8 @@ fn command_that_restores_a_removed_file_at_its_new_path_fails() {
     let project = Project::full();
     project.write("src/demo_widget/hook.py", "HOOK = 1\n");
     let lock = shell_cmd_toml(
-        "cp pyproject.toml uv.lock && echo new > src/acme_tool/hook.py",
-        "copy /y pyproject.toml uv.lock && echo new> src\\acme_tool\\hook.py",
+        "cp pyproject.toml uv.lock && cd src/acme_tool && echo new > hook.py",
+        "copy /y pyproject.toml uv.lock && cd src\\acme_tool && echo new> hook.py",
     );
     project.rules(&full_rules(&lock, ", \"src/demo_widget/hook.py\""));
     project.commit();
@@ -1117,10 +1117,243 @@ fn verify_and_rebrand_agree_about_a_link_to_a_listed_script() {
     project.rules(&full_rules(r#"["./relock"]"#, ", \"tools/lock.sh\""));
     project.commit();
     let out = project.press(&[]);
-    project.refuses_without_writing(&out, Exit::Runtime, "relock");
+    project.refuses_without_writing(&out, Exit::Usage, "'./relock'");
     let out = project.run("verify", &[]);
-    project.refuses_without_writing(&out, Exit::Runtime, "after removing press:\n");
-    assert!(out.stderr.contains("relock"), "{}", out.stderr);
+    project.refuses_without_writing(&out, Exit::Usage, "'./relock'");
+}
+
+/// A template whose rule for `out.txt` runs `command`, and which lists `listed`.
+fn with_command(kind: &str, command: &str, listed: &str) -> Project {
+    let project = Project::plain();
+    project.write("out.txt", "old\n");
+    project.write(listed, "echo new > out.txt\n");
+    let rule = match kind {
+        "edit" => "expect = \"new\"\n",
+        _ => "[rules]\nextra_exclude_files = [\"out.txt\"]\n",
+    };
+    project.rules(&format!(
+        "[self_remove]\nfiles = [\"{listed}\"]\n\n\
+         [[{kind}]]\nfile = \"out.txt\"\ncommand = {command}\n{rule}"
+    ));
+    project
+}
+
+/// Check that `out` refuses the `kind` rule once, and names the argument and the listed file.
+#[track_caller]
+fn check_refused_command(project: &Project, out: &RunOut, needles: [&str; 3]) {
+    let [kind, argument, listed] = needles;
+    project.refuses_without_writing(out, Exit::Usage, kind);
+    let lines: Vec<&str> = out.stderr.lines().filter(|l| l.contains(listed)).collect();
+    let [line] = lines[..] else {
+        panic!("{listed} must be in one line:\n{}", out.stderr);
+    };
+    let argument = format!("'{}'", argument.replace('\\', "\\\\"));
+    for needle in [&format!("[[{kind}]]"), &argument] {
+        assert!(line.contains(needle), "{needle}: {line}");
+    }
+}
+
+/// Both commands refuse a rule that reaches `tools/t.sh`, unless `press` stays.
+#[track_caller]
+fn check_command_reaches_listed_file(
+    kind: &str,
+    command: &str,
+    argument: &str,
+    prepare: fn(&Project),
+) {
+    const LISTED: &str = "tools/t.sh";
+    let project = with_command(kind, command, LISTED);
+    prepare(&project);
+    project.commit();
+    let needles = [kind, argument, LISTED];
+    for out in [
+        project.run("verify", &[]),
+        project.press(&["--dry-run"]),
+        project.press(&[]),
+    ] {
+        check_refused_command(&project, &out, needles);
+    }
+    check(&project.press(&["--keep-press"]), Exit::Success);
+}
+
+const RULE_KINDS: [&str; 2] = ["edit", "regenerate"];
+
+#[test]
+fn verify_and_rebrand_agree_about_a_listed_path_in_an_argument() {
+    let (unix, windows) = ("cp tools/t.sh out.txt", "copy /y tools\\t.sh out.txt");
+    let command = &shell_cmd_toml(unix, windows);
+    let argument = if cfg!(windows) { windows } else { unix };
+    std::thread::scope(|scope| {
+        for kind in RULE_KINDS {
+            scope.spawn(move || {
+                check_command_reaches_listed_file(kind, command, argument, |_| {});
+            });
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_and_rebrand_agree_about_spellings_of_a_listed_path() {
+    std::thread::scope(|scope| {
+        for (command, argument) in [
+            // The check of whole arguments finds this one too.
+            (r#"["sh", "tools/t.sh"]"#, "tools/t.sh"),
+            (r#"["sh", "-c", "sh ./tools/t.sh;"]"#, "sh ./tools/t.sh;"),
+            (r#"["sh", "-c", ". $PWD/tools/t.sh"]"#, ". $PWD/tools/t.sh"),
+            (
+                r#"["sh", "-c", "cd src && cp ../tools/t.sh ../out.txt"]"#,
+                "cd src && cp ../tools/t.sh ../out.txt",
+            ),
+        ] {
+            scope.spawn(move || {
+                check_command_reaches_listed_file("regenerate", command, argument, |_| {});
+            });
+        }
+    });
+}
+
+#[cfg(unix)]
+fn link(project: &Project, to: &str, rel: &str) {
+    let path = project.repo.join(rel);
+    fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    std::os::unix::fs::symlink(to, path).expect("symlink");
+}
+
+#[cfg(unix)]
+#[track_caller]
+fn check_links_to_a_listed_file(kind: &'static str) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fn prepare(project: &Project) {
+        project.write("tools/t.sh", "#!/bin/sh\necho new > out.txt\n");
+        let script = project.repo.join("tools/t.sh");
+        fs::set_permissions(script, fs::Permissions::from_mode(0o755)).expect("chmod");
+        project.write(".gitignore", ".venv/\n");
+        link(project, "tools/t.sh", "rel");
+        link(project, "./rel", "again");
+        link(project, "tools", "bin");
+        link(project, "../../tools/t.sh", ".venv/bin/t");
+        let absolute = project.repo.join("tools/t.sh");
+        link(project, &absolute.to_string_lossy(), ".venv/bin/full");
+    }
+
+    std::thread::scope(|scope| {
+        for (command, argument) in [
+            (r#"["sh", "rel"]"#, "rel"),
+            (r#"["./rel"]"#, "./rel"),
+            (r#"["sh", "again"]"#, "again"),
+            (r#"["sh", "bin/t.sh"]"#, "bin/t.sh"),
+            (r#"[".venv/bin/t"]"#, ".venv/bin/t"),
+            (r#"[".venv/bin/full"]"#, ".venv/bin/full"),
+            (r#"["sh", "-c", "sh rel"]"#, "sh rel"),
+        ] {
+            scope.spawn(move || {
+                check_command_reaches_listed_file(kind, command, argument, prepare);
+            });
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_and_rebrand_agree_about_links_in_an_edit() {
+    check_links_to_a_listed_file("edit");
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_and_rebrand_agree_about_links_in_a_regeneration() {
+    check_links_to_a_listed_file("regenerate");
+}
+
+/// `press verify` cannot know the new name, so only `press rebrand` can refuse a path that has it.
+#[test]
+fn commands_may_not_name_a_listed_file_in_a_renamed_folder() {
+    const LISTED: &str = "src/demo_widget/t.sh";
+    for (folder, renamed) in [("demo_widget", false), ("acme_tool", true)] {
+        let unix = format!("cp src/{folder}/t.sh out.txt");
+        let windows = format!("copy /y src\\{folder}\\t.sh out.txt");
+        let argument = if cfg!(windows) { &windows } else { &unix };
+        let command = shell_cmd_toml(&unix, &windows);
+        let project = with_command("regenerate", &command, LISTED);
+        project.commit();
+        let needles = ["regenerate", argument, LISTED];
+        if !renamed {
+            check_refused_command(&project, &project.run("verify", &[]), needles);
+        }
+        check_refused_command(&project, &project.press(&[]), needles);
+        if renamed {
+            check(&project.press(&["--keep-press"]), Exit::Success);
+        }
+    }
+}
+
+/// The link is in the renamed folder, and the command uses the new name of that folder.
+#[cfg(unix)]
+#[test]
+fn commands_may_not_use_a_link_in_a_renamed_folder() {
+    let project = with_command(
+        "regenerate",
+        r#"["sh", "-c", "sh src/acme_tool/rel"]"#,
+        "tools/t.sh",
+    );
+    link(&project, "../../tools/t.sh", "src/demo_widget/rel");
+    project.commit();
+    let needles = ["regenerate", "sh src/acme_tool/rel", "tools/t.sh"];
+    check_refused_command(&project, &project.press(&[]), needles);
+    check(&project.press(&["--keep-press"]), Exit::Success);
+}
+
+#[track_caller]
+fn check_accepted_command(project: &Project) {
+    project.commit();
+    let verify = project.run("verify", &[]);
+    check(&verify, Exit::Success);
+    assert!(!verify.stderr.contains("refuse"), "{}", verify.stderr);
+    check(&project.press(&[]), Exit::Success);
+    assert!(!project.has("tools/t.sh"), "the listed file stayed");
+}
+
+#[test]
+fn verify_and_rebrand_agree_about_paths_like_a_listed_one() {
+    let command = &shell_cmd_toml(
+        "cat tools/t.sh.bak mytools/t.sh other/tools/t.sh > out.txt",
+        "type tools\\t.sh.bak mytools\\t.sh other\\tools\\t.sh > out.txt",
+    );
+    std::thread::scope(|scope| {
+        for kind in RULE_KINDS {
+            scope.spawn(move || {
+                let project = with_command(kind, command, "tools/t.sh");
+                for file in ["tools/t.sh.bak", "mytools/t.sh", "other/tools/t.sh"] {
+                    project.write(file, "new\n");
+                }
+                check_accepted_command(&project);
+            });
+        }
+    });
+}
+
+/// None of these links leads to a listed file, and two lead nowhere.
+#[cfg(unix)]
+#[test]
+fn verify_and_rebrand_agree_about_harmless_links() {
+    std::thread::scope(|scope| {
+        for kind in RULE_KINDS {
+            scope.spawn(move || {
+                let command =
+                    r#"["sh", "make.sh", "same", "broken", "loop", "loop/t.sh", "outside"]"#;
+                let project = with_command(kind, command, "tools/t.sh");
+                project.write("make.sh", "echo new > out.txt\n");
+                link(&project, "make.sh", "same");
+                link(&project, "missing/t.sh", "broken");
+                link(&project, "pool", "loop");
+                link(&project, "loop", "pool");
+                link(&project, "../../elsewhere/tools/t.sh", "outside");
+                check_accepted_command(&project);
+            });
+        }
+    });
 }
 
 /// The package name can turn a path of another rule into a listed path.

@@ -13,6 +13,7 @@ use super::inventory::{
     SurfaceSnapshot, VisibilityInput, WorktreeKind, capture_surface_snapshot, rule_file_paths,
     select_content_rewrite_entries,
 };
+use super::listed_commands::listed_command_problems;
 use super::pathing::{REGENERATE_EXEMPTIBLE, ROOT_CONTROL, posix_basename, translate_path};
 use super::press_config::SOURCE_CONFIG_REL;
 use super::receipt::RECEIPT_REL;
@@ -413,12 +414,13 @@ fn marker_problem(text: &str, rewritten: &str, already_removed: bool) -> Option<
     })
 }
 
-/// Check the `blocks` files, the rules file, and the stubs before any write.
+/// Check the `blocks` files, the rules file, and the stubs before any write, and that no command
+/// uses a listed file.
 ///
 /// Returns one message for each problem. `already_removed` allows `blocks` files without markers.
 /// `require_clean` requires files that are tracked and have no uncommitted changes. Without it,
-/// Git must only not ignore them. Listed `files` are checked here only for being an input to Git's
-/// ignore rules; [`check_remove_targets`](super::remove::check_remove_targets) does the rest.
+/// Git must only not ignore them. Listed `files` are otherwise checked here only for being an input
+/// to Git's ignore rules; [`check_remove_targets`](super::remove::check_remove_targets) does the rest.
 ///
 /// # Errors
 ///
@@ -444,7 +446,7 @@ pub fn preflight_self_removal(
     .map(|entry| entry.rel_posix())
     .collect();
 
-    let mut problems = Vec::new();
+    let mut problems = listed_command_problems(target, rules, &table.rename_plan.as_mapping())?;
     for rel in &own.blocks {
         let prefix = format!("[self_remove] blocks file {rel}: ");
         if let Some(problem) = file_problem(target, rel, &listed_by_git, require_clean)? {

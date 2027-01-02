@@ -16,8 +16,7 @@ use template_press::{
     SubstitutionTable, SurfaceSnapshot, apply_block_cuts, apply_removal_plan, apply_resets,
     check_remove_targets, delete_press_files, find_planned_leftovers, find_written_leftovers,
     make_sandbox_with_options, plan_removals_with_snapshot, preflight_self_removal,
-    remove_command_conflicts, render_leftover_counts, render_leftovers, translate_path,
-    validate_removal_conflicts,
+    render_leftover_counts, render_leftovers, translate_path, validate_removal_conflicts,
 };
 
 use crate::exit::Exit;
@@ -342,7 +341,6 @@ impl RemovalCheck {
         };
         let mut problems =
             check_remove_targets(target, &listed, &BTreeSet::new(), Some(snapshot), false)?;
-        problems.extend(remove_command_conflicts(&listed, renames)?);
         let table = table.context("the trial press has no substitution table")?;
         problems.extend(preflight_self_removal(target, rules, table, false, false)?);
         let plan = plan_removals_with_snapshot(
