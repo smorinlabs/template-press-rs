@@ -1048,3 +1048,140 @@ fn verify_prints_one_json_object_on_every_exit() {
     assert!(error.contains("no source-config"), "{error}");
     assert_eq!(template.verify(&[]).stdout, "");
 }
+
+/// A template with every kind of rule whose target changes in a press.
+fn template_with_used_rules() -> Template {
+    let template = Template::python(&[
+        ("CHANGELOG.md", b"old\n"),
+        ("press/stubs/log.md", b"new\n"),
+        ("LOG.md", b"old\n"),
+        ("notes.txt", b"plain\n"),
+        ("internal/a.txt", b"plain\n"),
+        ("internal/b/c.txt", b"plain\n"),
+        ("edited.txt", b"x\n"),
+    ])
+    .rules(&format!(
+        "[rules]\nextra_exclude_files = [\"CHANGELOG.md\", \"LOG.md\"]\n\n\
+         [[reset]]\nfile = \"CHANGELOG.md\"\nstub = \"new\"\n\n\
+         [[reset]]\nfile = \"LOG.md\"\nstub_file = \"press/stubs/log.md\"\n\n\
+         [[remove]]\nfile = \"notes.txt\"\nreason = \"maintainers only\"\n\n\
+         [[remove]]\ndir = \"internal\"\nreason = \"maintainers only\"\n\n\
+         [[edit]]\nfile = \"edited.txt\"\ncommand = {PROGRAM}\nexpect = \"x\"\n"
+    ));
+    template.commit();
+    template
+}
+
+#[test]
+fn a_pressed_project_passes_with_working_rules() {
+    let template = template_with_used_rules();
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "orbit-tools");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    assert!(!after.stdout.contains("already pressed"), "{}", after.all());
+    let json = template.verify(&["--json"]);
+    let data: serde_json::Value = serde_json::from_str(&json.stdout).expect("json");
+    assert_eq!(data["rules_checked"], true);
+}
+
+#[test]
+fn a_pressed_project_with_a_broken_rule_fails() {
+    for file in ["CHANGELOG.md", "press/stubs/log.md", "edited.txt"] {
+        let template = template_with_used_rules();
+        let out = template.rebrand(&orbit(), &[]);
+        assert_eq!(out.exit, Exit::Success, "{}", out.all());
+        fs::remove_file(template.repo.join(file)).expect("remove");
+        let after = template.verify_as_new_project("janedev", "orbit-tools");
+        assert_eq!(after.exit, Exit::Usage, "{file}: {}", after.all());
+        assert!(after.stderr.contains(file), "{file}: {}", after.all());
+    }
+}
+
+/// Only a receipt excuses a file that a `[[remove]]` rule names, and a pressed project has one.
+#[test]
+fn a_project_can_be_pressed_twice() {
+    let template = template_with_used_rules();
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "orbit-tools");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+    let out = template.rebrand(
+        &answers("comet_tools", "comet-tools", "cometctl"),
+        &["--force"],
+    );
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "comet-tools");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_template_can_run_its_own_script() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let template = Template::python(&[
+        ("version.txt", b"1\n"),
+        ("scripts/set.sh", b"#!/bin/sh\necho 2 > version.txt\n"),
+    ])
+    .rules("[[edit]]\nfile = \"version.txt\"\ncommand = [\"scripts/set.sh\"]\nexpect = \"2\"\n");
+    let script = template.repo.join("scripts/set.sh");
+    fs::set_permissions(script, fs::Permissions::from_mode(0o755)).expect("chmod");
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    let after = template.verify_as_new_project("janedev", "orbit-tools");
+    assert_eq!(after.exit, Exit::Success, "{}", after.all());
+}
+
+/// The rules are not rewritten, so the old name in a rule's path is wrong after the press.
+#[test]
+fn a_rule_that_names_a_renamed_path_is_refused_before_writing() {
+    for (rule, literal_works) in [
+        (
+            format!("[[edit]]\nfile = \"PATH\"\ncommand = {PROGRAM}\nexpect = \"x\"\n"),
+            false,
+        ),
+        (
+            "[rules]\nextra_exclude_files = [\"PATH\"]\n\n\
+             [[reset]]\nfile = \"PATH\"\nstub = \"x\"\n"
+                .to_owned(),
+            false,
+        ),
+        (
+            "[[remove]]\nfile = \"PATH\"\nreason = \"maintainers only\"\n".to_owned(),
+            true,
+        ),
+    ] {
+        // The receipt records the removal at the old path, so `[[remove]]` needs no placeholder.
+        for (package, works) in [("acme_widget", literal_works), ("{package_name}", true)]
+            .into_iter()
+            .take(if literal_works { 1 } else { 2 })
+        {
+            let path = format!("src/{package}/version.txt");
+            let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")])
+                .rules(&rule.replace("PATH", &path));
+            template.commit();
+            let case = rule.replace("PATH", &path);
+            let verify = template.verify(&[]);
+            assert_eq!(verify.exit, Exit::Success, "{case}: {}", verify.all());
+            let warned = verify.stderr.contains("press rebrand refuses new names");
+            assert_eq!(warned, !works, "{case}: {}", verify.all());
+            let out = template.rebrand(&orbit(), &[]);
+            if works {
+                assert_eq!(out.exit, Exit::Success, "{case}: {}", out.all());
+                let after = template.verify_as_new_project("janedev", "orbit-tools");
+                assert_eq!(after.exit, Exit::Success, "{case}: {}", after.all());
+            } else {
+                assert_eq!(out.exit, Exit::Runtime, "{case}: {}", out.all());
+                assert!(
+                    out.stderr.contains("nothing written"),
+                    "{case}: {}",
+                    out.all()
+                );
+                assert_eq!(template.status(), "", "{case}");
+            }
+        }
+    }
+}

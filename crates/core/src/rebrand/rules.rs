@@ -1083,6 +1083,12 @@ impl Rules {
             rule.file = render(&rule.file)?;
             validate_output(&rule.file, rule.raw_dir.is_some())?;
         }
+        // A `[[remove]]` path stays as written, because the receipt records it that way.
+        let paths = (self.edit.iter_mut().map(|r| &mut r.file))
+            .chain(self.reset.iter_mut().map(|r| &mut r.file));
+        for path in paths.filter(|path| path.contains(PACKAGE)) {
+            *path = render(path)?;
+        }
         let platforms = Platform::all_set();
         let regen: Vec<_> = self
             .regenerate

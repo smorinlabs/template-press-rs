@@ -94,6 +94,16 @@ fn run_sandbox_git(
     Ok(())
 }
 
+/// Rules can name a script of the repository, which must stay executable in the copy.
+#[cfg(unix)]
+fn copy_executable_bit(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if std::fs::symlink_metadata(from)?.permissions().mode() & 0o111 != 0 {
+        std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
 /// Build an isolated git copy of `target` under `dest_root` with durable writes (`FsyncPolicy::Sync`).
 pub fn make_sandbox(target: &Path, dest_root: &Path) -> Result<Sandbox, SafetyError> {
     make_sandbox_with_sync(target, dest_root, FsyncPolicy::Sync)
@@ -178,6 +188,13 @@ pub fn make_sandbox_with_options(
         for &rel in chunk {
             let data = src_cache.read_regular_nofollow(rel)?;
             dst_cache.create_exclusive_file(rel, &data, fsync)?;
+            #[cfg(unix)]
+            copy_executable_bit(&target.join(rel), &sandbox.join(rel)).map_err(|source| {
+                SafetyError::Io {
+                    context: format!("copy the mode of {}", rel.display()),
+                    source,
+                }
+            })?;
         }
         Ok(())
     };
