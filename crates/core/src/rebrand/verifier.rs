@@ -838,6 +838,25 @@ fn scan_content(
     Ok(findings)
 }
 
+/// The text of a file in UTF-8, or in UTF-16 with a byte order mark.
+#[must_use]
+pub fn decode_text(data: Vec<u8>) -> Option<String> {
+    String::from_utf8(data).map_or_else(|err| decode_utf16(err.as_bytes()), Some)
+}
+
+/// The text of a UTF-16 file that starts with a byte order mark.
+fn decode_utf16(data: &[u8]) -> Option<String> {
+    let (mark, body) = data.split_first_chunk::<2>()?;
+    let read: fn([u8; 2]) -> u16 = match mark {
+        [0xff, 0xfe] => u16::from_le_bytes,
+        [0xfe, 0xff] => u16::from_be_bytes,
+        _ => return None,
+    };
+    let (units, rest) = body.as_chunks::<2>();
+    let text = String::from_utf16(&units.iter().map(|&unit| read(unit)).collect::<Vec<_>>());
+    text.ok().filter(|_| rest.is_empty())
+}
+
 fn bytes_to_latin1(data: &[u8]) -> String {
     data.iter().map(|&b| char::from(b)).collect()
 }
@@ -959,27 +978,26 @@ fn scan_file(
     let Ok(data) = cache.read_regular_nofollow(rel) else {
         return Ok(vec![unscannable_finding(posix)]);
     };
+    let scan_text = |text: &str| {
+        let accepted = accepted
+            .with_rules(|rule| Ok(rule.content && rule_scope_hits(rule, posix, renamed)?))?;
+        scan_content(text, posix, changed, specs, renamed, &accepted)
+    };
     match String::from_utf8(data) {
-        Ok(text) => {
-            let accepted = accepted
-                .with_rules(|rule| Ok(rule.content && rule_scope_hits(rule, posix, renamed)?))?;
-            scan_content(&text, posix, changed, specs, renamed, &accepted)
-        }
+        Ok(text) => scan_text(&text),
         Err(err) => {
             let bytes = err.into_bytes();
-            Ok(scan_binary(
-                &bytes,
-                posix,
-                changed,
-                accepted,
-                cargo_lit_rows,
-            ))
+            let mut findings = scan_binary(&bytes, posix, changed, accepted, cargo_lit_rows);
+            if let Some(text) = decode_utf16(&bytes) {
+                findings.extend(scan_text(&text)?);
+            }
+            Ok(findings)
         }
     }
 }
 
 /// Return the subset of `(field, value)` needles that do not appear anywhere in `target`'s
-/// scanned surface (paths, symlink targets, or UTF-8 regular file contents).
+/// scanned surface (paths, symlink targets, or UTF-8 and UTF-16 regular file contents).
 ///
 /// Uses a root-pinned `DirFdCache` and exits immediately as soon as every needle has been
 /// observed, avoiding reading the full repository when all required fields are present.
@@ -1050,7 +1068,7 @@ pub fn find_absent_values_with_snapshot(
             super::engine::PathEntryKind::File => cache
                 .read_regular_nofollow(&entry.rel)
                 .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .and_then(decode_text)
                 .is_some_and(|text| scan_text(&text)),
             super::engine::PathEntryKind::Gitlink | super::engine::PathEntryKind::Unscannable => {
                 false

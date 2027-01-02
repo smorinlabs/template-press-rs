@@ -28,7 +28,7 @@ use super::substitutions::{
     HuntConsumer, HuntPolicy, ProvenanceKind, RenderedSubstitution, SubstitutionError,
     SubstitutionTable, Surface, hunt_occurs, row_matches_scope,
 };
-use super::verifier::ignore_near_miss;
+use super::verifier::{decode_text, ignore_near_miss};
 
 /// One source-identity leftover reported by [`find_leaks`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,7 +94,7 @@ fn attach_leak_hints(
 
 fn read_for_scan(path: &Path) -> Result<Option<String>, SafetyError> {
     let bytes = read_regular_nofollow(path)?;
-    Ok(String::from_utf8(bytes).ok())
+    Ok(decode_text(bytes))
 }
 
 fn reverse_renamed_posix(posix: &str, renamed: &[(String, String)]) -> String {

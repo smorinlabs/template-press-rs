@@ -199,7 +199,7 @@ pub use rebrand::substitutions::{
 pub use rebrand::synthesize::{synthesize_dest, synthesize_shapes};
 #[cfg(feature = "config")]
 pub use rebrand::verifier::{
-    Finding, ScanOptions, attach_ignore_hints, find_absent_values,
+    Finding, ScanOptions, attach_ignore_hints, decode_text, find_absent_values,
     find_absent_values_with_snapshot, ignore_near_miss, scan, scan_pressed,
 };
 #[cfg(feature = "config")]
