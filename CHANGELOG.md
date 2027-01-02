@@ -1,5 +1,27 @@
 # Changelog
 
+## [7.1.0](https://github.com/smorinlabs/template-press-rs/compare/v7.0.2...v7.1.0) (2027-01-02)
+
+
+### Features
+
+* check rules and list skipped work in verify ([ba908d6](https://github.com/smorinlabs/template-press-rs/commit/ba908d61012784c5c4695a75ea7c997c1e6fc0fc))
+* refuse names that cannot work before writing ([71c0685](https://github.com/smorinlabs/template-press-rs/commit/71c0685c392583d0f1c50c2deea6b5fc6f78653c))
+* refuse names that cannot work before writing ([601da50](https://github.com/smorinlabs/template-press-rs/commit/601da50a501b90fd3cf85acaa2e376738b19fc21))
+
+
+### Bug Fixes
+
+* check the target of a link for replaced text ([4c193dc](https://github.com/smorinlabs/template-press-rs/commit/4c193dca19ea3d09b503d082cfd0c2b507b4e3a3))
+* check the target of a link for replaced text ([0f086d9](https://github.com/smorinlabs/template-press-rs/commit/0f086d9e80a500f67d24a1218a75ec5efc526064))
+* check the target of a link for replaced text ([b5606ef](https://github.com/smorinlabs/template-press-rs/commit/b5606ef28beec84f687f79a7a6fb40731bf105e8))
+* judge the trial press more exactly ([65c71cc](https://github.com/smorinlabs/template-press-rs/commit/65c71ccc518e38862dd6b13ef3741ca0d4a2b116))
+* never accept replaced text in an outside link ([b25bc8b](https://github.com/smorinlabs/template-press-rs/commit/b25bc8b9e1528de3486110adbed1b5a11ff8c704))
+* never accept replaced text in an outside link ([dc94f6d](https://github.com/smorinlabs/template-press-rs/commit/dc94f6dd6a16df8497151a722e6d704d2c0e36b7))
+* never accept replaced text in an outside link ([21ea17d](https://github.com/smorinlabs/template-press-rs/commit/21ea17d7a38f0141d0fd00bb83c6312f9df023c9))
+* say when the folder blocks every new name ([12c9843](https://github.com/smorinlabs/template-press-rs/commit/12c98434726601d2a32325b5af581877419a9b26))
+* search pressed projects for the old names ([11f6b53](https://github.com/smorinlabs/template-press-rs/commit/11f6b5343ce8cbc73158f8cc97824866cb3f3560))
+
 ## [7.0.2](https://github.com/smorinlabs/template-press-rs/compare/v7.0.1...v7.0.2) (2027-01-01)
 
 
