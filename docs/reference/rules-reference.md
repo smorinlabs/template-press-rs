@@ -106,8 +106,8 @@ stub_file = "press/stubs/readme.md"
 Give exactly one of `stub`, the new text, or `stub_file`, a file that holds it. The reset file must also be
 listed in `extra_exclude_files`, unless it is one of the files that are never rewritten.
 
-In `file`, write `{package_name}` instead of the package name, as in `src/{package_name}/version.txt`. The rules are
-not rewritten, so a path with the old name would not work in the new project, and `press rebrand` refuses it.
+In `file` and `stub_file`, write `{package_name}` instead of the package name, as in `src/{package_name}/version.txt`.
+The rules are not rewritten, so a path with the old name would not work in the new project, and `press rebrand` refuses it.
 
 ## `[[remove]]`
 
@@ -434,9 +434,9 @@ projects that `press` made, which must work as templates too. Two things differ:
 - Uncommitted changes are allowed.
 - A program that is not installed gives only a warning.
 
-In a template, it also fails if the path of an `[[edit]]`, `[[reset]]`, or `[[regenerate]]` rule contains a name that
-`press` replaces, because the rule would not find the file in the new project. Write `{package_name}` for the package
-name. There is no placeholder for the repository name. `press rebrand` accepts such a rule only if that name stays the same.
+In a template, it also fails if the path of an `[[edit]]`, `[[reset]]`, or `[[regenerate]]` rule, or a `stub_file`,
+contains a name that `press` replaces, because the rule would not find the file in the new project. Write
+`{package_name}` for the package name. There is no placeholder for the repository name. `press rebrand` accepts such a rule only if that name stays the same.
 
 ### What a pass does not cover
 

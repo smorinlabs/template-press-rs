@@ -1144,6 +1144,19 @@ impl Rules {
             *path = render(path)?;
             reject_reserved(kind, path)?;
         }
+        let stubs = self
+            .reset
+            .iter_mut()
+            .filter_map(|r| match &mut r.stub_source {
+                ResetStub::File(path) => Some(path),
+                ResetStub::Inline(_) => None,
+            });
+        for path in stubs
+            .chain(&mut self.self_remove.stubs)
+            .filter(|path| path.contains(PACKAGE))
+        {
+            *path = render(path)?;
+        }
         let platforms = Platform::all_set();
         let regen: Vec<_> = self
             .regenerate
@@ -1160,6 +1173,15 @@ impl Rules {
             .iter()
             .map(|r| (r.clone(), platforms.clone()))
             .collect();
+        let listed = self.self_remove.files.clone();
+        collect_stubs(&mut self.self_remove, &resets);
+        // `remove` may already hold the listed files. A stub is deleted later.
+        let kept = &self.self_remove.files;
+        self.remove.retain(|rule| {
+            rule.reason != SELF_REMOVE_REASON
+                || kept.contains(&rule.file)
+                || !listed.contains(&rule.file)
+        });
         let remove: Vec<_> = self
             .remove
             .iter()

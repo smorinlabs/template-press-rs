@@ -26,8 +26,8 @@ Both commands give the same answer with and without `--keep-press`.
 - [x] [P06-T02] Refuse that program before writing
 - [x] [P06-TS03] A removed crate that `members` matches or names, and what else refers to it
 - [x] [P06-T03] Follow Cargo for crates that `[[remove]]` or `[self_remove]` deletes
-- [ ] [P06-TS04] A `stub_file` in a folder that the press renames
-- [ ] [P06-T04] Accept `{package_name}` in `stub_file`, and refuse a fixed old name
+- [x] [P06-TS04] A `stub_file` in a folder that the press renames
+- [x] [P06-T04] Accept `{package_name}` in `stub_file`, and refuse a fixed old name
 - [x] [P06-TS05] A command that reaches a file of `[[remove]]` inside an argument or through a link
 - [x] [P06-T05] Check `[[remove]]` like `[self_remove] files`, and accept `cd folder && sh file` for another file
 - [ ] [P06-TS06] Generated UTF-16 text with and without an old name

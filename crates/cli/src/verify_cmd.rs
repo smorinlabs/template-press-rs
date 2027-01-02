@@ -16,8 +16,8 @@ use serde::Serialize;
 use template_press::{
     ApplyOptions, CommandWarning, DestOrigin, Discovered, EqualFieldsPolicy, Finding, FsyncPolicy,
     HardlinkPolicy, Identity, Ignore, KNOWN_FIELDS, Language, LanguageDecision, OwnedSandbox,
-    RULES_REL, RemoveMode, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath, ScanContext,
-    ScanOptions, SurfaceSnapshot, UndeclaredName, VerifyConfig, WorktreeKind,
+    RULES_REL, RemoveMode, ResetStub, RuleCheckMode, Rules, SOURCE_CONFIG_REL, SafeRelPath,
+    ScanContext, ScanOptions, SurfaceSnapshot, UndeclaredName, VerifyConfig, WorktreeKind,
     accepted_origin_from_receipt, apply_ignores, apply_removal_plan, apply_with_options,
     attach_ignore_hints, build_forward_map, build_plan_with_snapshot, capture_surface_snapshot,
     cargo_ident, cargo_identity_problem, cargo_problems_with_snapshot, cargo_warnings, check_rules,
@@ -277,8 +277,13 @@ fn outdated_rule_paths(
     fn paths(rules: &Rules) -> impl Iterator<Item = (&'static str, &String)> {
         let edits = rules.edit.iter().map(|r| ("edit", &r.file));
         let resets = rules.reset.iter().map(|r| ("reset", &r.file));
+        let stubs = rules.reset.iter().filter_map(|r| match &r.stub_source {
+            ResetStub::File(path) => Some(("reset stub_file", path)),
+            ResetStub::Inline(_) => None,
+        });
+        // The outputs come last.
         let outputs = rules.regenerate.iter().map(|r| ("regenerate", &r.file));
-        edits.chain(resets).chain(outputs)
+        edits.chain(resets).chain(stubs).chain(outputs)
     }
     const PACKAGE: &str = "{package_name}";
     let mut new_paths = Vec::new();

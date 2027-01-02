@@ -1140,7 +1140,11 @@ fn a_template_can_run_its_own_script() {
 fn check_rule_path(rule: &str, package: &str, works: bool) {
     let path = format!("src/{package}/version.txt");
     let case = rule.replace("PATH", &path);
-    let template = Template::python(&[("src/acme_widget/version.txt", b"x\n")]).rules(&case);
+    let files: &[(&str, &[u8])] = &[
+        ("src/acme_widget/version.txt", b"x\n"),
+        ("NOTES.md", b"notes\n"),
+    ];
+    let template = Template::python(files).rules(&case);
     template.commit();
     let verify = template.verify(&[]);
     // The check of the new project needs the rules.
@@ -1176,6 +1180,40 @@ fn a_reset_rule_needs_the_package_placeholder() {
                 [[reset]]\nfile = \"PATH\"\nstub = \"x\"\n";
     check_rule_path(rule, "acme_widget", false);
     check_rule_path(rule, "{package_name}", true);
+}
+
+/// The new text of a reset file can be in a folder that the press renames.
+#[test]
+fn a_stub_file_needs_the_package_placeholder() {
+    let rule = "[rules]\nextra_exclude_files = [\"NOTES.md\"]\n\n\
+                [[reset]]\nfile = \"NOTES.md\"\nstub_file = \"PATH\"\n";
+    check_rule_path(rule, "acme_widget", false);
+    check_rule_path(rule, "{package_name}", true);
+}
+
+/// Self-removal deletes a listed stub after the last press used it.
+#[test]
+fn a_listed_stub_file_can_use_the_package_placeholder() {
+    let rules = "[rules]\nextra_exclude_files = [\"NOTES.md\"]\n\n\
+                 [self_remove]\nfiles = [\"src/acme_widget/stub.md\"]\n\n\
+                 [[reset]]\nfile = \"NOTES.md\"\nstub_file = \"src/{package_name}/stub.md\"\n\n\
+                 [[reset]]\nfile = \"CHANGELOG.md\"\nstub_file = \"press/stubs/{package_name}.md\"\n";
+    let template = Template::python(&[
+        ("NOTES.md", b"old\n"),
+        ("CHANGELOG.md", b"old\n"),
+        ("src/acme_widget/stub.md", b"new\n"),
+        ("press/stubs/acme_widget.md", b"new\n"),
+    ])
+    .rules(rules);
+    template.commit();
+    let verify = template.verify(&[]);
+    assert_eq!(verify.exit, Exit::Success, "{}", verify.all());
+    let out = template.rebrand(&orbit(), &[]);
+    assert_eq!(out.exit, Exit::Success, "{}", out.all());
+    assert_eq!(template.read("NOTES.md"), "new\n");
+    assert_eq!(template.read("CHANGELOG.md"), "new\n");
+    assert!(!template.repo.join("src/orbit_tools/stub.md").exists());
+    assert!(!template.repo.join("press/stubs").exists());
 }
 
 #[test]
