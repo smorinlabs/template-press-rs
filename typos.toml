@@ -1,7 +1,8 @@
 # typos.toml (R40)
 [default]
 # Git clean dry-run flag `-ndX` (used in closure refusal remedies) splits as `nd` + `X`.
-extend-ignore-re = ["-ndX"]
+# Release Please links commits in CHANGELOG.md, and a hash such as `ba908d6` splits as `ba` + `908d6`.
+extend-ignore-re = ["-ndX", '\[[0-9a-f]{7}\]\(https://github\.com/']
 
 [files]
 # Walk .github/ too, so the CI whole-tree run checks what the hook checks.
